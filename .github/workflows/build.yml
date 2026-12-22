@@ -18,7 +18,7 @@ jobs:
     name: Build Windows Client (.exe)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
@@ -27,6 +27,30 @@ jobs:
 
       - name: Run client headless visual render tests
         run: cargo test -p pixel-tavern -- --nocapture
+
+      - name: Convert headless preview PPMs to PNG
+        shell: pwsh
+        run: |
+          python -c '
+          import glob, os, struct, tempfile, zlib
+          def ppm_to_png(src, dst):
+              data = open(src, "rb").read()
+              nl1 = data.index(b"\n")
+              nl2 = data.index(b"\n", nl1 + 1)
+              nl3 = data.index(b"\n", nl2 + 1)
+              w, h = map(int, data[nl1+1:nl2].split())
+              rgb = data[nl3+1:]
+              raw = b"".join(b"\x00" + rgb[y*w*3:(y+1)*w*3] for y in range(h))
+              def chunk(t, d):
+                  return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+              png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
+              open(dst, "wb").write(png)
+          os.makedirs("previews", exist_ok=True)
+          for p in glob.glob(os.path.join(tempfile.gettempdir(), "pixel_tavern_previews", "*.ppm")):
+              base = os.path.splitext(os.path.basename(p))[0]
+              ppm_to_png(p, os.path.join("previews", base + ".png"))
+          print("Converted:", sorted(os.listdir("previews")))
+          '
 
       - name: Build release Windows client
         shell: pwsh
@@ -45,65 +69,23 @@ jobs:
           Get-Item target\release\pixel-tavern.exe | Select-Object Name, Length
 
       - name: Upload Windows client artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pixel-tavern-windows-x64
           path: target/release/pixel-tavern.exe
 
-  build-macos-server:
-    name: Build macOS Server (Apple Silicon)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Run workspace tests
-        run: cargo test --workspace
-
-      - name: Build release macOS server & client
-        shell: bash
-        env:
-          INPUT_ADDR: ${{ github.event.inputs.server_addr }}
-          SECRET_ADDR: ${{ secrets.PIXEL_TAVERN_SERVER }}
-        run: |
-          export PIXEL_TAVERN_SERVER="${INPUT_ADDR:-${SECRET_ADDR:-127.0.0.1:7777}}"
-          cargo build --release -p pixel-tavern-server -p pixel-tavern
-          ls -lh target/release/pixel-tavern-server target/release/pixel-tavern
-          cp target/release/pixel-tavern-server pixel-tavern-server-macos-arm64
-          cp target/release/pixel-tavern pixel-tavern-client-macos-arm64
-
-      - name: Convert headless preview PPMs to PNG
-        run: |
-          mkdir -p previews
-          for f in /var/folders/*/*/T/pixel_tavern_previews/*.ppm /tmp/pixel_tavern_previews/*.ppm; do
-            if [ -f "$f" ]; then
-              base=$(basename "$f" .ppm)
-              sips -s format png "$f" --out "previews/${base}.png" >/dev/null 2>&1 || cp "$f" "previews/${base}.ppm"
-            fi
-          done
-          ls -la previews/ || true
-
-      - name: Upload macOS binaries
-        uses: actions/upload-artifact@v4
-        with:
-          name: pixel-tavern-macos-arm64
-          path: |
-            pixel-tavern-server-macos-arm64
-            pixel-tavern-client-macos-arm64
-
       - name: Upload visual previews
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pixel-tavern-previews
           path: previews/
 
   publish-release:
     name: Publish Latest Release
-    needs: [ build-windows-client, build-macos-server ]
+    needs: [ build-windows-client ]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: release-assets
 
@@ -114,15 +96,11 @@ jobs:
           if gh release view latest --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload latest \
               release-assets/pixel-tavern-windows-x64/pixel-tavern.exe \
-              release-assets/pixel-tavern-macos-arm64/pixel-tavern-server-macos-arm64 \
-              release-assets/pixel-tavern-macos-arm64/pixel-tavern-client-macos-arm64 \
               --clobber --repo "${GITHUB_REPOSITORY}"
           else
             gh release create latest \
               release-assets/pixel-tavern-windows-x64/pixel-tavern.exe \
-              release-assets/pixel-tavern-macos-arm64/pixel-tavern-server-macos-arm64 \
-              release-assets/pixel-tavern-macos-arm64/pixel-tavern-client-macos-arm64 \
               --title "Pixel Tavern Latest Build" \
-              --notes "Auto-built via GitHub Actions: Windows native client + macOS Apple Silicon server & client." \
+              --notes "Auto-built via GitHub Actions: Windows native pixel-art client." \
               --repo "${GITHUB_REPOSITORY}"
           fi
