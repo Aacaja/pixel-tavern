@@ -1,6 +1,7 @@
 /target/
 /dist/
 /data/
+.env
 *.db
 *.tmp
 pixel-tavern-profile.json

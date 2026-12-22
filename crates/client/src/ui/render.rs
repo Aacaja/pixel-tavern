@@ -1,5 +1,5 @@
 use protocol::{
-    AVATAR_COUNT, CardRank, EmoteKind, GameView, LiarsDeckView, LiarsPlayerView, LiarsStage,
+    AVATAR_COUNT, EmoteKind, GameView, LiarsDeckView, LiarsPlayerView, LiarsStage,
     RevolverMode, RoomSnapshot,
 };
 

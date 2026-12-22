@@ -161,6 +161,7 @@ fn load_system_font() -> Option<Font> {
             let settings = FontSettings {
                 collection_index: 0,
                 scale: 24.0,
+                ..FontSettings::default()
             };
             if let Ok(font) = Font::from_bytes(bytes, settings) {
                 return Some(font);

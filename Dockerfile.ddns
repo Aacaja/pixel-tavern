@@ -1,0 +1,9 @@
+FROM alpine:3.20
+
+RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.aliyun.com/g' /etc/apk/repositories \
+    && apk add --no-cache curl jq ca-certificates tzdata
+
+COPY docker/ddns.sh /usr/local/bin/ddns.sh
+RUN chmod 755 /usr/local/bin/ddns.sh
+
+ENTRYPOINT ["/usr/local/bin/ddns.sh"]

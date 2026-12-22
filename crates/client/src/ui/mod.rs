@@ -519,14 +519,17 @@ impl AppState {
         for _ in 0..16 {
             let ang = self.next_rand() * std::f32::consts::TAU;
             let spd = 12.0 + self.next_rand() * 28.0;
+            let vy = -25.0 - self.next_rand() * 25.0;
+            let life = 0.7 + self.next_rand() * 0.5;
+            let color = if self.next_rand() > 0.5 { 0xB8C2CC } else { 0x7A8491 };
             self.particles.push(Particle {
                 x: cx,
                 y: cy - 18.0,
                 vx: ang.cos() * spd,
-                vy: -25.0 - self.next_rand() * 25.0,
-                life: 0.7 + self.next_rand() * 0.5,
+                vy,
+                life,
                 max_life: 1.2,
-                color: if self.next_rand() > 0.5 { 0xB8C2CC } else { 0x7A8491 },
+                color,
                 size: 3,
             });
         }
@@ -537,12 +540,13 @@ impl AppState {
         for i in 0..32 {
             let ang = self.next_rand() * std::f32::consts::TAU;
             let spd = 30.0 + self.next_rand() * 85.0;
+            let life = 0.5 + self.next_rand() * 0.55;
             self.particles.push(Particle {
                 x: cx,
                 y: cy,
                 vx: ang.cos() * spd,
                 vy: ang.sin() * spd - 20.0,
-                life: 0.5 + self.next_rand() * 0.55,
+                life,
                 max_life: 1.05,
                 color: cols[i % cols.len()],
                 size: if i % 3 == 0 { 4 } else { 2 },
@@ -561,12 +565,13 @@ impl AppState {
         for i in 0..40 {
             let ang = self.next_rand() * std::f32::consts::TAU;
             let spd = 25.0 + self.next_rand() * 75.0;
+            let life = 1.0 + self.next_rand() * 0.8;
             self.particles.push(Particle {
                 x: cx,
                 y: cy,
                 vx: ang.cos() * spd,
                 vy: ang.sin() * spd - 45.0,
-                life: 1.0 + self.next_rand() * 0.8,
+                life,
                 max_life: 1.8,
                 color: cols[i % cols.len()],
                 size: 3,
