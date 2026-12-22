@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use protocol::ServerMsg;
 use softbuffer::{Context, Surface};
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
+use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, NamedKey};
@@ -131,11 +131,14 @@ impl ApplicationHandler<AppEvent> for PixelTavernApp {
         if self.window.is_some() {
             return;
         }
-        // Default compact small-window size (480x690 = crisp 1.5x, resizable from 320x460 up to 2x+).
+        // Exact 2x integer physical size (680x840) so every single pixel is a razor-sharp 2x2 square!
         let attrs = Window::default_attributes()
             .with_title("像素小酒馆 · 排队开黑")
-            .with_inner_size(LogicalSize::new(480.0, 690.0))
-            .with_min_inner_size(LogicalSize::new(320.0, 460.0));
+            .with_inner_size(PhysicalSize::new(
+                (LOGICAL_W * 2) as u32,
+                (LOGICAL_H * 2) as u32,
+            ))
+            .with_min_inner_size(PhysicalSize::new(LOGICAL_W as u32, LOGICAL_H as u32));
         let window = Rc::new(event_loop.create_window(attrs).expect("create window"));
         window.set_ime_allowed(true);
 
@@ -240,7 +243,7 @@ impl ApplicationHandler<AppEvent> for PixelTavernApp {
                             };
                         }
                         Key::Named(NamedKey::Enter) => {
-                            if let Some(req) = self.state.handle_click(160, 390, &self.sound) {
+                            if let Some(req) = self.state.handle_click(170, 350, &self.sound) {
                                 self.dispatch_client_req(req);
                             }
                         }
@@ -263,7 +266,7 @@ impl ApplicationHandler<AppEvent> for PixelTavernApp {
             }
             WindowEvent::RedrawRequested => {
                 self.state.step_animations();
-                render_frame(&mut self.state, &mut self.canvas, &mut self.font);
+                render_frame(&mut self.state, &mut self.canvas, &self.font);
 
                 if let (Some(win), Some(surface)) = (&self.window, &mut self.surface) {
                     let size = win.inner_size();
@@ -319,7 +322,7 @@ mod visual_tests {
         let out_dir = std::env::temp_dir().join("pixel_tavern_previews");
         let _ = std::fs::create_dir_all(&out_dir);
         let mut canvas = Canvas::new(LOGICAL_W, LOGICAL_H);
-        let mut font = PixelFont::load();
+        let font = PixelFont::load();
 
         // 1. Onboarding screen
         let mut cfg = LocalConfig {
@@ -333,8 +336,8 @@ mod visual_tests {
         };
         let mut app = AppState::new(cfg.clone());
         app.draft_name = "老王".into();
-        render_frame(&mut app, &mut canvas, &mut font);
-        write_ppm(&out_dir.join("01_onboarding.ppm"), &canvas);
+        render_frame(&mut app, &mut canvas, &font);
+        write_ppm_2x(&out_dir.join("01_onboarding.ppm"), &canvas);
 
         // 2. Lobby screen (3 friends seated)
         cfg.configured = true;
@@ -410,8 +413,8 @@ mod visual_tests {
             leaderboard: sample_lb.clone(),
             notice: None,
         });
-        render_frame(&mut app2, &mut canvas, &mut font);
-        write_ppm(&out_dir.join("02_lobby.ppm"), &canvas);
+        render_frame(&mut app2, &mut canvas, &font);
+        write_ppm_2x(&out_dir.join("02_lobby.ppm"), &canvas);
 
         // 3. In-game playing screen
         app2.screen = Screen::Game;
@@ -488,10 +491,31 @@ mod visual_tests {
                 last_event: Some(LiarsEventKind::CardsPlayed),
             })),
         });
-        render_frame(&mut app2, &mut canvas, &mut font);
-        write_ppm(&out_dir.join("03_ingame.ppm"), &canvas);
+        render_frame(&mut app2, &mut canvas, &font);
+        write_ppm_2x(&out_dir.join("03_ingame.ppm"), &canvas);
 
-        // 4. Revolver stage preview
+        // 4. Reveal stage preview
+        if let Some(snap) = &mut app2.snapshot {
+            if let Some(GameView::LiarsDeck(v)) = &mut snap.game_view {
+                v.stage = LiarsStage::Reveal;
+                v.reveal = Some(protocol::RevealView {
+                    challenger_id: "dev-me".into(),
+                    challenger_name: "老王".into(),
+                    accused_id: "dev-2".into(),
+                    accused_name: "阿强".into(),
+                    revealed_cards: vec![CardRank::Queen, CardRank::King],
+                    was_liar: true,
+                    victim_id: "dev-2".into(),
+                    victim_name: "阿强".into(),
+                });
+                v.banner_text = "抓到骗子！阿强 在瞎演，上左轮！".into();
+            }
+        }
+        app2.reveal_t = 1.0;
+        render_frame(&mut app2, &mut canvas, &font);
+        write_ppm_2x(&out_dir.join("04_reveal.ppm"), &canvas);
+
+        // 5. Revolver stage preview
         if let Some(snap) = &mut app2.snapshot {
             if let Some(GameView::LiarsDeck(v)) = &mut snap.game_view {
                 v.stage = LiarsStage::Revolver;
@@ -508,16 +532,24 @@ mod visual_tests {
                 v.banner_text = "老王 接受命运制裁！(2/4)".into();
             }
         }
-        render_frame(&mut app2, &mut canvas, &mut font);
-        write_ppm(&out_dir.join("04_revolver.ppm"), &canvas);
+        render_frame(&mut app2, &mut canvas, &font);
+        write_ppm_2x(&out_dir.join("05_revolver.ppm"), &canvas);
     }
 
-    fn write_ppm(path: &std::path::Path, canvas: &Canvas) {
-        let mut buf = format!("P6\n{} {}\n255\n", canvas.w, canvas.h).into_bytes();
-        for &px in &canvas.pixels {
-            buf.push(((px >> 16) & 0xFF) as u8);
-            buf.push(((px >> 8) & 0xFF) as u8);
-            buf.push((px & 0xFF) as u8);
+    fn write_ppm_2x(path: &std::path::Path, canvas: &Canvas) {
+        let w2 = canvas.w * 2;
+        let h2 = canvas.h * 2;
+        let mut buf = format!("P6\n{} {}\n255\n", w2, h2).into_bytes();
+        for y in 0..canvas.h {
+            for _ in 0..2 {
+                for x in 0..canvas.w {
+                    let px = canvas.pixels[y * canvas.w + x];
+                    let r = ((px >> 16) & 0xFF) as u8;
+                    let g = ((px >> 8) & 0xFF) as u8;
+                    let b = (px & 0xFF) as u8;
+                    buf.extend_from_slice(&[r, g, b, r, g, b]);
+                }
+            }
         }
         std::fs::write(path, buf).expect("write ppm");
     }

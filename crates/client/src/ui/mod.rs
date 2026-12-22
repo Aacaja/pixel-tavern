@@ -235,7 +235,7 @@ impl AppState {
                         LiarsEventKind::ShotClick => {
                             sound.play(Sfx::Click);
                             self.revolver_spin_vel = 8.0;
-                            self.spawn_smoke(160.0, 212.0);
+                            self.spawn_smoke(170.0, 174.0);
                         }
                         LiarsEventKind::ShotBang => {
                             sound.play(Sfx::Bang);
@@ -243,14 +243,14 @@ impl AppState {
                             self.shake_time = 0.55;
                             self.shake_amp = 6.5;
                             self.red_flash = 0.85;
-                            self.spawn_explosion(160.0, 212.0);
+                            self.spawn_explosion(170.0, 174.0);
                         }
                         LiarsEventKind::MatchWon => {
                             sound.play(Sfx::Victory);
                             self.shake_time = 0.40;
                             self.shake_amp = 4.5;
                             self.red_flash = 0.55;
-                            self.spawn_confetti(160.0, 170.0);
+                            self.spawn_confetti(170.0, 150.0);
                         }
                     }
                 }
@@ -536,7 +536,7 @@ impl AppState {
     }
 
     fn spawn_explosion(&mut self, cx: f32, cy: f32) {
-        let cols = [pal::RED_BRIGHT, pal::GOLD_BRIGHT, 0xFF8C2E, pal::WHITE];
+        let cols = [pal::BLOOD_BRIGHT, pal::GOLD_BRIGHT, 0xFF8C2E, pal::WHITE];
         for i in 0..32 {
             let ang = self.next_rand() * std::f32::consts::TAU;
             let spd = 30.0 + self.next_rand() * 85.0;
@@ -556,11 +556,11 @@ impl AppState {
 
     fn spawn_confetti(&mut self, cx: f32, cy: f32) {
         let cols = [
-            pal::GOLD_BRIGHT,
-            pal::GREEN_BRIGHT,
-            pal::BLUE_BRIGHT,
-            pal::PURPLE_BRIGHT,
-            pal::RED_BRIGHT,
+            pal::AMBER_BRIGHT,
+            pal::MOSS_BRIGHT,
+            pal::SPIRIT_BLUE,
+            pal::ROYAL_PURPLE,
+            pal::BLOOD_BRIGHT,
         ];
         for i in 0..40 {
             let ang = self.next_rand() * std::f32::consts::TAU;

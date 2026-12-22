@@ -1,243 +1,148 @@
-use std::collections::HashMap;
-use std::fs;
-
-use fontdue::{Font, FontSettings};
-
 use crate::ui::canvas::{pal, Canvas};
 
-struct CachedGlyph {
-    width: usize,
-    height: usize,
-    xmin: i32,
-    ymin: i32,
-    advance: i32,
-    bitmap: Vec<u8>,
+const FONT_ZLIB: &[u8] = include_bytes!("../../assets/fusion_12px_zh.pbf.zlib");
+
+#[derive(Clone, Copy)]
+struct GlyphEntry {
+    cp: u16,
+    off: u32,
+    w: u8,
+    h: u8,
+    xoff: i8,
+    yoff: i8,
+    adv: u8,
 }
 
-/// Pure-Rust pixel-crisp text renderer.
-/// Loads a system CJK font at runtime (zero MB added to binary!) with a built-in 5x7 ASCII bitmap fallback.
+/// 100% pure 1-bit monochrome bitmap pixel font (Fusion Pixel 12px zh_hans, 20,822 glyphs).
+/// Zero anti-aliasing blur — every pixel is crisp like Minecraft & Inscryption Act 2!
 pub struct PixelFont {
-    sys_font: Option<Font>,
-    cache: HashMap<(char, u16), CachedGlyph>,
+    ascent: i32,
+    glyphs: Vec<GlyphEntry>,
+    blob: Vec<u8>,
 }
 
 impl PixelFont {
     pub fn load() -> Self {
-        let sys_font = load_system_font();
+        let raw = miniz_oxide::inflate::decompress_to_vec_zlib(FONT_ZLIB)
+            .expect("decompress embedded pixel bitmap font");
+        assert!(raw.len() >= 8 && &raw[0..4] == b"PBF1", "invalid PBF1 font");
+        let ascent = raw[4] as i8 as i32;
+        let count = u16::from_le_bytes([raw[6], raw[7]]) as usize;
+        let index_start = 8;
+        let index_len = count * 11;
+        let mut glyphs = Vec::with_capacity(count);
+        for i in 0..count {
+            let p = index_start + i * 11;
+            glyphs.push(GlyphEntry {
+                cp: u16::from_le_bytes([raw[p], raw[p + 1]]),
+                off: u32::from_le_bytes([raw[p + 2], raw[p + 3], raw[p + 4], raw[p + 5]]),
+                w: raw[p + 6],
+                h: raw[p + 7],
+                xoff: raw[p + 8] as i8,
+                yoff: raw[p + 9] as i8,
+                adv: raw[p + 10],
+            });
+        }
+        let blob = raw[index_start + index_len..].to_vec();
         Self {
-            sys_font,
-            cache: HashMap::new(),
+            ascent,
+            glyphs,
+            blob,
         }
     }
 
-    pub fn measure_width(&mut self, text: &str, px_size: u16) -> i32 {
-        let mut w = 0;
+    #[inline]
+    fn find(&self, ch: char) -> Option<GlyphEntry> {
+        let code = u32::from(ch);
+        if code > 0xFFFF {
+            return None;
+        }
+        let target = code as u16;
+        self.glyphs
+            .binary_search_by_key(&target, |g| g.cp)
+            .ok()
+            .map(|idx| self.glyphs[idx])
+    }
+
+    /// Measure exact pixel width at integer scale (`1` = crisp 12px, `2` = crisp 24px).
+    pub fn measure(&self, text: &str, scale: i32) -> i32 {
+        let s = scale.max(1);
+        let mut total = 0;
         for ch in text.chars() {
-            if let Some(g) = self.get_glyph(ch, px_size) {
-                w += g.advance;
+            let adv = self.find(ch).map(|g| g.adv as i32).unwrap_or(6);
+            total += adv * s;
+        }
+        total
+    }
+
+    /// Draw razor-sharp 1-bit pixel text at integer scale (`1` = 12px, `2` = 24px).
+    pub fn draw(&self, canvas: &mut Canvas, x: i32, y: i32, text: &str, scale: i32, color: u32) {
+        let s = scale.max(1);
+        let baseline = y + (self.ascent - 2) * s;
+        let mut cx = x;
+        for ch in text.chars() {
+            if let Some(g) = self.find(ch) {
+                let row_bytes = (g.w as usize).div_ceil(8);
+                let gx0 = cx + g.xoff as i32 * s;
+                let gy0 = baseline - (g.h as i32 + g.yoff as i32) * s;
+                let base = g.off as usize;
+                for ry in 0..(g.h as usize) {
+                    let row_start = base + ry * row_bytes;
+                    for rx in 0..(g.w as usize) {
+                        let byte = self.blob[row_start + (rx >> 3)];
+                        if (byte >> (7 - (rx & 7))) & 1 == 1 {
+                            if s == 1 {
+                                canvas.set_px(gx0 + rx as i32, gy0 + ry as i32, color);
+                            } else {
+                                canvas.fill_rect(
+                                    gx0 + rx as i32 * s,
+                                    gy0 + ry as i32 * s,
+                                    s,
+                                    s,
+                                    color,
+                                );
+                            }
+                        }
+                    }
+                }
+                cx += g.adv as i32 * s;
             } else {
-                w += fallback_advance(ch, px_size);
+                cx += 6 * s;
             }
         }
-        w
     }
 
-    pub fn draw_text(&mut self, canvas: &mut Canvas, x: i32, y: i32, text: &str, px_size: u16, color: u32) {
-        self.draw_text_impl(canvas, x, y, text, px_size, color, false);
-    }
-
-    pub fn draw_text_shadow(
-        &mut self,
+    /// Classic Minecraft / Inscryption crisp 1-bit text with solid offset drop shadow.
+    pub fn draw_shadow(
+        &self,
         canvas: &mut Canvas,
         x: i32,
         y: i32,
         text: &str,
-        px_size: u16,
+        scale: i32,
         color: u32,
     ) {
-        self.draw_text_impl(canvas, x + 1, y + 1, text, px_size, pal::SHADOW, false);
-        self.draw_text_impl(canvas, x, y, text, px_size, color, false);
+        let s = scale.max(1);
+        self.draw(canvas, x + s, y + s, text, s, pal::INK);
+        self.draw(canvas, x, y, text, s, color);
     }
 
     pub fn draw_centered(
-        &mut self,
+        &self,
         canvas: &mut Canvas,
         cx: i32,
         y: i32,
         text: &str,
-        px_size: u16,
+        scale: i32,
         color: u32,
         shadow: bool,
     ) {
-        let w = self.measure_width(text, px_size);
+        let w = self.measure(text, scale);
         let x = cx - w / 2;
         if shadow {
-            self.draw_text_shadow(canvas, x, y, text, px_size, color);
+            self.draw_shadow(canvas, x, y, text, scale, color);
         } else {
-            self.draw_text(canvas, x, y, text, px_size, color);
+            self.draw(canvas, x, y, text, scale, color);
         }
-    }
-
-    fn draw_text_impl(
-        &mut self,
-        canvas: &mut Canvas,
-        mut x: i32,
-        y: i32,
-        text: &str,
-        px_size: u16,
-        color: u32,
-        _unused: bool,
-    ) {
-        let baseline = y + (px_size as i32 * 4) / 5;
-        for ch in text.chars() {
-            if let Some(g) = self.get_glyph(ch, px_size) {
-                let gx = x + g.xmin;
-                let gy = baseline - g.height as i32 - g.ymin;
-                for row in 0..g.height {
-                    for col in 0..g.width {
-                        let a = g.bitmap[row * g.width + col];
-                        if a >= 96 {
-                            // Crisp pixel-art alpha quantization so text stays razor sharp.
-                            let sharp_a = if a >= 170 { 255 } else { a };
-                            canvas.blend_px(gx + col as i32, gy + row as i32, color, sharp_a);
-                        }
-                    }
-                }
-                x += g.advance;
-            } else {
-                draw_fallback_char(canvas, x, y + 1, ch, px_size, color);
-                x += fallback_advance(ch, px_size);
-            }
-        }
-    }
-
-    fn get_glyph(&mut self, ch: char, px_size: u16) -> Option<&CachedGlyph> {
-        let key = (ch, px_size);
-        if !self.cache.contains_key(&key) {
-            let font = self.sys_font.as_ref()?;
-            let (metrics, bitmap) = font.rasterize(ch, px_size as f32);
-            let advance = (metrics.advance_width.round() as i32).max(1);
-            self.cache.insert(
-                key,
-                CachedGlyph {
-                    width: metrics.width,
-                    height: metrics.height,
-                    xmin: metrics.xmin,
-                    ymin: metrics.ymin,
-                    advance,
-                    bitmap,
-                },
-            );
-        }
-        self.cache.get(&key)
-    }
-}
-
-fn load_system_font() -> Option<Font> {
-    let candidates: &[&str] = &[
-        // Windows Chinese fonts (primary gaming target)
-        "C:\\Windows\\Fonts\\msyhbd.ttc",
-        "C:\\Windows\\Fonts\\msyh.ttc",
-        "C:\\Windows\\Fonts\\simhei.ttf",
-        "C:\\Windows\\Fonts\\simsun.ttc",
-        "C:\\Windows\\Fonts\\seguisym.ttf",
-        "C:\\Windows\\Fonts\\arial.ttf",
-        // macOS Chinese fonts (dev & server host)
-        "/System/Library/Fonts/PingFang.ttc",
-        "/System/Library/Fonts/STHeiti Medium.ttc",
-        "/System/Library/Fonts/STHeiti Light.ttc",
-        "/System/Library/Fonts/Hiragino Sans GB.ttc",
-        "/Library/Fonts/Arial Unicode.ttf",
-        // Linux / Docker fonts (headless visual verification)
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    ];
-
-    for path in candidates {
-        if let Ok(bytes) = fs::read(path) {
-            let settings = FontSettings {
-                collection_index: 0,
-                scale: 24.0,
-                ..FontSettings::default()
-            };
-            if let Ok(font) = Font::from_bytes(bytes, settings) {
-                return Some(font);
-            }
-        }
-    }
-    None
-}
-
-fn fallback_advance(ch: char, px_size: u16) -> i32 {
-    let scale = (px_size / 8).max(1) as i32;
-    if ch.is_ascii() {
-        6 * scale
-    } else {
-        8 * scale
-    }
-}
-
-/// Tiny built-in 5x7 ASCII bitmap fallback so buttons/numbers still render even without any OS font.
-fn draw_fallback_char(canvas: &mut Canvas, x: i32, y: i32, ch: char, px_size: u16, color: u32) {
-    let scale = (px_size / 8).max(1) as i32;
-    let rows = ascii_5x7(ch.to_ascii_uppercase());
-    for (r, bits) in rows.iter().enumerate() {
-        for c in 0..5 {
-            if (bits >> (4 - c)) & 1 == 1 {
-                canvas.fill_rect(x + c * scale, y + r as i32 * scale, scale, scale, color);
-            }
-        }
-    }
-}
-
-fn ascii_5x7(ch: char) -> [u8; 7] {
-    match ch {
-        'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
-        'B' => [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
-        'C' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
-        'D' => [0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C],
-        'E' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
-        'F' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
-        'G' => [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
-        'H' => [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
-        'I' => [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
-        'J' => [0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C],
-        'K' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
-        'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
-        'M' => [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
-        'N' => [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
-        'O' => [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
-        'P' => [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
-        'Q' => [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
-        'R' => [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
-        'S' => [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
-        'T' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
-        'U' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
-        'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
-        'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
-        'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
-        'Y' => [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
-        'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
-        '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
-        '1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
-        '2' => [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
-        '3' => [0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E],
-        '4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
-        '5' => [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
-        '6' => [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
-        '7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
-        '8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
-        '9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
-        '!' => [0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04],
-        ':' => [0x00, 0x04, 0x00, 0x00, 0x00, 0x04, 0x00],
-        '.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04],
-        '-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
-        '/' => [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
-        '%' => [0x19, 0x19, 0x02, 0x04, 0x08, 0x13, 0x13],
-        ' ' => [0x00; 7],
-        _ => [0x1F, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1F],
     }
 }
