@@ -1,0 +1,128 @@
+name: Build & Release Pixel Tavern
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      server_addr:
+        description: "Built-in server address (host:7777). Falls back to repo secret PIXEL_TAVERN_SERVER."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-client:
+    name: Build Windows Client (.exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run protocol & server tests
+        run: cargo test -p protocol -p pixel-tavern-server
+
+      - name: Run client headless visual render tests
+        run: cargo test -p pixel-tavern -- --nocapture
+
+      - name: Build release Windows client
+        shell: pwsh
+        env:
+          INPUT_ADDR: ${{ github.event.inputs.server_addr }}
+          SECRET_ADDR: ${{ secrets.PIXEL_TAVERN_SERVER }}
+        run: |
+          if ($env:INPUT_ADDR) {
+            $env:PIXEL_TAVERN_SERVER = $env:INPUT_ADDR
+          } elseif ($env:SECRET_ADDR) {
+            $env:PIXEL_TAVERN_SERVER = $env:SECRET_ADDR
+          } else {
+            $env:PIXEL_TAVERN_SERVER = "127.0.0.1:7777"
+          }
+          cargo build --release -p pixel-tavern
+          Get-Item target\release\pixel-tavern.exe | Select-Object Name, Length
+
+      - name: Upload Windows client artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pixel-tavern-windows-x64
+          path: target/release/pixel-tavern.exe
+
+  build-macos-server:
+    name: Build macOS Server (Apple Silicon)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run workspace tests
+        run: cargo test --workspace
+
+      - name: Build release macOS server & client
+        shell: bash
+        env:
+          INPUT_ADDR: ${{ github.event.inputs.server_addr }}
+          SECRET_ADDR: ${{ secrets.PIXEL_TAVERN_SERVER }}
+        run: |
+          export PIXEL_TAVERN_SERVER="${INPUT_ADDR:-${SECRET_ADDR:-127.0.0.1:7777}}"
+          cargo build --release -p pixel-tavern-server -p pixel-tavern
+          ls -lh target/release/pixel-tavern-server target/release/pixel-tavern
+          cp target/release/pixel-tavern-server pixel-tavern-server-macos-arm64
+          cp target/release/pixel-tavern pixel-tavern-client-macos-arm64
+
+      - name: Convert headless preview PPMs to PNG
+        run: |
+          mkdir -p previews
+          for f in /var/folders/*/*/T/pixel_tavern_previews/*.ppm /tmp/pixel_tavern_previews/*.ppm; do
+            if [ -f "$f" ]; then
+              base=$(basename "$f" .ppm)
+              sips -s format png "$f" --out "previews/${base}.png" >/dev/null 2>&1 || cp "$f" "previews/${base}.ppm"
+            fi
+          done
+          ls -la previews/ || true
+
+      - name: Upload macOS binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: pixel-tavern-macos-arm64
+          path: |
+            pixel-tavern-server-macos-arm64
+            pixel-tavern-client-macos-arm64
+
+      - name: Upload visual previews
+        uses: actions/upload-artifact@v4
+        with:
+          name: pixel-tavern-previews
+          path: previews/
+
+  publish-release:
+    name: Publish Latest Release
+    needs: [ build-windows-client, build-macos-server ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+
+      - name: Publish rolling latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view latest --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload latest \
+              release-assets/pixel-tavern-windows-x64/pixel-tavern.exe \
+              release-assets/pixel-tavern-macos-arm64/pixel-tavern-server-macos-arm64 \
+              release-assets/pixel-tavern-macos-arm64/pixel-tavern-client-macos-arm64 \
+              --clobber --repo "${GITHUB_REPOSITORY}"
+          else
+            gh release create latest \
+              release-assets/pixel-tavern-windows-x64/pixel-tavern.exe \
+              release-assets/pixel-tavern-macos-arm64/pixel-tavern-server-macos-arm64 \
+              release-assets/pixel-tavern-macos-arm64/pixel-tavern-client-macos-arm64 \
+              --title "Pixel Tavern Latest Build" \
+              --notes "Auto-built via GitHub Actions: Windows native client + macOS Apple Silicon server & client." \
+              --repo "${GITHUB_REPOSITORY}"
+          fi

@@ -1,0 +1,19 @@
+# syntax=docker/dockerfile:1
+# Optional local Docker fallback cross-compile for Windows x86_64 client.
+FROM rust:1.85-bookworm AS winbuilder
+RUN apt-get update && apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 && \
+    rm -rf /var/lib/apt/lists/* && \
+    rustup target add x86_64-pc-windows-gnu
+
+WORKDIR /app
+COPY Cargo.toml ./
+COPY crates crates
+
+ARG PIXEL_TAVERN_SERVER="127.0.0.1:7777"
+ENV PIXEL_TAVERN_SERVER=${PIXEL_TAVERN_SERVER}
+ENV CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
+
+RUN cargo build --release --target x86_64-pc-windows-gnu -p pixel-tavern
+
+FROM scratch AS export
+COPY --from=winbuilder /app/target/x86_64-pc-windows-gnu/release/pixel-tavern.exe /pixel-tavern.exe

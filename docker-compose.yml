@@ -1,0 +1,16 @@
+services:
+  pixel-tavern-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: pixel-tavern-server
+    restart: unless-stopped
+    ports:
+      - "7777:7777"
+    environment:
+      BIND_ADDR: "0.0.0.0:7777"
+      DATA_DIR: "/data"
+      CLEANUP_GRACE_SECS: "10"
+    volumes:
+      - ./data:/data
+    mem_limit: 32m

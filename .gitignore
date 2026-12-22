@@ -1,0 +1,7 @@
+/target/
+/dist/
+/data/
+*.db
+*.tmp
+pixel-tavern-profile.json
+.DS_Store

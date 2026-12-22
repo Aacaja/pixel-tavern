@@ -1,0 +1,582 @@
+pub mod canvas;
+pub mod font;
+pub mod render;
+pub mod sprites;
+
+use std::time::{Duration, Instant};
+
+use protocol::{
+    AVATAR_COUNT, ClientMsg, EmoteKind, GameAction, GameMode, GameView, LiarsEventKind, LiarsStage,
+    RevolverMode, RoomPhase, RoomSnapshot,
+};
+
+use crate::audio::{Sfx, SoundBank};
+use crate::config::LocalConfig;
+use crate::net::NetStatus;
+use crate::ui::canvas::{pal, Rect};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Onboarding,
+    Lobby,
+    Game,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputField {
+    Name,
+    Server,
+    Room,
+}
+
+#[derive(Debug, Clone)]
+pub enum UiAction {
+    FocusField(InputField),
+    PickAvatar(u8),
+    ConfirmOnboarding,
+    OpenProfileEdit,
+    ToggleLeaderboard,
+    ToggleMute,
+    SetRevolverMode(RevolverMode),
+    StartGame,
+    RestartToLobby,
+    ToggleJoinNext,
+    ToggleCard(usize),
+    PlaySelectedCards,
+    Challenge,
+    PullTrigger,
+    SendEmote(EmoteKind),
+}
+
+pub struct HitBox {
+    pub rect: Rect,
+    pub action: UiAction,
+}
+
+pub struct Particle {
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub life: f32,
+    pub max_life: f32,
+    pub color: u32,
+    pub size: i32,
+}
+
+pub struct FloatingEmote {
+    pub device_id: String,
+    pub text: String,
+    pub expires_at: Instant,
+}
+
+pub struct AppState {
+    pub config: LocalConfig,
+    pub screen: Screen,
+    pub net_status: NetStatus,
+    pub snapshot: Option<RoomSnapshot>,
+    pub show_leaderboard: bool,
+
+    // Onboarding / profile edit form state
+    pub active_field: InputField,
+    pub draft_name: String,
+    pub draft_server: String,
+    pub draft_room: String,
+    pub draft_avatar: u8,
+    pub ime_preedit: String,
+
+    // Gameplay interactive state
+    pub selected_cards: Vec<usize>,
+    pub last_seen_event_seq: u64,
+
+    // Mouse & hitboxes
+    pub mouse_x: i32,
+    pub mouse_y: i32,
+    pub hitboxes: Vec<HitBox>,
+
+    // Animations (pure lightweight state, sleeps at 0% CPU when idle/unfocused!)
+    pub tick: u32,
+    pub last_frame: Instant,
+    pub shake_time: f32,
+    pub shake_amp: f32,
+    pub red_flash: f32,
+    pub card_flight_t: f32,
+    pub reveal_t: f32,
+    pub revolver_angle: f32,
+    pub revolver_spin_vel: f32,
+    pub particles: Vec<Particle>,
+    pub emotes: Vec<FloatingEmote>,
+    pub toast: Option<(String, Instant)>,
+    pub rng_state: u32,
+}
+
+impl AppState {
+    pub fn new(config: LocalConfig) -> Self {
+        let screen = if config.configured && !config.name.trim().is_empty() {
+            Screen::Lobby
+        } else {
+            Screen::Onboarding
+        };
+        let draft_name = config.name.clone();
+        let draft_server = config.server_addr.clone();
+        let draft_room = config.room_id.clone();
+        let draft_avatar = config.avatar % AVATAR_COUNT;
+        Self {
+            config,
+            screen,
+            net_status: NetStatus::Disconnected,
+            snapshot: None,
+            show_leaderboard: false,
+            active_field: InputField::Name,
+            draft_name,
+            draft_server,
+            draft_room,
+            draft_avatar,
+            ime_preedit: String::new(),
+            selected_cards: Vec::new(),
+            last_seen_event_seq: 0,
+            mouse_x: -100,
+            mouse_y: -100,
+            hitboxes: Vec::new(),
+            tick: 0,
+            last_frame: Instant::now(),
+            shake_time: 0.0,
+            shake_amp: 0.0,
+            red_flash: 0.0,
+            card_flight_t: 0.0,
+            reveal_t: 1.0,
+            revolver_angle: 0.0,
+            revolver_spin_vel: 0.0,
+            particles: Vec::new(),
+            emotes: Vec::new(),
+            toast: None,
+            rng_state: 0x1234_5678,
+        }
+    }
+
+    pub fn hello_msg(&self) -> ClientMsg {
+        ClientMsg::Hello {
+            device_id: self.config.device_id.clone(),
+            name: self.config.name.clone(),
+            avatar: self.config.avatar,
+            room_id: self.config.room_id.clone(),
+        }
+    }
+
+    pub fn is_my_turn(&self) -> bool {
+        let Some(snap) = &self.snapshot else {
+            return false;
+        };
+        if let Some(GameView::LiarsDeck(v)) = &snap.game_view {
+            v.turn_player_id.as_deref() == Some(self.config.device_id.as_str())
+        } else {
+            false
+        }
+    }
+
+    pub fn desired_window_title(&self) -> String {
+        if self.is_my_turn() {
+            "【轮到你了!】像素小酒馆".to_string()
+        } else {
+            "像素小酒馆 · 排队开黑".to_string()
+        }
+    }
+
+    pub fn push_toast(&mut self, msg: impl Into<String>) {
+        self.toast = Some((msg.into(), Instant::now() + Duration::from_secs(3)));
+    }
+
+    pub fn push_emote(&mut self, device_id: String, emote: EmoteKind) {
+        self.emotes.retain(|e| e.device_id != device_id);
+        self.emotes.push(FloatingEmote {
+            device_id,
+            text: emote.label().to_string(),
+            expires_at: Instant::now() + Duration::from_millis(2600),
+        });
+    }
+
+    pub fn apply_snapshot(&mut self, snap: RoomSnapshot, sound: &SoundBank) {
+        if self.screen != Screen::Onboarding {
+            self.screen = match snap.phase {
+                RoomPhase::Lobby => Screen::Lobby,
+                RoomPhase::InGame => Screen::Game,
+            };
+        }
+
+        if let Some(GameView::LiarsDeck(v)) = &snap.game_view {
+            // Keep selected card indices valid.
+            self.selected_cards.retain(|&idx| idx < v.your_hand.len());
+
+            if v.event_seq != self.last_seen_event_seq {
+                self.last_seen_event_seq = v.event_seq;
+                self.selected_cards.clear();
+                if let Some(ev) = v.last_event {
+                    match ev {
+                        LiarsEventKind::HandDealt => {
+                            sound.play(Sfx::Deal);
+                            self.card_flight_t = 1.0;
+                            self.reveal_t = 0.0;
+                        }
+                        LiarsEventKind::CardsPlayed => {
+                            sound.play(Sfx::Play);
+                            self.card_flight_t = 1.0;
+                            self.shake_time = 0.14;
+                            self.shake_amp = 2.0;
+                        }
+                        LiarsEventKind::ChallengeReveal => {
+                            sound.play(Sfx::Challenge);
+                            self.reveal_t = 0.0;
+                            self.shake_time = 0.28;
+                            self.shake_amp = 3.5;
+                        }
+                        LiarsEventKind::TriggerReady => {
+                            self.revolver_spin_vel = 14.0;
+                        }
+                        LiarsEventKind::ShotClick => {
+                            sound.play(Sfx::Click);
+                            self.revolver_spin_vel = 8.0;
+                            self.spawn_smoke(160.0, 212.0);
+                        }
+                        LiarsEventKind::ShotBang => {
+                            sound.play(Sfx::Bang);
+                            self.revolver_spin_vel = 18.0;
+                            self.shake_time = 0.55;
+                            self.shake_amp = 6.5;
+                            self.red_flash = 0.85;
+                            self.spawn_explosion(160.0, 212.0);
+                        }
+                        LiarsEventKind::MatchWon => {
+                            sound.play(Sfx::Victory);
+                            self.shake_time = 0.40;
+                            self.shake_amp = 4.5;
+                            self.red_flash = 0.55;
+                            self.spawn_confetti(160.0, 170.0);
+                        }
+                    }
+                }
+            }
+        } else {
+            self.selected_cards.clear();
+            self.last_seen_event_seq = 0;
+        }
+
+        self.snapshot = Some(snap);
+    }
+
+    pub fn has_active_animation(&self) -> bool {
+        self.shake_time > 0.0
+            || self.red_flash > 0.0
+            || self.card_flight_t > 0.0
+            || self.revolver_spin_vel > 0.25
+            || !self.particles.is_empty()
+            || !self.emotes.is_empty()
+            || self.toast.is_some()
+            || self.snapshot.as_ref().is_some_and(|s| {
+                matches!(
+                    s.game_view,
+                    Some(GameView::LiarsDeck(ref v)) if v.stage == LiarsStage::Reveal && self.reveal_t < 1.0
+                )
+            })
+    }
+
+    pub fn step_animations(&mut self) {
+        let now = Instant::now();
+        let dt = (now - self.last_frame).as_secs_f32().min(0.08);
+        self.last_frame = now;
+        self.tick = self.tick.wrapping_add(1);
+
+        if self.shake_time > 0.0 {
+            self.shake_time = (self.shake_time - dt).max(0.0);
+        }
+        if self.red_flash > 0.0 {
+            self.red_flash = (self.red_flash - dt * 1.6).max(0.0);
+        }
+        if self.card_flight_t > 0.0 {
+            self.card_flight_t = (self.card_flight_t - dt * 3.8).max(0.0);
+        }
+        if self.reveal_t < 1.0 {
+            self.reveal_t = (self.reveal_t + dt * 1.4).min(1.0);
+        }
+        if self.revolver_spin_vel > 0.05 {
+            self.revolver_angle += self.revolver_spin_vel * dt;
+            self.revolver_spin_vel *= (1.0 - dt * 2.3).max(0.0);
+            if self.revolver_spin_vel < 0.08 {
+                self.revolver_spin_vel = 0.0;
+            }
+        }
+
+        for p in &mut self.particles {
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.vy += 45.0 * dt;
+            p.life -= dt;
+        }
+        self.particles.retain(|p| p.life > 0.0);
+        self.emotes.retain(|e| e.expires_at > now);
+        if let Some((_, exp)) = &self.toast {
+            if *exp <= now {
+                self.toast = None;
+            }
+        }
+    }
+
+    pub fn active_input_mut(&mut self) -> &mut String {
+        match self.active_field {
+            InputField::Name => &mut self.draft_name,
+            InputField::Server => &mut self.draft_server,
+            InputField::Room => &mut self.draft_room,
+        }
+    }
+
+    pub fn append_text(&mut self, text: &str) {
+        if self.screen != Screen::Onboarding {
+            return;
+        }
+        let max_len = match self.active_field {
+            InputField::Name => 12,
+            InputField::Server => 48,
+            InputField::Room => 20,
+        };
+        let field = self.active_input_mut();
+        for ch in text.chars() {
+            if ch.is_control() {
+                continue;
+            }
+            if field.chars().count() < max_len {
+                field.push(ch);
+            }
+        }
+    }
+
+    pub fn backspace(&mut self) {
+        if self.screen != Screen::Onboarding {
+            return;
+        }
+        self.active_input_mut().pop();
+    }
+
+    pub fn handle_click(
+        &mut self,
+        x: i32,
+        y: i32,
+        sound: &SoundBank,
+    ) -> Option<ClientActionRequest> {
+        // Check hitboxes from topmost (last drawn) downward.
+        let found = self
+            .hitboxes
+            .iter()
+            .rev()
+            .find(|h| h.rect.contains(x, y))
+            .map(|h| h.action.clone())?;
+
+        match found {
+            UiAction::FocusField(f) => {
+                self.active_field = f;
+                sound.play(Sfx::Select);
+                None
+            }
+            UiAction::PickAvatar(a) => {
+                self.draft_avatar = a % AVATAR_COUNT;
+                sound.play(Sfx::Select);
+                None
+            }
+            UiAction::ConfirmOnboarding => {
+                let name = self.draft_name.trim().to_string();
+                if name.is_empty() {
+                    self.push_toast("先起个响亮的外号吧!");
+                    return None;
+                }
+                let server = self.draft_server.trim().to_string();
+                let room = self.draft_room.trim().to_string();
+                let reconnect = server != self.config.server_addr
+                    || room != self.config.room_id
+                    || !self.config.configured;
+
+                self.config.name = name;
+                self.config.avatar = self.draft_avatar;
+                self.config.server_addr = if server.is_empty() {
+                    crate::config::DEFAULT_SERVER.to_string()
+                } else {
+                    server
+                };
+                self.config.room_id = if room.is_empty() {
+                    "tavern".to_string()
+                } else {
+                    room
+                };
+                self.config.configured = true;
+                self.config.save();
+
+                self.screen = match self.snapshot.as_ref().map(|s| s.phase) {
+                    Some(RoomPhase::InGame) if !reconnect => Screen::Game,
+                    _ => Screen::Lobby,
+                };
+                sound.play(Sfx::Deal);
+
+                if reconnect {
+                    Some(ClientActionRequest::Reconnect)
+                } else {
+                    Some(ClientActionRequest::Send(ClientMsg::UpdateProfile {
+                        name: self.config.name.clone(),
+                        avatar: self.config.avatar,
+                    }))
+                }
+            }
+            UiAction::OpenProfileEdit => {
+                self.draft_name = self.config.name.clone();
+                self.draft_avatar = self.config.avatar;
+                self.draft_server = self.config.server_addr.clone();
+                self.draft_room = self.config.room_id.clone();
+                self.active_field = InputField::Name;
+                self.show_leaderboard = false;
+                self.screen = Screen::Onboarding;
+                sound.play(Sfx::Select);
+                None
+            }
+            UiAction::ToggleLeaderboard => {
+                self.show_leaderboard = !self.show_leaderboard;
+                sound.play(Sfx::Select);
+                None
+            }
+            UiAction::ToggleMute => {
+                self.config.muted = !self.config.muted;
+                self.config.save();
+                Some(ClientActionRequest::SyncMute(self.config.muted))
+            }
+            UiAction::SetRevolverMode(mode) => {
+                sound.play(Sfx::Select);
+                Some(ClientActionRequest::Send(ClientMsg::ConfigureLobby {
+                    game_mode: GameMode::LiarsDeck,
+                    revolver_mode: mode,
+                }))
+            }
+            UiAction::StartGame => {
+                sound.play(Sfx::Select);
+                Some(ClientActionRequest::Send(ClientMsg::StartGame))
+            }
+            UiAction::RestartToLobby => {
+                sound.play(Sfx::Select);
+                Some(ClientActionRequest::Send(ClientMsg::RestartToLobby))
+            }
+            UiAction::ToggleJoinNext => {
+                let current = self
+                    .snapshot
+                    .as_ref()
+                    .and_then(|s| s.seats.iter().find(|m| m.device_id == self.config.device_id))
+                    .map(|m| m.join_next_round)
+                    .unwrap_or(true);
+                sound.play(Sfx::Select);
+                Some(ClientActionRequest::Send(ClientMsg::SetJoinNext {
+                    join: !current,
+                }))
+            }
+            UiAction::ToggleCard(idx) => {
+                if let Some(pos) = self.selected_cards.iter().position(|&c| c == idx) {
+                    self.selected_cards.remove(pos);
+                    sound.play(Sfx::Select);
+                } else if self.selected_cards.len() < 3 {
+                    self.selected_cards.push(idx);
+                    sound.play(Sfx::Select);
+                } else {
+                    self.push_toast("每次最多选 3 张牌!");
+                }
+                None
+            }
+            UiAction::PlaySelectedCards => {
+                if self.selected_cards.is_empty() {
+                    self.push_toast("先点选 1~3 张要出的牌");
+                    return None;
+                }
+                let cards = self.selected_cards.clone();
+                self.selected_cards.clear();
+                Some(ClientActionRequest::Send(ClientMsg::Action(
+                    GameAction::LiarsPlayCards { card_indices: cards },
+                )))
+            }
+            UiAction::Challenge => Some(ClientActionRequest::Send(ClientMsg::Action(
+                GameAction::LiarsChallenge,
+            ))),
+            UiAction::PullTrigger => Some(ClientActionRequest::Send(ClientMsg::Action(
+                GameAction::LiarsPullTrigger,
+            ))),
+            UiAction::SendEmote(e) => {
+                sound.play(Sfx::Select);
+                Some(ClientActionRequest::Send(ClientMsg::Emote(e)))
+            }
+        }
+    }
+
+    fn next_rand(&mut self) -> f32 {
+        let mut x = self.rng_state;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.rng_state = x;
+        (x & 0xFFFF) as f32 / 65536.0
+    }
+
+    fn spawn_smoke(&mut self, cx: f32, cy: f32) {
+        for _ in 0..16 {
+            let ang = self.next_rand() * std::f32::consts::TAU;
+            let spd = 12.0 + self.next_rand() * 28.0;
+            self.particles.push(Particle {
+                x: cx,
+                y: cy - 18.0,
+                vx: ang.cos() * spd,
+                vy: -25.0 - self.next_rand() * 25.0,
+                life: 0.7 + self.next_rand() * 0.5,
+                max_life: 1.2,
+                color: if self.next_rand() > 0.5 { 0xB8C2CC } else { 0x7A8491 },
+                size: 3,
+            });
+        }
+    }
+
+    fn spawn_explosion(&mut self, cx: f32, cy: f32) {
+        let cols = [pal::RED_BRIGHT, pal::GOLD_BRIGHT, 0xFF8C2E, pal::WHITE];
+        for i in 0..32 {
+            let ang = self.next_rand() * std::f32::consts::TAU;
+            let spd = 30.0 + self.next_rand() * 85.0;
+            self.particles.push(Particle {
+                x: cx,
+                y: cy,
+                vx: ang.cos() * spd,
+                vy: ang.sin() * spd - 20.0,
+                life: 0.5 + self.next_rand() * 0.55,
+                max_life: 1.05,
+                color: cols[i % cols.len()],
+                size: if i % 3 == 0 { 4 } else { 2 },
+            });
+        }
+    }
+
+    fn spawn_confetti(&mut self, cx: f32, cy: f32) {
+        let cols = [
+            pal::GOLD_BRIGHT,
+            pal::GREEN_BRIGHT,
+            pal::BLUE_BRIGHT,
+            pal::PURPLE_BRIGHT,
+            pal::RED_BRIGHT,
+        ];
+        for i in 0..40 {
+            let ang = self.next_rand() * std::f32::consts::TAU;
+            let spd = 25.0 + self.next_rand() * 75.0;
+            self.particles.push(Particle {
+                x: cx,
+                y: cy,
+                vx: ang.cos() * spd,
+                vy: ang.sin() * spd - 45.0,
+                life: 1.0 + self.next_rand() * 0.8,
+                max_life: 1.8,
+                color: cols[i % cols.len()],
+                size: 3,
+            });
+        }
+    }
+}
+
+pub enum ClientActionRequest {
+    Reconnect,
+    Send(ClientMsg),
+    SyncMute(bool),
+}

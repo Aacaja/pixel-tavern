@@ -1,0 +1,290 @@
+use serde::{Deserialize, Serialize};
+
+pub const MAX_PLAYERS: usize = 6;
+pub const MIN_PLAYERS: usize = 2;
+pub const AVATAR_COUNT: u8 = 8;
+
+/// Available game modes in the extensible tavern framework.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GameMode {
+    LiarsDeck,
+}
+
+impl GameMode {
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            GameMode::LiarsDeck => "骗子牌局",
+        }
+    }
+}
+
+/// Revolver cylinder size options for Liar's Deck.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RevolverMode {
+    Fast4,    // 4 chambers, 1 live bullet (queue-friendly speed!)
+    Classic6, // 6 chambers, 1 live bullet (classic tavern drama)
+}
+
+impl RevolverMode {
+    pub fn chambers(&self) -> u8 {
+        match self {
+            RevolverMode::Fast4 => 4,
+            RevolverMode::Classic6 => 6,
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            RevolverMode::Fast4 => "极速4发",
+            RevolverMode::Classic6 => "经典6发",
+        }
+    }
+}
+
+/// Persistent player profile & lifetime statistics stored on the server by `device_id`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlayerRecord {
+    pub device_id: String,
+    pub name: String,
+    pub avatar: u8,
+    pub stats: PlayerStats,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PlayerStats {
+    pub games_played: u32,
+    pub wins: u32,
+    pub win_streak: u32,
+    pub best_streak: u32,
+    /// Bluff plays that went unchallenged (nobody dared call it!)
+    pub bluffs_survived: u32,
+    /// Times caught lying when challenged
+    pub bluffs_caught: u32,
+    /// Successful challenges catching a liar
+    pub liars_caught: u32,
+    /// Wrong challenges against an honest play
+    pub false_challenges: u32,
+    /// Survived pulling the trigger (empty chamber)
+    pub shots_survived: u32,
+    /// Hit the live bullet
+    pub shots_eliminated: u32,
+}
+
+impl PlayerStats {
+    pub fn win_rate_pct(&self) -> u32 {
+        if self.games_played == 0 {
+            0
+        } else {
+            (self.wins * 100) / self.games_played
+        }
+    }
+
+    /// Compute a humorous squad title based on lifetime behavior.
+    pub fn title(&self) -> &'static str {
+        if self.games_played == 0 {
+            return "新来的";
+        }
+        if self.win_streak >= 3 {
+            return "连胜王";
+        }
+        let max_metric = [
+            (self.bluffs_survived, "老影帝"),
+            (self.liars_caught, "抓鬼王"),
+            (self.false_challenges, "大冤种"),
+            (self.shots_survived, "防弹衣"),
+        ];
+        if let Some((val, label)) = max_metric.into_iter().max_by_key(|(v, _)| *v) {
+            if val >= 2 {
+                return label;
+            }
+        }
+        if self.wins >= 2 && self.win_rate_pct() >= 50 {
+            return "酒馆霸主";
+        }
+        "酒馆常客"
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LeaderboardEntry {
+    pub device_id: String,
+    pub name: String,
+    pub avatar: u8,
+    pub title: String,
+    pub stats: PlayerStats,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EmoteKind {
+    Sus,   // 演!
+    Gg,    // 寄
+    Smug,  // 稳了
+    Fire,  // 搞快点
+}
+
+impl EmoteKind {
+    pub fn label(&self) -> &'static str {
+        match self {
+            EmoteKind::Sus => "在演!",
+            EmoteKind::Gg => "这把寄",
+            EmoteKind::Smug => "稳了",
+            EmoteKind::Fire => "搞快点",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CardRank {
+    Queen,
+    King,
+    Ace,
+    Joker,
+}
+
+impl CardRank {
+    pub fn short_label(&self) -> &'static str {
+        match self {
+            CardRank::Queen => "Q",
+            CardRank::King => "K",
+            CardRank::Ace => "A",
+            CardRank::Joker => "JOKER",
+        }
+    }
+
+    pub fn is_valid_for(&self, target: CardRank) -> bool {
+        *self == target || *self == CardRank::Joker
+    }
+}
+
+/// Public seat information visible to everyone in the room.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SeatInfo {
+    pub device_id: String,
+    pub name: String,
+    pub avatar: u8,
+    pub title: String,
+    pub online: bool,
+    pub is_spectator: bool,
+    pub join_next_round: bool,
+}
+
+/// Current room-level status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RoomPhase {
+    Lobby,
+    InGame,
+}
+
+/// Complete per-player room snapshot broadcast by the server.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RoomSnapshot {
+    pub room_id: String,
+    pub phase: RoomPhase,
+    pub game_mode: GameMode,
+    pub revolver_mode: RevolverMode,
+    pub seats: Vec<SeatInfo>,
+    pub game_view: Option<GameView>,
+    pub leaderboard: Vec<LeaderboardEntry>,
+    pub notice: Option<String>,
+}
+
+/// Extensible per-game client view enum.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum GameView {
+    LiarsDeck(LiarsDeckView),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LiarsStage {
+    /// Players take turns playing 1..=3 cards or challenging the previous claim.
+    Playing,
+    /// Cards from the challenged play are revealed briefly before revolver pull.
+    Reveal,
+    /// Loser of the challenge must pull the revolver trigger.
+    Revolver,
+    /// Brief dramatic result of the trigger pull (click or bang) before next hand or match end.
+    ShotResult,
+    /// Match finished, winner crowned!
+    MatchOver,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LiarsPlayerView {
+    pub device_id: String,
+    pub name: String,
+    pub avatar: u8,
+    pub title: String,
+    pub online: bool,
+    pub alive: bool,
+    pub card_count: u8,
+    pub shots_fired: u8,
+    pub max_chambers: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LastClaimView {
+    pub player_id: String,
+    pub player_name: String,
+    pub count: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RevealView {
+    pub challenger_id: String,
+    pub challenger_name: String,
+    pub accused_id: String,
+    pub accused_name: String,
+    pub revealed_cards: Vec<CardRank>,
+    pub was_liar: bool,
+    pub victim_id: String,
+    pub victim_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShotOutcomeView {
+    pub victim_id: String,
+    pub victim_name: String,
+    pub shot_number: u8,
+    pub max_chambers: u8,
+    pub was_lethal: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MatchSummaryView {
+    pub winner_id: String,
+    pub winner_name: String,
+    pub winner_avatar: u8,
+    pub roast_line: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LiarsDeckView {
+    pub hand_number: u32,
+    pub deck_size: u8,
+    pub target_rank: CardRank,
+    pub stage: LiarsStage,
+    pub players: Vec<LiarsPlayerView>,
+    pub turn_player_id: Option<String>,
+    pub must_challenge: bool,
+    pub your_hand: Vec<CardRank>,
+    pub table_pile_count: u8,
+    pub last_claim: Option<LastClaimView>,
+    pub reveal: Option<RevealView>,
+    pub shot_outcome: Option<ShotOutcomeView>,
+    pub summary: Option<MatchSummaryView>,
+    pub banner_text: String,
+    /// Monotonic event counter so the client knows when to trigger animations & SFX.
+    pub event_seq: u64,
+    pub last_event: Option<LiarsEventKind>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LiarsEventKind {
+    HandDealt,
+    CardsPlayed,
+    ChallengeReveal,
+    TriggerReady,
+    ShotClick,
+    ShotBang,
+    MatchWon,
+}
