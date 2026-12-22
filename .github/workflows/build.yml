@@ -66,13 +66,13 @@ jobs:
             $env:PIXEL_TAVERN_SERVER = "127.0.0.1:7777"
           }
           cargo build --release -p pixel-tavern
-          Get-Item target\release\pixel-tavern.exe | Select-Object Name, Length
+          Get-Item target\release\Queue.exe | Select-Object Name, Length
 
       - name: Upload Windows client artifact
         uses: actions/upload-artifact@v7
         with:
-          name: pixel-tavern-windows-x64
-          path: target/release/pixel-tavern.exe
+          name: queue-windows-x64
+          path: target/release/Queue.exe
 
       - name: Upload visual previews
         uses: actions/upload-artifact@v7
@@ -95,12 +95,12 @@ jobs:
         run: |
           if gh release view latest --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload latest \
-              release-assets/pixel-tavern-windows-x64/pixel-tavern.exe \
+              release-assets/queue-windows-x64/Queue.exe \
               --clobber --repo "${GITHUB_REPOSITORY}"
           else
             gh release create latest \
-              release-assets/pixel-tavern-windows-x64/pixel-tavern.exe \
-              --title "Pixel Tavern Latest Build" \
-              --notes "Auto-built via GitHub Actions: Windows native pixel-art client." \
+              release-assets/queue-windows-x64/Queue.exe \
+              --title "Queue Latest Build" \
+              --notes "Auto-built via GitHub Actions: Queue Windows native minimalist TUI pixel client." \
               --repo "${GITHUB_REPOSITORY}"
           fi

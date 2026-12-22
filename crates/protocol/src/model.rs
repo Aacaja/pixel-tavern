@@ -175,6 +175,25 @@ pub enum RoomPhase {
     InGame,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LogKind {
+    System,
+    Play,
+    Challenge,
+    VerdictGood,
+    VerdictBad,
+    ShotSafe,
+    ShotLethal,
+    Win,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LogEntry {
+    pub seq: u64,
+    pub kind: LogKind,
+    pub text: String,
+}
+
 /// Complete per-player room snapshot broadcast by the server.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RoomSnapshot {
@@ -186,6 +205,8 @@ pub struct RoomSnapshot {
     pub game_view: Option<GameView>,
     pub leaderboard: Vec<LeaderboardEntry>,
     pub notice: Option<String>,
+    #[serde(default)]
+    pub room_log: Vec<LogEntry>,
 }
 
 /// Extensible per-game client view enum.
@@ -273,6 +294,8 @@ pub struct LiarsDeckView {
     pub shot_outcome: Option<ShotOutcomeView>,
     pub summary: Option<MatchSummaryView>,
     pub banner_text: String,
+    #[serde(default)]
+    pub event_log: Vec<LogEntry>,
     /// Monotonic event counter so the client knows when to trigger animations & SFX.
     pub event_seq: u64,
     pub last_event: Option<LiarsEventKind>,

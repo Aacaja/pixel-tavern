@@ -1,7 +1,7 @@
 use protocol::{
     ActionOutcome, CardRank, EnginePlayer, GameAction, GameEngine, GameMode, GameView,
-    LastClaimView, LiarsDeckView, LiarsEventKind, LiarsPlayerView, LiarsStage, MatchSummaryView,
-    RevealView, RevolverMode, ShotOutcomeView, StatDelta,
+    LastClaimView, LiarsDeckView, LiarsEventKind, LiarsPlayerView, LiarsStage, LogEntry, LogKind,
+    MatchSummaryView, RevealView, RevolverMode, ShotOutcomeView, StatDelta,
 };
 use rand::seq::SliceRandom;
 use rand::Rng;
@@ -57,6 +57,8 @@ pub struct LiarsDeckEngine {
     shot_outcome: Option<PendingShotOutcome>,
     summary: Option<MatchSummaryView>,
     banner_text: String,
+    event_log: Vec<LogEntry>,
+    log_seq: u64,
     event_seq: u64,
     last_event: Option<LiarsEventKind>,
 }
@@ -100,6 +102,8 @@ impl LiarsDeckEngine {
             shot_outcome: None,
             summary: None,
             banner_text: String::new(),
+            event_log: Vec::new(),
+            log_seq: 0,
             event_seq: 0,
             last_event: None,
         };
@@ -138,6 +142,19 @@ impl LiarsDeckEngine {
     fn bump_event(&mut self, kind: LiarsEventKind) {
         self.event_seq += 1;
         self.last_event = Some(kind);
+    }
+
+    fn push_log(&mut self, kind: LogKind, text: impl Into<String>) {
+        self.log_seq += 1;
+        self.event_log.push(LogEntry {
+            seq: self.log_seq,
+            kind,
+            text: text.into(),
+        });
+        if self.event_log.len() > 24 {
+            let excess = self.event_log.len() - 24;
+            self.event_log.drain(0..excess);
+        }
     }
 
     fn deal_new_hand(&mut self, preferred_starter: usize) {
@@ -186,10 +203,20 @@ impl LiarsDeckEngine {
         self.shot_outcome = None;
         let starter_name = self.players[starter].name.clone();
         self.banner_text = format!(
-            "第{}轮 目标牌「{}」 · 轮到 {} 先出",
+            "第{}轮 目标[{}] 轮到 {}",
             self.hand_number,
             self.target_rank.short_label(),
             starter_name
+        );
+        self.push_log(
+            LogKind::System,
+            format!(
+                "第{}轮发牌({}张)，本轮真牌为 [{}]，{} 先手",
+                self.hand_number,
+                self.deck_size,
+                self.target_rank.short_label(),
+                starter_name
+            ),
         );
         self.bump_event(LiarsEventKind::HandDealt);
     }
@@ -231,14 +258,15 @@ impl LiarsDeckEngine {
 
     fn enter_revolver_stage(&mut self) {
         if let Some(rev) = &self.reveal {
-            let victim = &self.players[rev.victim_idx];
+            let victim_name = self.players[rev.victim_idx].name.clone();
+            let shot_no = self.players[rev.victim_idx].shots_fired + 1;
+            let chambers = self.revolver_mode.chambers();
             self.stage = LiarsStage::Revolver;
             self.turn_idx = rev.victim_idx;
-            self.banner_text = format!(
-                "{} 接受命运制裁！({}/{})",
-                victim.name,
-                victim.shots_fired + 1,
-                self.revolver_mode.chambers()
+            self.banner_text = format!("{} 扣动扳机 ({}/{})", victim_name, shot_no, chambers);
+            self.push_log(
+                LogKind::System,
+                format!("{} 拿起左轮 (第 {}/{} 发)", victim_name, shot_no, chambers),
             );
             self.bump_event(LiarsEventKind::TriggerReady);
         }
@@ -312,19 +340,40 @@ impl LiarsDeckEngine {
 
         if self.is_must_challenge() {
             self.banner_text = format!(
-                "{} 打光手牌宣称 {} 张「{}」！{} 必须开牌！",
+                "{} 出{}张[{}]打空手牌，{} 必须开牌",
                 actor_name,
                 count,
                 self.target_rank.short_label(),
                 next_name
             );
+            self.push_log(
+                LogKind::Play,
+                format!(
+                    "{} 打出最后 {} 张声称 [{}]，{} 必须质疑开牌",
+                    actor_name,
+                    count,
+                    self.target_rank.short_label(),
+                    next_name
+                ),
+            );
         } else {
             self.banner_text = format!(
-                "{} 宣称出了 {} 张「{}」 · 轮到 {}",
+                "{} 宣称 {}张[{}]，轮到 {}",
                 actor_name,
                 count,
                 self.target_rank.short_label(),
                 next_name
+            );
+            self.push_log(
+                LogKind::Play,
+                format!(
+                    "{} 扣出 {} 张牌声称全为 [{}] (桌共{}张)，轮到 {}",
+                    actor_name,
+                    count,
+                    self.target_rank.short_label(),
+                    self.table_pile_count,
+                    next_name
+                ),
             );
         }
 
@@ -350,6 +399,19 @@ impl LiarsDeckEngine {
         let victim_idx = if was_liar { accused_idx } else { challenger_idx };
 
         let mut outcome = ActionOutcome::default();
+        let challenger_name = self.players[challenger_idx].name.clone();
+        let accused_name = self.players[accused_idx].name.clone();
+        let cards_str: String = last
+            .cards
+            .iter()
+            .map(|c| c.short_label())
+            .collect::<Vec<_>>()
+            .join("/");
+        self.push_log(
+            LogKind::Challenge,
+            format!("{} 质疑 {}，翻出 [{}]", challenger_name, accused_name, cards_str),
+        );
+
         if was_liar {
             self.players[challenger_idx].match_liars_caught += 1;
             outcome.stat_deltas.push(StatDelta {
@@ -362,9 +424,10 @@ impl LiarsDeckEngine {
                 bluffs_caught: 1,
                 ..Default::default()
             });
-            self.banner_text = format!(
-                "抓到骗子！{} 在瞎演，上左轮！",
-                self.players[accused_idx].name
+            self.banner_text = format!("识破谎言! {} 上左轮", accused_name);
+            self.push_log(
+                LogKind::VerdictBad,
+                format!("有假牌! {} 撒谎被抓，接受左轮惩罚", accused_name),
             );
         } else {
             self.players[challenger_idx].match_false_challenges += 1;
@@ -373,9 +436,10 @@ impl LiarsDeckEngine {
                 false_challenges: 1,
                 ..Default::default()
             });
-            self.banner_text = format!(
-                "全是真的！{} 冤枉好人，自己上左轮！",
-                self.players[challenger_idx].name
+            self.banner_text = format!("全为真牌! {} 质疑失败上左轮", challenger_name);
+            self.push_log(
+                LogKind::VerdictGood,
+                format!("全是真的! {} 质疑失败，自己上左轮", challenger_name),
             );
         }
 
@@ -449,20 +513,30 @@ impl LiarsDeckEngine {
                 }
                 let roast = self.build_roast_line(winner_idx);
                 let winner = &self.players[winner_idx];
+                let winner_name = winner.name.clone();
                 self.summary = Some(MatchSummaryView {
                     winner_id: winner.device_id.clone(),
-                    winner_name: winner.name.clone(),
+                    winner_name: winner_name.clone(),
                     winner_avatar: winner.avatar,
                     roast_line: roast,
                 });
-                self.banner_text = format!("砰！{} 出局 · {} 独赢酒馆！", victim_name, winner.name);
+                self.banner_text = format!("砰! {} 出局 / {} 获胜", victim_name, winner_name);
+                self.push_log(
+                    LogKind::ShotLethal,
+                    format!("砰! {} 中弹淘汰 (第{}/{}发)", victim_name, shot_number, chambers),
+                );
+                self.push_log(LogKind::Win, format!("{} 成为最后幸存者，赢得本局!", winner_name));
                 self.stage = LiarsStage::MatchOver;
                 outcome.match_finished = true;
                 self.bump_event(LiarsEventKind::MatchWon);
             } else {
                 // Next hand starts from the next alive player after the eliminated player.
                 self.next_starter_idx = self.find_next_alive_after(victim_idx);
-                self.banner_text = format!("砰！！{} 当场寄了！(第{}/{}发)", victim_name, shot_number, chambers);
+                self.banner_text = format!("砰! {} 淘汰 ({}/{})", victim_name, shot_number, chambers);
+                self.push_log(
+                    LogKind::ShotLethal,
+                    format!("砰! {} 中弹淘汰 (第{}/{}发)", victim_name, shot_number, chambers),
+                );
                 self.stage = LiarsStage::ShotResult;
                 self.bump_event(LiarsEventKind::ShotBang);
             }
@@ -480,7 +554,11 @@ impl LiarsDeckEngine {
             });
             // Survivor starts the next hand!
             self.next_starter_idx = victim_idx;
-            self.banner_text = format!("咔哒... 空枪！{} 命真大！({}/{})", victim_name, shot_number, chambers);
+            self.banner_text = format!("咔哒 空枪! {} 存活 ({}/{})", victim_name, shot_number, chambers);
+            self.push_log(
+                LogKind::ShotSafe,
+                format!("咔哒! 空枪，{} 逃过一劫 ({}/{})", victim_name, shot_number, chambers),
+            );
             self.stage = LiarsStage::ShotResult;
             self.bump_event(LiarsEventKind::ShotClick);
         }
@@ -670,6 +748,7 @@ impl GameEngine for LiarsDeckEngine {
             shot_outcome,
             summary: self.summary.clone(),
             banner_text: self.banner_text.clone(),
+            event_log: self.event_log.clone(),
             event_seq: self.event_seq,
             last_event: self.last_event,
         })

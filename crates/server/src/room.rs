@@ -3,8 +3,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use protocol::{
-    ClientMsg, EmoteKind, EnginePlayer, GameAction, GameEngine, GameMode, LiarsStage, MAX_PLAYERS,
-    MIN_PLAYERS, RevolverMode, RoomPhase, RoomSnapshot, SeatInfo, ServerMsg,
+    ClientMsg, EmoteKind, EnginePlayer, GameAction, GameEngine, GameMode, LiarsStage, LogEntry,
+    LogKind, MAX_PLAYERS, MIN_PLAYERS, RevolverMode, RoomPhase, RoomSnapshot, SeatInfo, ServerMsg,
 };
 use tokio::sync::{mpsc, Mutex};
 
@@ -32,6 +32,8 @@ struct Room {
     members: Vec<RoomMember>,
     engine: Option<LiarsDeckEngine>,
     notice: Option<String>,
+    room_log: Vec<LogEntry>,
+    room_log_seq: u64,
     /// Incremented whenever online count changes; used to cancel stale all-offline cleanup timers.
     offline_epoch: u64,
 }
@@ -45,7 +47,22 @@ impl Room {
             members: Vec::new(),
             engine: None,
             notice: None,
+            room_log: Vec::new(),
+            room_log_seq: 0,
             offline_epoch: 0,
+        }
+    }
+
+    fn push_room_log(&mut self, kind: LogKind, text: impl Into<String>) {
+        self.room_log_seq += 1;
+        self.room_log.push(LogEntry {
+            seq: self.room_log_seq,
+            kind,
+            text: text.into(),
+        });
+        if self.room_log.len() > 16 {
+            let excess = self.room_log.len() - 16;
+            self.room_log.drain(0..excess);
         }
     }
 
@@ -149,9 +166,11 @@ impl ServerState {
                 tx: Some(tx),
             });
             if in_game {
-                room.notice = Some(format!("{} 进入观战席，下局自动上桌", rec.name));
+                room.notice = Some(format!("{} 加入观战", rec.name));
+                room.push_room_log(LogKind::System, format!("{} 进入观战席，下局自动入座", rec.name));
             } else {
-                room.notice = Some(format!("{} 推门进入了酒馆", rec.name));
+                room.notice = Some(format!("{} 加入房间", rec.name));
+                room.push_room_log(LogKind::System, format!("{} 进入房间", rec.name));
             }
         }
 
@@ -257,11 +276,9 @@ impl ServerState {
                     {
                         room.game_mode = game_mode;
                         room.revolver_mode = revolver_mode;
-                        room.notice = Some(format!(
-                            "已切换: {} · {}",
-                            game_mode.display_name(),
-                            revolver_mode.label()
-                        ));
+                        let msg = format!("规则已切换: {}", revolver_mode.label());
+                        room.notice = Some(msg.clone());
+                        room.push_room_log(LogKind::System, msg);
                     }
                 }
                 state.broadcast_room(room_key);
@@ -290,7 +307,8 @@ impl ServerState {
                         m.is_spectator = idx >= MAX_PLAYERS;
                         m.join_next_round = true;
                     }
-                    room.notice = Some("已回到大厅，可随时重开新局".into());
+                    room.notice = Some("已返回大厅".into());
+                    room.push_room_log(LogKind::System, "对局已重置，返回大厅");
                 }
                 state.broadcast_room(room_key);
             }
@@ -461,6 +479,7 @@ impl ServerState {
                 game_view,
                 leaderboard: leaderboard.clone(),
                 notice: room.notice.clone(),
+                room_log: room.room_log.clone(),
             };
             let _ = tx.send(ServerMsg::Snapshot(snapshot));
         }

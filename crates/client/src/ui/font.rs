@@ -14,7 +14,7 @@ struct GlyphEntry {
 }
 
 /// 100% pure 1-bit monochrome bitmap pixel font (Fusion Pixel 12px zh_hans, 20,822 glyphs).
-/// Zero anti-aliasing blur — every pixel is crisp like Minecraft & Inscryption Act 2!
+/// Crisp Minecraft-grade pixels with exact pixel-width CJK/ASCII auto word-wrapping.
 pub struct PixelFont {
     ascent: i32,
     glyphs: Vec<GlyphEntry>,
@@ -64,18 +64,55 @@ impl PixelFont {
             .map(|idx| self.glyphs[idx])
     }
 
-    /// Measure exact pixel width at integer scale (`1` = crisp 12px, `2` = crisp 24px).
-    pub fn measure(&self, text: &str, scale: i32) -> i32 {
+    #[inline]
+    pub fn char_advance(&self, ch: char, scale: i32) -> i32 {
         let s = scale.max(1);
+        self.find(ch).map(|g| g.adv as i32).unwrap_or(6) * s
+    }
+
+    pub fn measure(&self, text: &str, scale: i32) -> i32 {
         let mut total = 0;
         for ch in text.chars() {
-            let adv = self.find(ch).map(|g| g.adv as i32).unwrap_or(6);
-            total += adv * s;
+            total += self.char_advance(ch, scale);
         }
         total
     }
 
-    /// Draw razor-sharp 1-bit pixel text at integer scale (`1` = 12px, `2` = 24px).
+    /// Wrap arbitrary mixed Chinese/ASCII text to fit strictly inside `max_w` logical pixels.
+    /// Never loses or clips characters!
+    pub fn wrap_lines(&self, text: &str, max_w: i32) -> Vec<String> {
+        let limit = max_w.max(24);
+        let mut out = Vec::new();
+        for paragraph in text.split('\n') {
+            if paragraph.is_empty() {
+                out.push(String::new());
+                continue;
+            }
+            let mut cur = String::new();
+            let mut cur_w = 0;
+            for ch in paragraph.chars() {
+                let cw = self.char_advance(ch, 1);
+                if cur_w + cw > limit && !cur.is_empty() {
+                    out.push(cur);
+                    cur = String::new();
+                    cur_w = 0;
+                    if ch == ' ' {
+                        continue;
+                    }
+                }
+                cur.push(ch);
+                cur_w += cw;
+            }
+            if !cur.is_empty() {
+                out.push(cur);
+            }
+        }
+        if out.is_empty() {
+            out.push(String::new());
+        }
+        out
+    }
+
     pub fn draw(&self, canvas: &mut Canvas, x: i32, y: i32, text: &str, scale: i32, color: u32) {
         let s = scale.max(1);
         let baseline = y + (self.ascent - 2) * s;
@@ -112,7 +149,6 @@ impl PixelFont {
         }
     }
 
-    /// Classic Minecraft / Inscryption crisp 1-bit text with solid offset drop shadow.
     pub fn draw_shadow(
         &self,
         canvas: &mut Canvas,
@@ -123,7 +159,7 @@ impl PixelFont {
         color: u32,
     ) {
         let s = scale.max(1);
-        self.draw(canvas, x + s, y + s, text, s, pal::INK);
+        self.draw(canvas, x + s, y + s, text, s, pal::SHADOW);
         self.draw(canvas, x, y, text, s, color);
     }
 

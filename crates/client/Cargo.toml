@@ -3,6 +3,10 @@ name = "pixel-tavern"
 version.workspace = true
 edition.workspace = true
 
+[[bin]]
+name = "Queue"
+path = "src/main.rs"
+
 [dependencies]
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 protocol = { path = "../protocol" }

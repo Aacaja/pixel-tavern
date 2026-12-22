@@ -13,7 +13,7 @@ use protocol::ServerMsg;
 use softbuffer::{Context, Surface};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
-use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
@@ -26,7 +26,7 @@ use crate::ui::font::PixelFont;
 use crate::ui::render::render_frame;
 use crate::ui::{AppState, ClientActionRequest, InputField, Screen};
 
-struct PixelTavernApp {
+struct QueueApp {
     state: AppState,
     sound: SoundBank,
     canvas: Canvas,
@@ -35,12 +35,14 @@ struct PixelTavernApp {
     window: Option<Rc<Window>>,
     _context: Option<Context<Rc<Window>>>,
     surface: Option<Surface<Rc<Window>, Rc<Window>>>,
-    viewport: (usize, usize, usize, usize), // (ox, oy, draw_w, draw_h)
+    viewport: (usize, usize, usize, usize),
     focused: bool,
     last_title: String,
+    dirty: bool,
+    next_anim_frame: Option<Instant>,
 }
 
-impl PixelTavernApp {
+impl QueueApp {
     fn new(proxy: EventLoopProxy<AppEvent>) -> Self {
         let cfg = LocalConfig::load();
         let sound = SoundBank::new(cfg.muted);
@@ -63,6 +65,8 @@ impl PixelTavernApp {
             viewport: (0, 0, LOGICAL_W, LOGICAL_H),
             focused: true,
             last_title: String::new(),
+            dirty: true,
+            next_anim_frame: None,
         }
     }
 
@@ -76,10 +80,8 @@ impl PixelTavernApp {
         }
     }
 
-    fn request_redraw(&self) {
-        if let Some(win) = &self.window {
-            win.request_redraw();
-        }
+    fn mark_dirty(&mut self) {
+        self.dirty = true;
     }
 
     fn map_cursor_to_logical(&self, px: f64, py: f64) -> (i32, i32) {
@@ -107,33 +109,38 @@ impl PixelTavernApp {
         }
     }
 
-    fn update_control_flow(&self, event_loop: &ActiveEventLoop) {
-        // Ultra-low CPU discipline:
-        // - Unfocused (player is tabbed into main game): Wait indefinitely (0% CPU!) until OS or network wakes us.
-        // - Focused + active animation: smooth 30 FPS.
-        // - Focused + idle: gentle 4 FPS candle flicker / cursor blink (<0.1% CPU).
+    /// Strict 0% idle CPU scheduler:
+    /// - Unfocused: ControlFlow::Wait (true 0.0% CPU sleep until OS or TCP packet wakes us).
+    /// - Focused + active animation: strictly 30 FPS (33ms interval) ONLY while animating.
+    /// - Focused + idle: ControlFlow::Wait (or wake once at exact expiry of toast/emote/cursor).
+    fn schedule_next_frame(&mut self, event_loop: &ActiveEventLoop) {
         if !self.focused {
+            self.next_anim_frame = None;
             event_loop.set_control_flow(ControlFlow::Wait);
-        } else if self.state.has_active_animation() {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(33),
-            ));
+            return;
+        }
+        if self.state.has_fast_animation() {
+            let next = Instant::now() + Duration::from_millis(33);
+            self.next_anim_frame = Some(next);
+            event_loop.set_control_flow(ControlFlow::WaitUntil(next));
+        } else if let Some(wake) = self.state.next_idle_wakeup() {
+            self.next_anim_frame = Some(wake);
+            event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
         } else {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(250),
-            ));
+            self.next_anim_frame = None;
+            event_loop.set_control_flow(ControlFlow::Wait);
         }
     }
 }
 
-impl ApplicationHandler<AppEvent> for PixelTavernApp {
+impl ApplicationHandler<AppEvent> for QueueApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
         }
-        // Exact 2x integer physical size (680x840) so every single pixel is a razor-sharp 2x2 square!
+        // Exact 2x integer physical size (720x880) so every pixel is a razor-sharp 2x2 square.
         let attrs = Window::default_attributes()
-            .with_title("像素小酒馆 · 排队开黑")
+            .with_title("Queue")
             .with_inner_size(PhysicalSize::new(
                 (LOGICAL_W * 2) as u32,
                 (LOGICAL_H * 2) as u32,
@@ -149,11 +156,10 @@ impl ApplicationHandler<AppEvent> for PixelTavernApp {
         self._context = Some(context);
         self.surface = Some(surface);
         self.sync_window_title();
-        self.request_redraw();
-        self.update_control_flow(event_loop);
+        self.mark_dirty();
     }
 
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: AppEvent) {
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: AppEvent) {
         match event {
             AppEvent::NetStatus(st) => {
                 self.state.net_status = st;
@@ -171,11 +177,11 @@ impl ApplicationHandler<AppEvent> for PixelTavernApp {
                 ServerMsg::Error { message } => {
                     self.state.push_toast(message);
                 }
-                ServerMsg::Pong => {}
+                ServerMsg::Pong => return,
             },
         }
-        self.request_redraw();
-        self.update_control_flow(event_loop);
+        self.state.last_frame = Instant::now();
+        self.mark_dirty();
     }
 
     fn window_event(
@@ -192,16 +198,25 @@ impl ApplicationHandler<AppEvent> for PixelTavernApp {
                 self.focused = f;
                 if f {
                     self.state.last_frame = Instant::now();
-                    self.request_redraw();
+                    self.mark_dirty();
                 }
-                self.update_control_flow(event_loop);
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let (lx, ly) = self.map_cursor_to_logical(position.x, position.y);
                 if lx != self.state.mouse_x || ly != self.state.mouse_y {
                     self.state.mouse_x = lx;
                     self.state.mouse_y = ly;
-                    self.request_redraw();
+                    self.mark_dirty();
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let dy = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => (p.y / 24.0) as f32,
+                };
+                if dy.abs() > 0.05 {
+                    self.state.scroll_log_by(if dy > 0.0 { 2 } else { -2 });
+                    self.mark_dirty();
                 }
             }
             WindowEvent::MouseInput {
@@ -216,7 +231,8 @@ impl ApplicationHandler<AppEvent> for PixelTavernApp {
                     self.dispatch_client_req(req);
                 }
                 self.sync_window_title();
-                self.request_redraw();
+                self.state.last_frame = Instant::now();
+                self.mark_dirty();
             }
             WindowEvent::Ime(ime) => {
                 match ime {
@@ -229,7 +245,7 @@ impl ApplicationHandler<AppEvent> for PixelTavernApp {
                     }
                     _ => {}
                 }
-                self.request_redraw();
+                self.mark_dirty();
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 if self.state.screen == Screen::Onboarding {
@@ -237,13 +253,13 @@ impl ApplicationHandler<AppEvent> for PixelTavernApp {
                         Key::Named(NamedKey::Backspace) => self.state.backspace(),
                         Key::Named(NamedKey::Tab) => {
                             self.state.active_field = match self.state.active_field {
-                                InputField::Name => InputField::Server,
-                                InputField::Server => InputField::Room,
-                                InputField::Room => InputField::Name,
+                                InputField::Name => InputField::Room,
+                                InputField::Room => InputField::Server,
+                                InputField::Server => InputField::Name,
                             };
                         }
                         Key::Named(NamedKey::Enter) => {
-                            if let Some(req) = self.state.handle_click(170, 350, &self.sound) {
+                            if let Some(req) = self.state.handle_click(180, 370, &self.sound) {
                                 self.dispatch_client_req(req);
                             }
                         }
@@ -253,18 +269,32 @@ impl ApplicationHandler<AppEvent> for PixelTavernApp {
                             }
                         }
                     }
-                    self.request_redraw();
-                } else if matches!(event.logical_key, Key::Named(NamedKey::Escape)) {
-                    if self.state.show_leaderboard {
-                        self.state.show_leaderboard = false;
-                        self.request_redraw();
+                    self.mark_dirty();
+                } else {
+                    match &event.logical_key {
+                        Key::Named(NamedKey::Escape) => {
+                            if self.state.show_leaderboard || self.state.show_rules {
+                                self.state.show_leaderboard = false;
+                                self.state.show_rules = false;
+                                self.mark_dirty();
+                            }
+                        }
+                        Key::Character(s) if s.as_str() == "?" => {
+                            self.state.show_rules = !self.state.show_rules;
+                            if self.state.show_rules {
+                                self.state.show_leaderboard = false;
+                            }
+                            self.mark_dirty();
+                        }
+                        _ => {}
                     }
                 }
             }
             WindowEvent::Resized(_) => {
-                self.request_redraw();
+                self.mark_dirty();
             }
             WindowEvent::RedrawRequested => {
+                self.dirty = false;
                 self.state.step_animations();
                 render_frame(&mut self.state, &mut self.canvas, &self.font);
 
@@ -285,17 +315,24 @@ impl ApplicationHandler<AppEvent> for PixelTavernApp {
                         }
                     }
                 }
-                self.update_control_flow(event_loop);
+                self.schedule_next_frame(event_loop);
             }
             _ => {}
         }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if self.focused {
-            self.request_redraw();
+        let now = Instant::now();
+        let timer_due = self.next_anim_frame.is_some_and(|t| now >= t);
+        if self.dirty || (self.focused && timer_due) {
+            if let Some(win) = &self.window {
+                win.request_redraw();
+            }
         }
-        self.update_control_flow(event_loop);
+        // Only update control flow when we're not about to immediately redraw
+        if !self.dirty && !(self.focused && timer_due) {
+            self.schedule_next_frame(event_loop);
+        }
     }
 }
 
@@ -304,7 +341,7 @@ fn main() {
         .build()
         .expect("create event loop");
     let proxy = event_loop.create_proxy();
-    let mut app = PixelTavernApp::new(proxy);
+    let mut app = QueueApp::new(proxy);
     event_loop.run_app(&mut app).expect("run event loop");
 }
 
@@ -313,10 +350,10 @@ mod visual_tests {
     use super::*;
     use protocol::{
         CardRank, GameMode, GameView, LeaderboardEntry, LiarsDeckView, LiarsEventKind,
-        LiarsPlayerView, LiarsStage, PlayerStats, RevolverMode, RoomPhase, RoomSnapshot, SeatInfo,
+        LiarsPlayerView, LiarsStage, LogEntry, LogKind, PlayerStats, RevolverMode, RoomPhase,
+        RoomSnapshot, SeatInfo,
     };
 
-    /// Renders sample screens headlessly to PPM files so we can visually inspect every pixel!
     #[test]
     fn render_headless_preview_frames() {
         let out_dir = std::env::temp_dir().join("pixel_tavern_previews");
@@ -324,12 +361,12 @@ mod visual_tests {
         let mut canvas = Canvas::new(LOGICAL_W, LOGICAL_H);
         let font = PixelFont::load();
 
-        // 1. Onboarding screen
+        // 1. Minimalist Profile Screen
         let mut cfg = LocalConfig {
             device_id: "dev-me".into(),
             name: "老王".into(),
             avatar: 0,
-            server_addr: "tavern.example.com:7777".into(),
+            server_addr: "queue.example.com:7777".into(),
             room_id: "tavern".into(),
             muted: false,
             configured: false,
@@ -337,9 +374,9 @@ mod visual_tests {
         let mut app = AppState::new(cfg.clone());
         app.draft_name = "老王".into();
         render_frame(&mut app, &mut canvas, &font);
-        write_ppm_2x(&out_dir.join("01_onboarding.ppm"), &canvas);
+        write_ppm_2x(&out_dir.join("01_profile.ppm"), &canvas);
 
-        // 2. Lobby screen (3 friends seated)
+        // 2. Minimalist Lobby Screen
         cfg.configured = true;
         let mut app2 = AppState::new(cfg.clone());
         app2.net_status = crate::net::NetStatus::Connected;
@@ -412,13 +449,19 @@ mod visual_tests {
             game_view: None,
             leaderboard: sample_lb.clone(),
             notice: None,
+            room_log: vec![
+                LogEntry { seq: 1, kind: LogKind::System, text: "老王 进入房间".into() },
+                LogEntry { seq: 2, kind: LogKind::System, text: "阿强 进入房间".into() },
+                LogEntry { seq: 3, kind: LogKind::System, text: "小白 进入房间，规则: 极速4发".into() },
+            ],
         });
         render_frame(&mut app2, &mut canvas, &font);
         write_ppm_2x(&out_dir.join("02_lobby.ppm"), &canvas);
 
-        // 3. In-game playing screen
+        // 3. In-game screen with long auto-wrapped event log
         app2.screen = Screen::Game;
         app2.selected_cards = vec![0, 2];
+        app2.card_lift = [8.0, 0.0, 8.0, 0.0, 0.0];
         app2.push_emote("dev-2".into(), protocol::EmoteKind::Sus);
         app2.snapshot = Some(RoomSnapshot {
             room_id: "tavern".into(),
@@ -428,6 +471,7 @@ mod visual_tests {
             seats: vec![],
             leaderboard: sample_lb,
             notice: None,
+            room_log: vec![],
             game_view: Some(GameView::LiarsDeck(LiarsDeckView {
                 hand_number: 2,
                 deck_size: 20,
@@ -486,7 +530,12 @@ mod visual_tests {
                 reveal: None,
                 shot_outcome: None,
                 summary: None,
-                banner_text: "阿强 宣称出了 2 张「Q」 · 轮到 老王".into(),
+                banner_text: "阿强 宣称 2张[Q]，轮到 老王".into(),
+                event_log: vec![
+                    LogEntry { seq: 1, kind: LogKind::System, text: "第2轮发牌(20张)，本轮真牌为 [Q]，小白 先手".into() },
+                    LogEntry { seq: 2, kind: LogKind::Play, text: "小白 扣出 2 张牌声称全为 [Q] (桌共2张)，轮到 阿强".into() },
+                    LogEntry { seq: 3, kind: LogKind::Play, text: "阿强 扣出 2 张牌声称全为 [Q] (桌共4张)，轮到 老王".into() },
+                ],
                 event_seq: 5,
                 last_event: Some(LiarsEventKind::CardsPlayed),
             })),
@@ -494,7 +543,14 @@ mod visual_tests {
         render_frame(&mut app2, &mut canvas, &font);
         write_ppm_2x(&out_dir.join("03_ingame.ppm"), &canvas);
 
-        // 4. Reveal stage preview
+        // 4. Rules modal preview
+        app2.show_rules = true;
+        app2.rules_page = 0;
+        render_frame(&mut app2, &mut canvas, &font);
+        write_ppm_2x(&out_dir.join("04_rules.ppm"), &canvas);
+        app2.show_rules = false;
+
+        // 5. Reveal preview
         if let Some(snap) = &mut app2.snapshot {
             if let Some(GameView::LiarsDeck(v)) = &mut snap.game_view {
                 v.stage = LiarsStage::Reveal;
@@ -508,14 +564,23 @@ mod visual_tests {
                     victim_id: "dev-2".into(),
                     victim_name: "阿强".into(),
                 });
-                v.banner_text = "抓到骗子！阿强 在瞎演，上左轮！".into();
+                v.event_log.push(LogEntry {
+                    seq: 4,
+                    kind: LogKind::Challenge,
+                    text: "老王 质疑 阿强，翻出 [Q/K]".into(),
+                });
+                v.event_log.push(LogEntry {
+                    seq: 5,
+                    kind: LogKind::VerdictBad,
+                    text: "有假牌! 阿强 撒谎被抓，接受左轮惩罚".into(),
+                });
             }
         }
         app2.reveal_t = 1.0;
         render_frame(&mut app2, &mut canvas, &font);
-        write_ppm_2x(&out_dir.join("04_reveal.ppm"), &canvas);
+        write_ppm_2x(&out_dir.join("05_reveal.ppm"), &canvas);
 
-        // 5. Revolver stage preview
+        // 6. Revolver preview
         if let Some(snap) = &mut app2.snapshot {
             if let Some(GameView::LiarsDeck(v)) = &mut snap.game_view {
                 v.stage = LiarsStage::Revolver;
@@ -529,11 +594,10 @@ mod visual_tests {
                     victim_id: "dev-me".into(),
                     victim_name: "老王".into(),
                 });
-                v.banner_text = "老王 接受命运制裁！(2/4)".into();
             }
         }
         render_frame(&mut app2, &mut canvas, &font);
-        write_ppm_2x(&out_dir.join("05_revolver.ppm"), &canvas);
+        write_ppm_2x(&out_dir.join("06_revolver.ppm"), &canvas);
     }
 
     fn write_ppm_2x(path: &std::path::Path, canvas: &Canvas) {

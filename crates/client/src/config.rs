@@ -64,8 +64,15 @@ fn config_path() -> PathBuf {
     // Allow portable config right beside the executable (great for Windows friends!).
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let portable = dir.join("pixel-tavern-profile.json");
-            if portable.exists() || can_write_dir(dir) {
+            let portable = dir.join("queue-profile.json");
+            let legacy = dir.join("pixel-tavern-profile.json");
+            if portable.exists() {
+                return portable;
+            }
+            if legacy.exists() {
+                return legacy;
+            }
+            if can_write_dir(dir) {
                 return portable;
             }
         }

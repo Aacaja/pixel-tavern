@@ -134,7 +134,7 @@ fn net_worker(cmd_rx: Receiver<NetCmd>, proxy: EventLoopProxy<AppEvent>) {
                     break;
                 }
             }
-            match cmd_rx.recv_timeout(Duration::from_millis(80)) {
+            match cmd_rx.recv_timeout(Duration::from_millis(1000)) {
                 Ok(NetCmd::Connect { addr, hello }) => {
                     target = Some((addr, hello));
                     reconnect_now = true;

@@ -5,4 +5,5 @@
 *.db
 *.tmp
 pixel-tavern-profile.json
+queue-profile.json
 .DS_Store
