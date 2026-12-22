@@ -660,9 +660,9 @@ fn render_opponents(
             draw_chamber_pips(canvas, tx, r.y + 52, opp.shots_fired, opp.max_chambers, !opp.alive);
         }
 
-        // Floating emote speech bubble above opponent
+        // Floating emote speech bubble pinned cleanly inside upper-right of opponent box
         if let Some(em) = app.emotes.iter().find(|e| e.device_id == opp.device_id) {
-            draw_emote_bubble(canvas, font, r.x + r.w / 2, r.y + 2, &em.text);
+            draw_emote_bubble(canvas, font, r.x + r.w - 24, r.y + 22, &em.text);
         }
     }
 }
@@ -996,14 +996,14 @@ fn render_my_hud(
         );
     } else {
         let cw = 48;
-        let ch = 64;
+        let ch = 60;
         let gap = 8;
         let total = hand.len() as i32 * cw + (hand.len() as i32 - 1) * gap;
         let sx = (LOGICAL_W as i32 - total) / 2;
         for (idx, &rank) in hand.iter().enumerate() {
             let selected = app.selected_cards.contains(&idx);
-            let y_base = 356;
-            let card_rect = Rect::new(sx + idx as i32 * (cw + gap), y_base - if selected { 9 } else { 0 }, cw, ch);
+            let y_base = 360;
+            let card_rect = Rect::new(sx + idx as i32 * (cw + gap), y_base - if selected { 7 } else { 0 }, cw, ch);
             let hovered = is_my_play_turn && !view.must_challenge && card_rect.contains(app.mouse_x, app.mouse_y);
             let draw_r = Rect::new(card_rect.x, card_rect.y - if hovered && !selected { 3 } else { 0 }, cw, ch);
             draw_card_face(canvas, draw_r, rank, selected, None);
