@@ -259,7 +259,7 @@ impl ApplicationHandler<AppEvent> for QueueApp {
                             };
                         }
                         Key::Named(NamedKey::Enter) => {
-                            if let Some(req) = self.state.handle_click(180, 370, &self.sound) {
+                            if let Some(req) = self.state.handle_click(340, 228, &self.sound) {
                                 self.dispatch_client_req(req);
                             }
                         }
@@ -543,9 +543,8 @@ mod visual_tests {
         render_frame(&mut app2, &mut canvas, &font);
         write_ppm_2x(&out_dir.join("03_ingame.ppm"), &canvas);
 
-        // 4. Rules modal preview
+        // 4. Open-book Rules spread preview
         app2.show_rules = true;
-        app2.rules_page = 0;
         render_frame(&mut app2, &mut canvas, &font);
         write_ppm_2x(&out_dir.join("04_rules.ppm"), &canvas);
         app2.show_rules = false;
@@ -598,6 +597,11 @@ mod visual_tests {
         }
         render_frame(&mut app2, &mut canvas, &font);
         write_ppm_2x(&out_dir.join("06_revolver.ppm"), &canvas);
+
+        // 7. Leaderboard modal preview
+        app2.show_leaderboard = true;
+        render_frame(&mut app2, &mut canvas, &font);
+        write_ppm_2x(&out_dir.join("07_leaderboard.ppm"), &canvas);
     }
 
     fn write_ppm_2x(path: &std::path::Path, canvas: &Canvas) {

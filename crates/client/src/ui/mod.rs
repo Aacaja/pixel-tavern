@@ -37,7 +37,6 @@ pub enum UiAction {
     OpenProfileEdit,
     ToggleLeaderboard,
     ToggleRules,
-    SetRulesPage(u8),
     ScrollLog(i32),
     ToggleMute,
     SetRevolverMode(RevolverMode),
@@ -67,6 +66,14 @@ pub struct Particle {
     pub size: i32,
 }
 
+pub struct Shockwave {
+    pub cx: i32,
+    pub cy: i32,
+    pub radius: f32,
+    pub max_radius: f32,
+    pub color: u32,
+}
+
 pub struct FloatingEmote {
     pub device_id: String,
     pub text: String,
@@ -80,8 +87,6 @@ pub struct AppState {
     pub snapshot: Option<RoomSnapshot>,
     pub show_leaderboard: bool,
     pub show_rules: bool,
-    pub rules_page: u8,
-    /// Lines scrolled UP from the newest bottom line of the event log (0 = pinned to newest).
     pub log_scroll: usize,
 
     // Profile form state
@@ -92,11 +97,11 @@ pub struct AppState {
     pub draft_avatar: u8,
     pub ime_preedit: String,
 
-    // Gameplay state
+    // Gameplay interactive state
     pub selected_cards: Vec<usize>,
     pub last_seen_event_seq: u64,
-    /// Smoothly interpolated vertical lift for each hand card (0.0..=10.0 px)
     pub card_lift: [f32; 5],
+    pub glint_t: f32,
 
     // Mouse & hitboxes
     pub mouse_x: i32,
@@ -104,8 +109,10 @@ pub struct AppState {
     pub hovered_card: Option<usize>,
     pub hitboxes: Vec<HitBox>,
 
-    // Refined lightweight animations (0% CPU when settled!)
+    // Refined lightweight animations (0.0% CPU when idle/unfocused!)
     pub tick: u32,
+    pub candle_step: u32,
+    pub last_candle_at: Instant,
     pub last_frame: Instant,
     pub shake_time: f32,
     pub shake_amp: f32,
@@ -115,6 +122,7 @@ pub struct AppState {
     pub revolver_angle: f32,
     pub revolver_spin_vel: f32,
     pub particles: Vec<Particle>,
+    pub shockwaves: Vec<Shockwave>,
     pub emotes: Vec<FloatingEmote>,
     pub toast: Option<(String, Instant)>,
     pub rng_state: u32,
@@ -131,6 +139,7 @@ impl AppState {
         let draft_server = config.server_addr.clone();
         let draft_room = config.room_id.clone();
         let draft_avatar = config.avatar % AVATAR_COUNT;
+        let now = Instant::now();
         Self {
             config,
             screen,
@@ -138,7 +147,6 @@ impl AppState {
             snapshot: None,
             show_leaderboard: false,
             show_rules: false,
-            rules_page: 0,
             log_scroll: 0,
             active_field: InputField::Name,
             draft_name,
@@ -149,12 +157,15 @@ impl AppState {
             selected_cards: Vec::new(),
             last_seen_event_seq: 0,
             card_lift: [0.0; 5],
+            glint_t: 0.0,
             mouse_x: -100,
             mouse_y: -100,
             hovered_card: None,
             hitboxes: Vec::new(),
             tick: 0,
-            last_frame: Instant::now(),
+            candle_step: 0,
+            last_candle_at: now,
+            last_frame: now,
             shake_time: 0.0,
             shake_amp: 0.0,
             red_flash: 0.0,
@@ -163,6 +174,7 @@ impl AppState {
             revolver_angle: 0.0,
             revolver_spin_vel: 0.0,
             particles: Vec::new(),
+            shockwaves: Vec::new(),
             emotes: Vec::new(),
             toast: None,
             rng_state: 0x1234_5678,
@@ -224,7 +236,6 @@ impl AppState {
             if v.event_seq != self.last_seen_event_seq {
                 self.last_seen_event_seq = v.event_seq;
                 self.selected_cards.clear();
-                // Pin log back to newest entry on each new game event
                 self.log_scroll = 0;
                 if let Some(ev) = v.last_event {
                     match ev {
@@ -239,35 +250,63 @@ impl AppState {
                             self.card_flight_t = 1.0;
                             self.shake_time = 0.14;
                             self.shake_amp = 2.0;
+                            self.shockwaves.push(Shockwave {
+                                cx: 196,
+                                cy: 122,
+                                radius: 8.0,
+                                max_radius: 42.0,
+                                color: pal::GOLD,
+                            });
                         }
                         LiarsEventKind::ChallengeReveal => {
                             sound.play(Sfx::Challenge);
                             self.reveal_t = 0.0;
-                            self.shake_time = 0.25;
-                            self.shake_amp = 3.2;
+                            self.shake_time = 0.28;
+                            self.shake_amp = 3.5;
+                            self.shockwaves.push(Shockwave {
+                                cx: 196,
+                                cy: 124,
+                                radius: 10.0,
+                                max_radius: 62.0,
+                                color: pal::BLOOD_HI,
+                            });
                         }
                         LiarsEventKind::TriggerReady => {
-                            self.revolver_spin_vel = 15.0;
+                            self.revolver_spin_vel = 16.0;
                         }
                         LiarsEventKind::ShotClick => {
                             sound.play(Sfx::Click);
-                            self.revolver_spin_vel = 8.5;
-                            self.spawn_smoke(180.0, 152.0);
+                            self.revolver_spin_vel = 9.0;
+                            self.spawn_smoke(196.0, 122.0);
+                            self.shockwaves.push(Shockwave {
+                                cx: 196,
+                                cy: 122,
+                                radius: 14.0,
+                                max_radius: 48.0,
+                                color: pal::MOSS_HI,
+                            });
                         }
                         LiarsEventKind::ShotBang => {
                             sound.play(Sfx::Bang);
-                            self.revolver_spin_vel = 19.0;
-                            self.shake_time = 0.50;
-                            self.shake_amp = 6.0;
-                            self.red_flash = 0.80;
-                            self.spawn_explosion(180.0, 152.0);
+                            self.revolver_spin_vel = 20.0;
+                            self.shake_time = 0.55;
+                            self.shake_amp = 6.5;
+                            self.red_flash = 0.85;
+                            self.spawn_explosion(196.0, 122.0);
+                            self.shockwaves.push(Shockwave {
+                                cx: 196,
+                                cy: 122,
+                                radius: 8.0,
+                                max_radius: 78.0,
+                                color: pal::BLOOD_HI,
+                            });
                         }
                         LiarsEventKind::MatchWon => {
                             sound.play(Sfx::Victory);
-                            self.shake_time = 0.35;
-                            self.shake_amp = 4.0;
+                            self.shake_time = 0.38;
+                            self.shake_amp = 4.2;
                             self.red_flash = 0.45;
-                            self.spawn_confetti(180.0, 145.0);
+                            self.spawn_confetti(196.0, 118.0);
                         }
                     }
                 }
@@ -295,14 +334,16 @@ impl AppState {
         (0..5).any(|i| (self.card_lift[i] - self.target_card_lift(i)).abs() > 0.15)
     }
 
-    /// Returns true ONLY while an active motion/effect needs 30 FPS frames.
-    /// When false, the window sleeps at 0.0% CPU!
+    /// True ONLY while an active motion/effect needs 30 FPS frames.
+    /// Automatically drops back to 0% / gentle 2 FPS candle breathe the moment motion settles!
     pub fn has_fast_animation(&self) -> bool {
         self.shake_time > 0.0
             || self.red_flash > 0.0
             || self.card_flight_t > 0.0
+            || self.glint_t > 0.0
             || self.revolver_spin_vel > 0.12
             || !self.particles.is_empty()
+            || !self.shockwaves.is_empty()
             || self.cards_animating()
             || self.snapshot.as_ref().is_some_and(|s| {
                 matches!(
@@ -312,27 +353,18 @@ impl AppState {
             })
     }
 
-    /// Returns the next timestamp we need to wake up to expire an emote/toast or blink cursor.
+    /// Ultra-low-CPU idle wakeups (450ms gentle candle breathe = <0.05% CPU while focused;
+    /// 0.0% CPU when unfocused!).
     pub fn next_idle_wakeup(&self) -> Option<Instant> {
         let now = Instant::now();
-        let mut earliest: Option<Instant> = None;
-        let mut consider = |t: Instant| {
-            earliest = Some(match earliest {
-                Some(prev) => prev.min(t),
-                None => t,
-            });
-        };
-
-        if self.screen == Screen::Onboarding {
-            consider(now + Duration::from_millis(500));
-        }
+        let mut earliest = now + Duration::from_millis(450);
         for e in &self.emotes {
-            consider(e.expires_at);
+            earliest = earliest.min(e.expires_at);
         }
         if let Some((_, exp)) = &self.toast {
-            consider(*exp);
+            earliest = earliest.min(*exp);
         }
-        earliest
+        Some(earliest)
     }
 
     pub fn step_animations(&mut self) {
@@ -340,6 +372,11 @@ impl AppState {
         let dt = (now - self.last_frame).as_secs_f32().min(0.06);
         self.last_frame = now;
         self.tick = self.tick.wrapping_add(1);
+
+        if now.duration_since(self.last_candle_at) >= Duration::from_millis(400) {
+            self.last_candle_at = now;
+            self.candle_step = self.candle_step.wrapping_add(1);
+        }
 
         // Smooth eased hand card lift
         let lerp_k = (dt * 18.0).min(1.0);
@@ -353,6 +390,9 @@ impl AppState {
             }
         }
 
+        if self.glint_t > 0.0 {
+            self.glint_t = (self.glint_t - dt * 2.4).max(0.0);
+        }
         if self.shake_time > 0.0 {
             self.shake_time = (self.shake_time - dt).max(0.0);
         }
@@ -360,23 +400,28 @@ impl AppState {
             self.red_flash = (self.red_flash - dt * 1.8).max(0.0);
         }
         if self.card_flight_t > 0.0 {
-            self.card_flight_t = (self.card_flight_t - dt * 3.6).max(0.0);
+            self.card_flight_t = (self.card_flight_t - dt * 3.4).max(0.0);
         }
         if self.reveal_t < 1.0 {
             self.reveal_t = (self.reveal_t + dt * 1.45).min(1.0);
         }
         if self.revolver_spin_vel > 0.05 {
             self.revolver_angle += self.revolver_spin_vel * dt;
-            self.revolver_spin_vel *= (1.0 - dt * 2.4).max(0.0);
+            self.revolver_spin_vel *= (1.0 - dt * 2.3).max(0.0);
             if self.revolver_spin_vel < 0.10 {
                 self.revolver_spin_vel = 0.0;
             }
         }
 
+        for sw in &mut self.shockwaves {
+            sw.radius += (sw.max_radius - sw.radius) * (dt * 8.5).min(1.0) + dt * 28.0;
+        }
+        self.shockwaves.retain(|sw| sw.radius < sw.max_radius);
+
         for p in &mut self.particles {
             p.x += p.vx * dt;
             p.y += p.vy * dt;
-            p.vy += 45.0 * dt;
+            p.vy += 42.0 * dt;
             p.life -= dt;
         }
         self.particles.retain(|p| p.life > 0.0);
@@ -525,11 +570,6 @@ impl AppState {
                 sound.play(Sfx::Select);
                 None
             }
-            UiAction::SetRulesPage(p) => {
-                self.rules_page = p.min(1);
-                sound.play(Sfx::Select);
-                None
-            }
             UiAction::ScrollLog(delta) => {
                 self.scroll_log_by(delta);
                 sound.play(Sfx::Select);
@@ -542,6 +582,7 @@ impl AppState {
             }
             UiAction::SetRevolverMode(mode) => {
                 sound.play(Sfx::Select);
+                self.revolver_spin_vel = 9.0;
                 Some(ClientActionRequest::Send(ClientMsg::ConfigureLobby {
                     game_mode: GameMode::LiarsDeck,
                     revolver_mode: mode,
@@ -573,6 +614,7 @@ impl AppState {
                     sound.play(Sfx::Select);
                 } else if self.selected_cards.len() < 3 {
                     self.selected_cards.push(idx);
+                    self.glint_t = 1.0; // trigger subtle gold sheen sweep!
                     sound.play(Sfx::Select);
                 } else {
                     self.push_toast("每次最多选择 3 张牌");
@@ -613,19 +655,19 @@ impl AppState {
     }
 
     fn spawn_smoke(&mut self, cx: f32, cy: f32) {
-        for _ in 0..14 {
+        for _ in 0..16 {
             let ang = self.next_rand() * std::f32::consts::TAU;
-            let spd = 12.0 + self.next_rand() * 24.0;
+            let spd = 12.0 + self.next_rand() * 26.0;
             let vy = -22.0 - self.next_rand() * 22.0;
-            let life = 0.6 + self.next_rand() * 0.45;
-            let color = if self.next_rand() > 0.5 { pal::FG_MUTED } else { pal::BORDER_HI };
+            let life = 0.65 + self.next_rand() * 0.45;
+            let color = if self.next_rand() > 0.5 { 0xC4BEB3 } else { 0x80796F };
             self.particles.push(Particle {
                 x: cx,
                 y: cy - 16.0,
                 vx: ang.cos() * spd,
                 vy,
                 life,
-                max_life: 1.05,
+                max_life: 1.1,
                 color,
                 size: 2,
             });
@@ -633,18 +675,18 @@ impl AppState {
     }
 
     fn spawn_explosion(&mut self, cx: f32, cy: f32) {
-        let cols = [pal::DANGER, pal::ACCENT, pal::WHITE, 0xFF9E64];
-        for i in 0..28 {
+        let cols = [pal::BLOOD_HI, pal::AMBER, 0xFF8C2E, pal::WHITE];
+        for i in 0..32 {
             let ang = self.next_rand() * std::f32::consts::TAU;
-            let spd = 30.0 + self.next_rand() * 80.0;
-            let life = 0.45 + self.next_rand() * 0.45;
+            let spd = 30.0 + self.next_rand() * 88.0;
+            let life = 0.48 + self.next_rand() * 0.5;
             self.particles.push(Particle {
                 x: cx,
                 y: cy,
                 vx: ang.cos() * spd,
                 vy: ang.sin() * spd - 16.0,
                 life,
-                max_life: 0.9,
+                max_life: 0.98,
                 color: cols[i % cols.len()],
                 size: if i % 3 == 0 { 3 } else { 2 },
             });
@@ -652,10 +694,10 @@ impl AppState {
     }
 
     fn spawn_confetti(&mut self, cx: f32, cy: f32) {
-        let cols = [pal::ACCENT, pal::OK, pal::INFO, pal::JOKER, pal::DANGER];
-        for i in 0..34 {
+        let cols = [pal::AMBER, pal::GOLD, pal::MOSS_HI, pal::BLOOD_HI, pal::ARCANE_HI];
+        for i in 0..36 {
             let ang = self.next_rand() * std::f32::consts::TAU;
-            let spd = 24.0 + self.next_rand() * 70.0;
+            let spd = 24.0 + self.next_rand() * 72.0;
             let life = 0.9 + self.next_rand() * 0.7;
             self.particles.push(Particle {
                 x: cx,

@@ -1,41 +1,66 @@
 use crate::ui::font::PixelFont;
 
-/// Pure-CPU pixel-art software framebuffer (0% GPU usage!).
-/// Internal logical resolution: 360 x 440 -> EXACT 2x integer scaled (720 x 880) on desktop!
-pub const LOGICAL_W: usize = 360;
-pub const LOGICAL_H: usize = 440;
+/// Pure-CPU 16:9 widescreen pixel-art framebuffer (0% GPU usage!).
+/// Internal logical resolution: 480 x 270 (exact 16:9) -> EXACT 2x integer scaled (960 x 540) on desktop!
+pub const LOGICAL_W: usize = 480;
+pub const LOGICAL_H: usize = 270;
 
-/// Refined Minimalist TUI Terminal Palette (0x00RRGGBB).
-/// Calm deep matte obsidian + razor-sharp box-drawing borders + curated high-contrast accents.
+/// Refined Inscryption-inspired Modern Dark Cabin & Candlelit Woodcut Palette (0x00RRGGBB).
 pub mod pal {
-    pub const SHADOW: u32 = 0x050608;
-    pub const BG: u32 = 0x0C0E13;
-    pub const SURFACE: u32 = 0x12161E;
-    pub const SURFACE_ALT: u32 = 0x181E29;
-    pub const SURFACE_HI: u32 = 0x202736;
+    pub const INK: u32 = 0x070607;
+    pub const SHADOW: u32 = 0x050405;
+    pub const CABIN_DARK: u32 = 0x100C0B;
+    pub const CABIN_MID: u32 = 0x19120F;
+    pub const WOOD_DEEP: u32 = 0x241914;
+    pub const WOOD_MID: u32 = 0x3B281E;
+    pub const WOOD_LIGHT: u32 = 0x5E4030;
+    pub const WOOD_RIM: u32 = 0x8A6247;
 
-    pub const BORDER: u32 = 0x2A3242;
-    pub const BORDER_HI: u32 = 0x4A5873;
+    // Dark moss & aged sage baize tabletop
+    pub const BAIZE_EDGE: u32 = 0x111713;
+    pub const BAIZE_DARK: u32 = 0x17201A;
+    pub const BAIZE_MID: u32 = 0x1F2C22;
+    pub const BAIZE_WARM: u32 = 0x2A3828;
+    pub const BAIZE_GLOW: u32 = 0x34422D;
+    pub const SIGIL: u32 = 0x4A4331;
 
-    pub const FG: u32 = 0xE6EDF3;
-    pub const FG_MUTED: u32 = 0x8B949E;
-    pub const FG_DIM: u32 = 0x4E5768;
+    // Warm candlelight amber & brushed antique brass
+    pub const AMBER: u32 = 0xFFE394;
+    pub const GOLD: u32 = 0xE8B44C;
+    pub const GOLD_MID: u32 = 0xB37D2A;
+    pub const GOLD_DARK: u32 = 0x5E3B14;
 
-    pub const ACCENT: u32 = 0xE5C07B;     // Warm amber (turn, target, selected)
-    pub const ACCENT_DIM: u32 = 0x3D321F;
-    pub const DANGER: u32 = 0xF7768E;     // Crisp crimson (challenge, liar, shot)
-    pub const DANGER_DIM: u32 = 0x3B1A24;
-    pub const OK: u32 = 0x73DACA;         // Crisp mint (play, valid, online, safe)
-    pub const OK_DIM: u32 = 0x173633;
-    pub const INFO: u32 = 0x7AA2F7;       // Terminal blue (rules, system, logs)
-    pub const INFO_DIM: u32 = 0x1B2845;
-    pub const JOKER: u32 = 0xBB9AF7;      // Terminal violet (wildcard ★)
+    // Crimson sealing wax & blood ink
+    pub const BLOOD_HI: u32 = 0xF25252;
+    pub const BLOOD: u32 = 0xC42B33;
+    pub const BLOOD_MID: u32 = 0x8F1D24;
+    pub const BLOOD_DARK: u32 = 0x470E13;
 
-    pub const CARD_BG: u32 = 0xEDE8DC;    // Crisp minimal off-white card face
-    pub const CARD_SHADE: u32 = 0xD8D1C2;
-    pub const CARD_INK: u32 = 0x13161E;
-    pub const CARD_BACK: u32 = 0x1B202C;
-    pub const WHITE: u32 = 0xFFFFFF;
+    // Emerald / verdigris confirm
+    pub const MOSS_HI: u32 = 0x6ED48A;
+    pub const MOSS: u32 = 0x398752;
+    pub const MOSS_DARK: u32 = 0x1A4228;
+
+    // Arcane cobalt & royal plum
+    pub const ARCANE_HI: u32 = 0x82B7F5;
+    pub const ARCANE: u32 = 0x4674B8;
+    pub const ARCANE_DARK: u32 = 0x1D2E4A;
+    pub const PLUM: u32 = 0x9B54BD;
+
+    // Aged Inscryption parchment stock
+    pub const PARCH_HI: u32 = 0xF5E4C3;
+    pub const PARCH: u32 = 0xE6CCA0;
+    pub const PARCH_MID: u32 = 0xCFAF7C;
+    pub const PARCH_DARK: u32 = 0xA38151;
+    pub const CARD_INK: u32 = 0x1B120E;
+    pub const CARD_BACK: u32 = 0x361418;
+    pub const CARD_BACK_HI: u32 = 0x521F25;
+
+    // Crisp bone-ivory typography
+    pub const BONE: u32 = 0xF2E6CE;
+    pub const BONE_MUTED: u32 = 0xB3A086;
+    pub const BONE_DIM: u32 = 0x6E5F4D;
+    pub const WHITE: u32 = 0xFFF9EB;
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -60,19 +85,28 @@ pub struct Canvas {
     pub w: usize,
     pub h: usize,
     pub pixels: Vec<u32>,
+    backdrop_cache: Vec<u32>,
     pub offset_x: i32,
     pub offset_y: i32,
 }
 
 impl Canvas {
     pub fn new(w: usize, h: usize) -> Self {
+        let backdrop_cache = build_cabin_backdrop(w, h);
+        let pixels = backdrop_cache.clone();
         Self {
             w,
             h,
-            pixels: vec![pal::BG; w * h],
+            pixels,
+            backdrop_cache,
             offset_x: 0,
             offset_y: 0,
         }
+    }
+
+    /// Blazing-fast ~40us memcpy of precomputed dark candlelit timber backdrop (0% CPU waste!).
+    pub fn clear_cabin_backdrop(&mut self) {
+        self.pixels.copy_from_slice(&self.backdrop_cache);
     }
 
     #[inline]
@@ -144,86 +178,169 @@ impl Canvas {
         }
     }
 
-    /// Subtle matte TUI terminal canvas with ultra-faint pixel dot grid (1 dot every 16px).
-    pub fn draw_tui_backdrop(&mut self) {
-        self.pixels.fill(pal::BG);
-        for y in (8..self.h).step_by(16) {
-            for x in (8..self.w).step_by(16) {
-                self.pixels[y * self.w + x] = 0x161B24;
+    /// Refined Inscryption-grade carved dark-oak panel with subtle top highlight,
+    /// crisp obsidian outer contour, optional brass corner pins, and optional embedded header tag.
+    pub fn draw_wood_panel(
+        &mut self,
+        r: Rect,
+        fill_top: u32,
+        fill_bot: u32,
+        bevel_hi: u32,
+        bevel_lo: u32,
+        brass_pins: bool,
+        font: Option<&PixelFont>,
+        title: Option<(&str, u32)>,
+    ) {
+        // Soft ground shadow
+        self.fill_rect_alpha(r.x + 2, r.y + 2, r.w, r.h, pal::SHADOW, 175);
+
+        // Interior with fast 2-band dithered transition (no per-pixel floats!)
+        let mid_y = r.y + (r.h * 3) / 5;
+        for py in (r.y + 2)..(r.y + r.h - 2) {
+            for px in (r.x + 2)..(r.x + r.w - 2) {
+                let col = if py > mid_y + 3 {
+                    fill_bot
+                } else if py >= mid_y - 3 && ((px + py) & 1 == 0) {
+                    fill_bot
+                } else {
+                    fill_top
+                };
+                self.set_px(px, py, col);
             }
         }
-    }
 
-    /// Signature minimalist TUI box (`┌─ TITLE ───────────────┐`) with optional right tag!
-    pub fn draw_tui_box(
-        &mut self,
-        r: Rect,
-        fill: u32,
-        border: u32,
-        font: &PixelFont,
-        title: Option<(&str, u32)>,
-        right_tag: Option<(&str, u32)>,
-    ) {
-        self.fill_rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, fill);
-        self.stroke_rect(r.x, r.y, r.w, r.h, border);
-        // Subtle 1px inner corner accents for crisp terminal precision
-        self.set_px(r.x, r.y, pal::BG);
-        self.set_px(r.x + r.w - 1, r.y, pal::BG);
-        self.set_px(r.x, r.y + r.h - 1, pal::BG);
-        self.set_px(r.x + r.w - 1, r.y + r.h - 1, pal::BG);
+        // Inner 3D carved bevel
+        self.fill_rect(r.x + 2, r.y + 1, r.w - 4, 1, bevel_hi);
+        self.fill_rect(r.x + 1, r.y + 2, 1, r.h - 4, bevel_hi);
+        self.fill_rect(r.x + 2, r.y + r.h - 2, r.w - 4, 1, bevel_lo);
+        self.fill_rect(r.x + r.w - 2, r.y + 2, 1, r.h - 4, bevel_lo);
 
-        if let Some((t, col)) = title {
-            let tw = font.measure(t, 1);
+        // Chamfered outer pitch-ink outline
+        self.fill_rect(r.x + 1, r.y, r.w - 2, 1, pal::INK);
+        self.fill_rect(r.x + 1, r.y + r.h - 1, r.w - 2, 1, pal::INK);
+        self.fill_rect(r.x, r.y + 1, 1, r.h - 2, pal::INK);
+        self.fill_rect(r.x + r.w - 1, r.y + 1, 1, r.h - 2, pal::INK);
+
+        if brass_pins && r.w >= 26 && r.h >= 22 {
+            for (px, py) in [
+                (r.x + 3, r.y + 3),
+                (r.x + r.w - 5, r.y + 3),
+                (r.x + 3, r.y + r.h - 5),
+                (r.x + r.w - 5, r.y + r.h - 5),
+            ] {
+                self.fill_rect(px, py, 2, 2, pal::GOLD_DARK);
+                self.set_px(px, py, pal::GOLD);
+            }
+        }
+
+        if let (Some(f), Some((t, col))) = (font, title) {
+            let tw = f.measure(t, 1);
             let tx = r.x + 10;
-            // Break the top border cleanly behind the embedded title
-            self.fill_rect(tx - 3, r.y - 4, tw + 6, 10, fill);
-            self.fill_rect(tx - 3, r.y - 5, tw + 6, 5, pal::BG);
-            font.draw(self, tx, r.y - 6, t, 1, col);
-        }
-
-        if let Some((rt, col)) = right_tag {
-            let rw = font.measure(rt, 1);
-            let rx = r.x + r.w - rw - 10;
-            self.fill_rect(rx - 3, r.y - 4, rw + 6, 10, fill);
-            self.fill_rect(rx - 3, r.y - 5, rw + 6, 5, pal::BG);
-            font.draw(self, rx, r.y - 6, rt, 1, col);
+            self.fill_rect(tx - 3, r.y - 4, tw + 6, 10, fill_top);
+            self.fill_rect(tx - 3, r.y - 5, tw + 6, 5, pal::CABIN_DARK);
+            f.draw_shadow(self, tx, r.y - 6, t, 1, col);
         }
     }
 
-    /// Minimalist crisp TUI button with refined hover highlight & subtle left indicator bar.
-    pub fn draw_tui_button(
+    /// Rich carved tabletop with dark mahogany frame, brass corner brackets,
+    /// and warm candlelit moss baize cloth with Bayer-dithered center spotlight.
+    pub fn draw_ritual_table(&mut self, table: Rect, active_glow: Option<u32>) {
+        // Outer dark mahogany frame
+        let rim = active_glow.unwrap_or(pal::WOOD_RIM);
+        self.draw_wood_panel(
+            table,
+            pal::WOOD_MID,
+            pal::WOOD_DEEP,
+            rim,
+            pal::INK,
+            true,
+            None,
+            None,
+        );
+
+        let mat = Rect::new(table.x + 5, table.y + 5, table.w - 10, table.h - 10);
+        let cx = mat.x + mat.w / 2;
+        let cy = mat.y + mat.h / 2;
+        let inv_rx2 = 1.0 / ((mat.w as f32 * 0.56).max(1.0).powi(2));
+        let inv_ry2 = 1.0 / ((mat.h as f32 * 0.58).max(1.0).powi(2));
+
+        for py in mat.y..(mat.y + mat.h) {
+            let dy = (py - cy) as f32;
+            let dy2 = dy * dy * inv_ry2;
+            for px in mat.x..(mat.x + mat.w) {
+                let dx = (px - cx) as f32;
+                let d2 = dx * dx * inv_rx2 + dy2;
+                let b = bayer2(px, py) * 0.14;
+                let col = if d2 < 0.14 + b {
+                    pal::BAIZE_GLOW
+                } else if d2 < 0.36 + b {
+                    pal::BAIZE_WARM
+                } else if d2 < 0.68 + b {
+                    pal::BAIZE_MID
+                } else if d2 < 1.02 + b {
+                    pal::BAIZE_DARK
+                } else {
+                    pal::BAIZE_EDGE
+                };
+                self.set_px(px, py, col);
+            }
+        }
+
+        // Recessed inner shadow around felt edge (real tabletop depth!)
+        self.fill_rect_alpha(mat.x, mat.y, mat.w, 2, pal::INK, 150);
+        self.fill_rect_alpha(mat.x, mat.y, 2, mat.h, pal::INK, 120);
+        self.stroke_rect(mat.x, mat.y, mat.w, mat.h, pal::INK);
+
+        // Delicate gold-ochre inlaid ritual border & corner filigree
+        self.stroke_rect(mat.x + 3, mat.y + 3, mat.w - 6, mat.h - 6, pal::SIGIL);
+        for (kx, ky) in [
+            (mat.x + 5, mat.y + 5),
+            (mat.x + mat.w - 8, mat.y + 5),
+            (mat.x + 5, mat.y + mat.h - 8),
+            (mat.x + mat.w - 8, mat.y + mat.h - 8),
+        ] {
+            self.fill_rect(kx, ky + 1, 3, 1, pal::GOLD_MID);
+            self.fill_rect(kx + 1, ky, 1, 3, pal::GOLD_MID);
+            self.set_px(kx + 1, ky + 1, pal::AMBER);
+        }
+    }
+
+    /// Tactile carved pixel-RPG button with 3D highlight edge, shaded base, and smooth hover lift.
+    pub fn draw_pixel_button(
         &mut self,
         r: Rect,
-        fill: u32,
-        border: u32,
-        accent: u32,
+        bg: u32,
+        hi: u32,
+        sh: u32,
+        rim: u32,
         hovered: bool,
         disabled: bool,
     ) {
-        let (bg, bd, bar) = if disabled {
-            (pal::BG, 0x1E232E, 0x1E232E)
+        let (fill, top_hi, bot_sh, frame) = if disabled {
+            (0x1D1715, 0x2B221E, 0x120E0D, 0x2A221F)
         } else if hovered {
-            (lighten(fill, 16), accent, accent)
+            (lighten(bg, 18), lighten(hi, 22), sh, pal::AMBER)
         } else {
-            (fill, border, accent)
+            (bg, hi, sh, rim)
         };
         let dy = if hovered && !disabled { -1 } else { 0 };
         let rr = Rect::new(r.x, r.y + dy, r.w, r.h);
 
-        if hovered && !disabled {
-            self.fill_rect_alpha(r.x + 1, r.y + 2, r.w, r.h, pal::SHADOW, 140);
-        }
-        self.fill_rect(rr.x + 1, rr.y + 1, rr.w - 2, rr.h - 2, bg);
-        self.stroke_rect(rr.x, rr.y, rr.w, rr.h, bd);
-        // Subtle 2px accent strip on left edge when active/enabled
-        if !disabled && r.w >= 54 {
-            self.fill_rect(rr.x + 1, rr.y + 2, 2, rr.h - 4, bar);
-        }
-        // Crisp 1px chamfered corners
-        self.set_px(rr.x, rr.y, pal::BG);
-        self.set_px(rr.x + rr.w - 1, rr.y, pal::BG);
-        self.set_px(rr.x, rr.y + rr.h - 1, pal::BG);
-        self.set_px(rr.x + rr.w - 1, rr.y + rr.h - 1, pal::BG);
+        self.fill_rect_alpha(r.x + 1, r.y + 2, r.w, r.h, pal::SHADOW, 180);
+        self.fill_rect(rr.x + 1, rr.y + 1, rr.w - 2, rr.h - 2, fill);
+        // Subtle 1px top & left light catch
+        self.fill_rect(rr.x + 2, rr.y + 2, rr.w - 4, 1, top_hi);
+        self.fill_rect(rr.x + 2, rr.y + 2, 1, rr.h - 5, top_hi);
+        // 2px carved bottom shadow thickness
+        self.fill_rect(rr.x + 2, rr.y + rr.h - 4, rr.w - 4, 2, bot_sh);
+        self.fill_rect(rr.x + rr.w - 3, rr.y + 3, 1, rr.h - 6, bot_sh);
+        // Frame
+        self.stroke_rect(rr.x + 1, rr.y + 1, rr.w - 2, rr.h - 2, frame);
+        // Notched pitch-ink contour
+        self.fill_rect(rr.x + 1, rr.y, rr.w - 2, 1, pal::INK);
+        self.fill_rect(rr.x + 1, rr.y + rr.h - 1, rr.w - 2, 1, pal::INK);
+        self.fill_rect(rr.x, rr.y + 1, 1, rr.h - 2, pal::INK);
+        self.fill_rect(rr.x + rr.w - 1, rr.y + 1, 1, rr.h - 2, pal::INK);
     }
 
     pub fn fill_circle(&mut self, cx: i32, cy: i32, radius: i32, color: u32) {
@@ -232,6 +349,17 @@ impl Canvas {
             for dx in -radius..=radius {
                 if dx * dx + dy * dy <= r2 {
                     self.set_px(cx + dx, cy + dy, color);
+                }
+            }
+        }
+    }
+
+    pub fn fill_circle_alpha(&mut self, cx: i32, cy: i32, radius: i32, color: u32, alpha: u8) {
+        let r2 = radius * radius;
+        for dy in -radius..=radius {
+            for dx in -radius..=radius {
+                if dx * dx + dy * dy <= r2 {
+                    self.blend_px(cx + dx, cy + dy, color, alpha);
                 }
             }
         }
@@ -250,9 +378,25 @@ impl Canvas {
         }
     }
 
-    /// Strict INTEGER pixel scaling (1x, 2x, 3x...) so every pixel is an exact razor-sharp square.
+    pub fn draw_ring_alpha(&mut self, cx: i32, cy: i32, radius: i32, color: u32, alpha: u8) {
+        if radius <= 0 || alpha == 0 {
+            return;
+        }
+        let r_outer = radius * radius;
+        let r_inner = (radius - 2).max(0) * (radius - 2).max(0);
+        for dy in -radius..=radius {
+            for dx in -radius..=radius {
+                let d2 = dx * dx + dy * dy;
+                if d2 <= r_outer && d2 >= r_inner {
+                    self.blend_px(cx + dx, cy + dy, color, alpha);
+                }
+            }
+        }
+    }
+
+    /// Strict INTEGER pixel scaling with fast scanline `copy_within` (minimal CPU cost!).
     pub fn blit_to_window(&self, dst: &mut [u32], dst_w: usize, dst_h: usize) -> (usize, usize, usize, usize) {
-        dst.fill(pal::BG);
+        dst.fill(pal::INK);
         if dst_w == 0 || dst_h == 0 {
             return (0, 0, 0, 0);
         }
@@ -306,9 +450,69 @@ impl Canvas {
     }
 }
 
+/// Precomputed ONCE at startup: cozy dark candlelit walnut cabin timber backdrop.
+fn build_cabin_backdrop(w: usize, h: usize) -> Vec<u32> {
+    let mut buf = vec![pal::CABIN_DARK; w * h];
+    let cx = w as f32 * 0.44;
+    let cy = h as f32 * 0.48;
+    for y in 0..h {
+        let plank = y / 18;
+        let seam = y % 18 == 0;
+        let hi_edge = y % 18 == 1;
+        let base = if seam {
+            pal::INK
+        } else if hi_edge {
+            0x211712
+        } else if plank % 2 == 0 {
+            0x18110E
+        } else {
+            0x150F0C
+        };
+        for x in 0..w {
+            let mut col = base;
+            if !seam {
+                let joint_x = ((plank * 113 + 57) % w) as i32;
+                if x as i32 == joint_x {
+                    col = pal::INK;
+                } else if (x * 7 + y * 13) % 37 == 0 && !hi_edge {
+                    col = darken(col, 5);
+                }
+                let dx = (x as f32 - cx) / (w as f32 * 0.55);
+                let dy = (y as f32 - cy) / (h as f32 * 0.62);
+                let dist = (dx * dx + dy * dy).sqrt();
+                let b = bayer2(x as i32, y as i32);
+                if dist > 0.86 + b * 0.18 {
+                    col = darken(col, 7);
+                } else if dist < 0.42 + b * 0.14 {
+                    col = lighten(col, 5);
+                }
+            }
+            buf[y * w + x] = col;
+        }
+    }
+    buf
+}
+
+#[inline]
+pub fn bayer2(x: i32, y: i32) -> f32 {
+    match ((x & 1), (y & 1)) {
+        (0, 0) => 0.0,
+        (1, 1) => 0.33,
+        (1, 0) => 0.66,
+        _ => 1.0,
+    }
+}
+
 pub fn lighten(c: u32, delta: u32) -> u32 {
     let r = (((c >> 16) & 0xFF) + delta).min(255);
     let g = (((c >> 8) & 0xFF) + delta).min(255);
     let b = ((c & 0xFF) + delta).min(255);
+    (r << 16) | (g << 8) | b
+}
+
+pub fn darken(c: u32, delta: u32) -> u32 {
+    let r = ((c >> 16) & 0xFF).saturating_sub(delta);
+    let g = ((c >> 8) & 0xFF).saturating_sub(delta);
+    let b = (c & 0xFF).saturating_sub(delta);
     (r << 16) | (g << 8) | b
 }
