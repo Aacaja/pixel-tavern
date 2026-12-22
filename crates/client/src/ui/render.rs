@@ -262,8 +262,8 @@ fn render_title_profile(app: &mut AppState, canvas: &mut Canvas, font: &PixelFon
     draw_revolver_cylinder(canvas, 113, 196, 22, 6, 1, (app.candle_step as f32) * 0.25, false);
 
     // Small wax seal ornament in bottom corners
-    canvas.fill_rect(36, 238, 154, 1, pal::SIGIL);
-    font.draw_centered(canvas, 113, 242, "2-6P", 1, pal::BONE_DIM, true);
+    canvas.fill_rect(36, 231, 154, 1, pal::SIGIL);
+    font.draw_centered(canvas, 113, 236, "2-6P", 1, pal::BONE_DIM, true);
 
     // Right Registration Ledger (x: 224..=468, y: 12..=258)
     let form = Rect::new(224, 12, 244, 246);
@@ -471,8 +471,8 @@ fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &PixelFont) {
         }
     }
 
-    // Right Sidebar (x: 342..=470, y: 28..=262)
-    let mode_r = Rect::new(342, 28, 128, 86);
+    // Right Sidebar (x: 342..=470, y: 31..=262)
+    let mode_r = Rect::new(342, 31, 128, 83);
     canvas.draw_wood_panel(
         mode_r,
         pal::WOOD_DEEP,
@@ -595,8 +595,8 @@ fn render_game(app: &mut AppState, canvas: &mut Canvas, font: &PixelFont) {
         render_spectator_area(app, canvas, font, &snap);
     }
 
-    // 4. Right Tactical Sidebar (x: 342..=472, y: 26..=264)
-    let log_r = Rect::new(342, 26, 130, 132);
+    // 4. Right Tactical Sidebar (x: 342..=472, y: 31..=264)
+    let log_r = Rect::new(342, 31, 130, 127);
     render_chronicle_box(app, canvas, font, log_r, "牌局记录", &view.event_log);
 
     render_right_controls(app, canvas, font, me_opt.as_ref(), &view);

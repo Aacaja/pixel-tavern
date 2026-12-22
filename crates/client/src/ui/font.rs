@@ -92,7 +92,8 @@ impl PixelFont {
             let mut cur_w = 0;
             for ch in paragraph.chars() {
                 let cw = self.char_advance(ch, 1);
-                if cur_w + cw > limit && !cur.is_empty() {
+                let is_closing_punct = matches!(ch, '，' | '。' | '、' | '；' | '：' | '！' | '？' | ')' | '）' | ']' | '」' | ',' | '.' | '!' | '?');
+                if cur_w + cw > limit && !cur.is_empty() && !is_closing_punct {
                     out.push(cur);
                     cur = String::new();
                     cur_w = 0;
