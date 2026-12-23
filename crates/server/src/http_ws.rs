@@ -11,6 +11,8 @@ const INDEX_HTML: &str = include_str!("../../../web/index.html");
 const MANIFEST_JSON: &str = include_str!("../../../web/manifest.webmanifest");
 const SW_JS: &str = include_str!("../../../web/sw.js");
 const ICON_SVG: &str = include_str!("../../../web/icon.svg");
+const FONT_UNIFONT16: &[u8] = include_bytes!("../../../web/unifont16.woff2");
+const FONT_FUSION12: &[u8] = include_bytes!("../../../web/fusion12.woff2");
 
 pub async fn handle_http_or_ws(mut stream: TcpStream, state: SharedState) -> Result<(), String> {
     let mut header_buf = Vec::with_capacity(2048);
@@ -104,7 +106,12 @@ pub async fn handle_http_or_ws(mut stream: TcpStream, state: SharedState) -> Res
         "/download/Queue.html" => {
             let safe_host = host.replace(['"', '\'', '<', '>', '\\', '\r', '\n'], "");
             let inject = format!("<script>window.__QUEUE_DEFAULT_HOST__=\"{safe_host}\";</script></head>");
-            let customized = INDEX_HTML.replacen("</head>", &inject, 1);
+            let mut customized = INDEX_HTML.replacen("</head>", &inject, 1);
+            if !safe_host.is_empty() {
+                customized = customized
+                    .replace("url('/font/unifont16.woff2')", &format!("url('http://{safe_host}/font/unifont16.woff2')"))
+                    .replace("url('/font/fusion12.woff2')", &format!("url('http://{safe_host}/font/fusion12.woff2')"));
+            }
             let body = if head_only { b"".as_slice() } else { customized.as_bytes() };
             let _ = write_http_response(
                 &mut stream,
@@ -148,6 +155,34 @@ pub async fn handle_http_or_ws(mut stream: TcpStream, state: SharedState) -> Res
                 "image/svg+xml; charset=utf-8",
                 body,
                 &[("Cache-Control", "public, max-age=86400")],
+            )
+            .await;
+        }
+        "/font/unifont16.woff2" => {
+            let body = if head_only { b"".as_slice() } else { FONT_UNIFONT16 };
+            let _ = write_http_response(
+                &mut stream,
+                "200 OK",
+                "font/woff2",
+                body,
+                &[
+                    ("Cache-Control", "public, max-age=31536000, immutable"),
+                    ("Access-Control-Allow-Origin", "*"),
+                ],
+            )
+            .await;
+        }
+        "/font/fusion12.woff2" => {
+            let body = if head_only { b"".as_slice() } else { FONT_FUSION12 };
+            let _ = write_http_response(
+                &mut stream,
+                "200 OK",
+                "font/woff2",
+                body,
+                &[
+                    ("Cache-Control", "public, max-age=31536000, immutable"),
+                    ("Access-Control-Allow-Origin", "*"),
+                ],
             )
             .await;
         }

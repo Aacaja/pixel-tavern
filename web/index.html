@@ -11,9 +11,19 @@
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <style>
   @font-face {
-    font-family: 'FusionPixel';
-    src: url('https://cdn.jsdelivr.net/gh/TakWolf/fusion-pixel-font@latest/dist/fusion-pixel-12px-proportional-zh_hans.woff2') format('woff2');
-    font-display: swap;
+    font-family: 'Unifont16';
+    src: url('/font/unifont16.woff2') format('woff2');
+    font-weight: 400;
+    font-style: normal;
+    font-display: block;
+  }
+
+  @font-face {
+    font-family: 'Fusion12';
+    src: url('/font/fusion12.woff2') format('woff2');
+    font-weight: 400;
+    font-style: normal;
+    font-display: block;
   }
 
   :root {
@@ -57,7 +67,9 @@
     --text-sub: #A99E96;
     --text-dim: #6B615C;
 
-    --px-font: 'FusionPixel', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', monospace;
+    --px-16: 'Unifont16', 'Microsoft YaHei', 'PingFang SC', monospace;
+    --px-12: 'Fusion12', 'Unifont16', 'Microsoft YaHei', monospace;
+    --px-font: var(--px-16);
     --spring: cubic-bezier(0.22, 1.28, 0.36, 1);
     --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   }
@@ -76,18 +88,18 @@
     overflow: hidden;
     background: var(--void);
     color: var(--text);
-    font-family: var(--px-font);
-    font-size: 14px;
+    font-family: var(--px-16);
+    font-size: 16px;
     font-weight: 400;
     font-synthesis: none;
-    line-height: 1.45;
-    -webkit-font-smoothing: none;
-    font-smooth: never;
+    letter-spacing: 0.6px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
   }
 
-  /* Crisp 1-bit pixel font discipline: never smear bitmap strokes with fake browser bold! */
-  b, strong, h1, h2, h3, h4, .wordmark, .hero-title, .seat-name, .opp-name, .winner-title, .odds-val, .px-btn.primary, .px-btn.danger, .px-btn.gold-active, .cartridge.active, .chronicle-head, .emote-bubble, .stamp-badge, .rank-pill, .toast {
-    font-weight: 400;
+  /* Strict integer pixel-grid typography: zero fake browser bold, zero blurry fractional sizing! */
+  b, strong, h1, h2, h3, h4, .wordmark, .hero-title, .seat-name, .opp-name, .winner-title, .odds-val, .px-btn, .cartridge, .chronicle-head, .emote-bubble, .stamp-badge, .rank-pill, .toast {
+    font-weight: 400 !important;
     font-synthesis: none;
   }
 
@@ -182,14 +194,15 @@
     border: 2px solid var(--rim);
     background: var(--surface-2);
     color: var(--text-sub);
-    font-family: var(--px-font);
-    font-size: 13px;
-    padding: 7px 13px;
+    font-family: var(--px-16);
+    font-size: 16px;
+    letter-spacing: 0.8px;
+    padding: 6px 13px;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 7px;
     position: relative;
     box-shadow:
       inset 0 2px 0 rgba(255, 255, 255, 0.08),
@@ -311,7 +324,8 @@
   .led.err { background: var(--crimson-hi); box-shadow: 0 0 10px var(--crimson-hi); }
 
   .wordmark {
-    font-size: 22px;
+    font-family: var(--px-12);
+    font-size: 24px;
     letter-spacing: 5px;
     color: var(--ivory-hi);
     text-shadow: 0 2px 0 #09070A, 0 0 18px rgba(242, 193, 90, 0.22);
@@ -328,7 +342,9 @@
     box-shadow:
       inset 0 2px 0 rgba(255, 240, 210, 0.08),
       0 4px 0 #080609;
-    font-size: 13px;
+    font-family: var(--px-16);
+    font-size: 16px;
+    letter-spacing: 0.6px;
     color: var(--text);
     transition: border-color 240ms var(--ease-out), box-shadow 240ms var(--ease-out), transform 240ms var(--spring);
   }
@@ -345,6 +361,12 @@
     display: flex;
     align-items: center;
     gap: 7px;
+  }
+  .top-actions .px-btn, .taunts-grid .px-btn, .seg-row .px-btn {
+    font-family: var(--px-12);
+    font-size: 12px;
+    letter-spacing: 1px;
+    padding: 7px 11px;
   }
 
   /* ================= MAIN VIEWPORT ================= */
@@ -376,8 +398,8 @@
   }
 
   .hero-title {
-    font-size: 46px;
-    font-weight: 700;
+    font-family: var(--px-12);
+    font-size: 48px;
     letter-spacing: 12px;
     padding-left: 12px;
     color: var(--ivory-hi);
@@ -403,8 +425,9 @@
   }
 
   .hero-sub {
+    font-family: var(--px-12);
     font-size: 12px;
-    letter-spacing: 3px;
+    letter-spacing: 2px;
     color: var(--text-sub);
   }
 
@@ -437,7 +460,9 @@
 
   .profile-card h2 {
     margin: 0;
-    font-size: 20px;
+    font-family: var(--px-12);
+    font-size: 24px;
+    letter-spacing: 2px;
     color: var(--ivory-hi);
     display: flex;
     align-items: center;
@@ -447,7 +472,9 @@
   }
 
   .field-label {
+    font-family: var(--px-12);
     font-size: 12px;
+    letter-spacing: 1px;
     color: var(--text-sub);
     margin-bottom: 6px;
     display: block;
@@ -458,9 +485,10 @@
     background: #0D0A0F;
     border: 2px solid var(--rim);
     color: var(--text);
-    font-family: var(--px-font);
-    font-size: 14px;
-    padding: 10px 12px;
+    font-family: var(--px-16);
+    font-size: 16px;
+    letter-spacing: 0.6px;
+    padding: 9px 12px;
     outline: none;
     box-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.55);
     transition: border-color 140ms ease, box-shadow 140ms ease;
@@ -602,7 +630,9 @@
     padding: 6px 12px;
     background: var(--surface-2);
     border: 2px solid var(--rim);
+    font-family: var(--px-12);
     font-size: 12px;
+    letter-spacing: 1px;
     color: var(--text-dim);
     cursor: default;
     position: relative;
@@ -612,15 +642,15 @@
     background: var(--gold-dark);
     border-color: var(--gold);
     color: var(--gold-hi);
-    font-weight: 700;
     box-shadow: inset 0 2px 0 rgba(252, 226, 156, 0.2), 0 0 14px rgba(242, 193, 90, 0.14);
     cursor: pointer;
   }
   .cartridge.soon {
-    opacity: 0.62;
+    opacity: 0.65;
   }
   .cartridge .tag-soon {
-    font-size: 10px;
+    font-family: var(--px-12);
+    font-size: 12px;
     padding: 1px 5px;
     background: #141017;
     border: 1px solid var(--rim);
@@ -685,7 +715,9 @@
     box-shadow: none;
     justify-content: center;
     color: var(--text-dim);
-    font-size: 13px;
+    font-family: var(--px-12);
+    font-size: 12px;
+    letter-spacing: 1px;
   }
 
   .avatar-box {
@@ -711,8 +743,9 @@
     gap: 5px;
   }
   .seat-name {
-    font-size: 15px;
-    font-weight: 700;
+    font-family: var(--px-16);
+    font-size: 16px;
+    letter-spacing: 0.8px;
     color: var(--text);
     white-space: nowrap;
     overflow: hidden;
@@ -724,7 +757,9 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font-size: 11px;
+    font-family: var(--px-12);
+    font-size: 12px;
+    letter-spacing: 1px;
     padding: 2px 8px;
     background: var(--surface-3);
     border: 1px solid var(--rim);
@@ -739,7 +774,8 @@
     position: absolute;
     top: 10px;
     right: 12px;
-    font-size: 11px;
+    font-family: var(--px-12);
+    font-size: 12px;
     color: var(--text-dim);
   }
 
@@ -773,8 +809,10 @@
   }
 
   .mode-desc {
-    font-size: 11px;
-    color: var(--text-dim);
+    font-family: var(--px-12);
+    font-size: 12px;
+    letter-spacing: 0.8px;
+    color: var(--text-sub);
     text-align: center;
     padding-top: 2px;
   }
@@ -828,8 +866,9 @@
     gap: 6px;
   }
   .opp-name {
-    font-size: 14px;
-    font-weight: 700;
+    font-family: var(--px-16);
+    font-size: 16px;
+    letter-spacing: 0.8px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -917,11 +956,13 @@
   }
 
   .wing-caption {
+    font-family: var(--px-12);
     font-size: 12px;
+    letter-spacing: 1px;
     color: var(--text-sub);
     text-align: center;
   }
-  .wing-caption.hot { color: var(--crimson-hi); font-weight: 700; }
+  .wing-caption.hot { color: var(--crimson-hi); }
 
   .arena-center {
     display: flex;
@@ -963,7 +1004,9 @@
     padding: 6px 16px;
     background: rgba(16, 13, 19, 0.92);
     border: 2px solid var(--gold-dim);
-    font-size: 13px;
+    font-family: var(--px-16);
+    font-size: 16px;
+    letter-spacing: 0.8px;
     color: var(--text);
     box-shadow: 0 4px 0 #080609;
     text-align: center;
@@ -1026,8 +1069,9 @@
   }
 
   .stamp-badge {
-    font-size: 11px;
-    font-weight: 700;
+    font-family: var(--px-12);
+    font-size: 12px;
+    letter-spacing: 1px;
     padding: 2px 10px;
     border: 2px solid;
     opacity: 0;
@@ -1065,10 +1109,11 @@
     min-width: 112px;
   }
   .odds-val {
+    font-family: var(--px-12);
     font-size: 24px;
-    font-weight: 700;
+    letter-spacing: 1px;
     color: var(--gold-hi);
-    margin: 2px 0;
+    margin: 4px 0;
   }
   .odds-val.hot { color: var(--crimson-hi); text-shadow: 0 0 14px rgba(255, 107, 120, 0.45); }
 
@@ -1202,8 +1247,9 @@
     justify-content: space-between;
     padding-bottom: 8px;
     border-bottom: 2px solid var(--rim);
-    font-size: 13px;
-    font-weight: 700;
+    font-family: var(--px-12);
+    font-size: 12px;
+    letter-spacing: 1px;
     color: var(--text-sub);
     flex-shrink: 0;
   }
@@ -1214,7 +1260,7 @@
     padding-top: 8px;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
     scrollbar-width: thin;
     scrollbar-color: var(--rim-hi) transparent;
   }
@@ -1223,8 +1269,10 @@
     display: flex;
     align-items: flex-start;
     gap: 8px;
+    font-family: var(--px-12);
     font-size: 12px;
-    line-height: 1.48;
+    letter-spacing: 0.8px;
+    line-height: 1.65;
     color: var(--text-sub);
     animation: logSlide 200ms var(--ease-out);
   }
@@ -1269,7 +1317,7 @@
   }
   .action-stack .px-btn {
     height: 46px;
-    font-size: 15px;
+    font-size: 16px;
   }
 
   /* ================= MODALS (RULES & LEADERBOARD) ================= */
@@ -1311,7 +1359,9 @@
   }
   .modal-head h2 {
     margin: 0;
-    font-size: 19px;
+    font-family: var(--px-12);
+    font-size: 24px;
+    letter-spacing: 2px;
     color: var(--ivory-hi);
     display: flex;
     align-items: center;
@@ -1325,8 +1375,8 @@
     overflow-y: auto;
   }
   .rule-block { margin-bottom: 14px; }
-  .rule-block h4 { margin: 0 0 6px; font-size: 14px; color: var(--gold-hi); }
-  .rule-block p { margin: 0; font-size: 13px; color: var(--text-sub); line-height: 1.6; }
+  .rule-block h4 { margin: 0 0 6px; font-family: var(--px-16); font-size: 16px; color: var(--gold-hi); letter-spacing: 0.8px; }
+  .rule-block p { margin: 0; font-family: var(--px-12); font-size: 12px; color: var(--text-sub); line-height: 1.85; letter-spacing: 0.8px; }
 
   .lb-table {
     display: flex;
@@ -1342,7 +1392,9 @@
     padding: 0 14px;
   }
   .lb-header {
+    font-family: var(--px-12);
     font-size: 12px;
+    letter-spacing: 1px;
     color: var(--text-dim);
     padding-bottom: 6px;
     border-bottom: 2px solid var(--rim);
@@ -1365,8 +1417,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    font-family: var(--px-12);
     font-size: 12px;
-    font-weight: 700;
     border: 2px solid var(--rim);
     background: var(--surface-3);
     color: var(--text-sub);
@@ -1399,8 +1451,8 @@
     background: rgba(74, 17, 25, 0.96);
     border: 2px solid var(--crimson-hi);
     color: #FFFFFF;
-    font-size: 13px;
-    font-weight: 700;
+    font-family: var(--px-16);
+    font-size: 16px;
     box-shadow: 0 6px 0 #080609;
     animation: popBounce 220ms var(--spring);
   }
@@ -1414,8 +1466,8 @@
     text-align: center;
   }
   .winner-title {
-    font-size: 22px;
-    font-weight: 700;
+    font-family: var(--px-12);
+    font-size: 24px;
     color: var(--gold-hi);
     text-shadow: 0 3px 0 #09070A;
   }
@@ -1459,8 +1511,9 @@
     top: -10px;
     left: 50%;
     transform: translateX(-50%) scale(1);
-    padding: 2px 12px;
-    font-size: 16px;
+    padding: 3px 14px;
+    font-family: var(--px-12);
+    font-size: 24px;
     letter-spacing: 3px;
     border: 2px solid;
     box-shadow: 0 4px 0 #09070A;
@@ -3046,7 +3099,7 @@ function renderProfileScreen() {
             <div class="hero-card">${PixelArt.cardImg('King', 96, 136)}</div>
           </div>
           <canvas class="px" data-revolver="idle" data-chambers="6" data-fired="1" width="68" height="68" style="width:116px;height:116px;"></canvas>
-          <div style="font-size:11px;color:var(--text-dim);letter-spacing:1px;">数字 1-5 选牌 · SPACE 出牌 · Q 质疑开牌</div>
+          <div style="font-family:var(--px-12);font-size:12px;color:var(--text-dim);letter-spacing:1px;">数字 1-5 选牌 · SPACE 出牌 · Q 质疑开牌</div>
         </div>
 
         <div class="px-panel profile-card">
@@ -3150,7 +3203,7 @@ function renderLobbyScreen() {
             <div class="lobby-table-inner">
               <div class="lobby-table-head">
                 <h3>牌桌席位</h3>
-                <span style="font-size:12px;color:var(--text-sub);">${onlineCnt >= 5 ? '5-6人自动扩容 30 张牌' : '2-4人标准 20 张牌'}</span>
+                <span style="font-family:var(--px-12);font-size:12px;color:var(--text-sub);">${onlineCnt >= 5 ? '5-6人自动扩容 30 张牌' : '2-4人标准 20 张牌'}</span>
               </div>
               <div class="seats-grid">${seatsHtml}</div>
             </div>
@@ -3211,7 +3264,7 @@ function renderChronicle(title, entries) {
     <div class="px-panel chronicle">
       <div class="chronicle-head">
         <span>${esc(title)}</span>
-        <span style="font-size:11px;color:var(--text-dim);">${entries.length} 条</span>
+        <span style="font-family:var(--px-12);font-size:12px;color:var(--text-dim);">${entries.length} 条</span>
       </div>
       <div class="chronicle-list" id="chronicle-scroll">${listHtml}</div>
     </div>
@@ -3239,12 +3292,12 @@ function renderGameScreen() {
     const em = State.emotes.find((e) => e.device_id === o.device_id);
     let subLine = '';
     if (!o.alive) {
-      subLine = `<span style="font-size:12px;color:var(--crimson-hi);">已淘汰</span>`;
+      subLine = `<span style="font-family:var(--px-12);font-size:12px;color:var(--crimson-hi);">已淘汰</span>`;
     } else if (!o.online) {
-      subLine = `<span style="font-size:12px;color:var(--crimson-hi);">离线中</span>`;
+      subLine = `<span style="font-family:var(--px-12);font-size:12px;color:var(--crimson-hi);">离线中</span>`;
     } else {
       const pips = Array.from({ length: Math.min(o.card_count, 5) }, () => `<span class="mini-card-pip"></span>`).join('');
-      subLine = `<div class="mini-cards">${pips}<span style="margin-left:4px;font-size:12px;color:var(--jade-hi);font-weight:700;">×${o.card_count}</span></div>`;
+      subLine = `<div class="mini-cards">${pips}<span style="margin-left:5px;font-family:var(--px-12);font-size:12px;color:var(--jade-hi);">×${o.card_count}</span></div>`;
     }
 
     let gunLine = '';
@@ -3255,7 +3308,7 @@ function renderGameScreen() {
       }).join('');
       gunLine = `<div class="chamber-pips">${dots}</div>`;
     } else if (o.alive) {
-      gunLine = `<span style="font-size:11px;color:var(--text-dim);">${o.shots_fired > 0 ? `已躲 ${o.shots_fired} 枪` : '共枪待命'}</span>`;
+      gunLine = `<span style="font-family:var(--px-12);font-size:12px;color:var(--text-dim);">${o.shots_fired > 0 ? `已躲 ${o.shots_fired} 枪` : '共枪待命'}</span>`;
     }
 
     return `
@@ -3364,23 +3417,23 @@ function renderGameScreen() {
     if (view.stage === 'ShotResult' && shot) {
       rightWingHtml = shot.was_lethal
         ? `<div class="px-panel odds-box accent-crimson">
-            <div style="font-size:11px;color:var(--text-dim);">${isShared ? '桌面共枪' : '个人左轮'}</div>
-            <div class="odds-val hot" style="font-size:18px;margin:5px 0;">中弹淘汰</div>
-            <div style="font-size:11px;color:var(--text-sub);">${isShared ? '弹仓即将重载' : '本局出局'}</div>
+            <div style="font-family:var(--px-12);font-size:12px;color:var(--text-dim);">${isShared ? '桌面共枪' : '个人左轮'}</div>
+            <div style="font-family:var(--px-16);font-size:16px;color:var(--crimson-hi);margin:6px 0;">中弹淘汰</div>
+            <div style="font-family:var(--px-12);font-size:12px;color:var(--text-sub);">${isShared ? '弹仓即将重载' : '本局出局'}</div>
           </div>`
         : `<div class="px-panel odds-box" style="border-color:var(--jade);box-shadow:0 0 18px rgba(71,184,125,0.2),0 6px 0 rgba(7,5,8,0.72);">
-            <div style="font-size:11px;color:var(--text-dim);">${isShared ? '桌面共枪' : '个人左轮'}</div>
-            <div class="odds-val" style="font-size:18px;margin:5px 0;color:var(--jade-hi);">空枪存活</div>
-            <div style="font-size:11px;color:var(--text-sub);">下发压力递增</div>
+            <div style="font-family:var(--px-12);font-size:12px;color:var(--text-dim);">${isShared ? '桌面共枪' : '个人左轮'}</div>
+            <div style="font-family:var(--px-16);font-size:16px;color:var(--jade-hi);margin:6px 0;">空枪存活</div>
+            <div style="font-family:var(--px-12);font-size:12px;color:var(--text-sub);">下发压力递增</div>
           </div>`;
     } else {
       const remaining = Math.max(1, maxCh - fired);
       const pct = Math.round(100 / remaining);
       rightWingHtml = `
         <div class="px-panel odds-box ${pct >= 50 ? 'accent-crimson' : 'accent-gold'}">
-          <div style="font-size:11px;color:var(--text-dim);">${isShared ? '桌面共枪' : '个人左轮'}</div>
+          <div style="font-family:var(--px-12);font-size:12px;color:var(--text-dim);">${isShared ? '桌面共枪' : '个人左轮'}</div>
           <div class="odds-val ${pct >= 50 ? 'hot' : ''}">${pct}%</div>
-          <div style="font-size:11px;color:var(--text-sub);">本发致命率</div>
+          <div style="font-family:var(--px-12);font-size:12px;color:var(--text-sub);">本发致命率</div>
         </div>
       `;
     }
@@ -3389,7 +3442,7 @@ function renderGameScreen() {
     let stampHtml = '';
     if (view.stage === 'Revolver') {
       if (victimId === State.deviceId) {
-        bottomAction = `<button class="px-btn danger" style="height:44px;padding:0 26px;font-size:15px;" data-act="pull-trigger">扣动扳机 (${fired + 1}/${maxCh})</button>`;
+        bottomAction = `<button class="px-btn danger" style="height:44px;padding:0 26px;font-size:16px;" data-act="pull-trigger">扣动扳机 (${fired + 1}/${maxCh})</button>`;
       } else {
         bottomAction = `<div class="claim-pill" style="color:var(--gold-hi);">等待 ${esc(victimName)} 扣动扳机 (${fired + 1}/${maxCh})</div>`;
       }
@@ -3444,7 +3497,7 @@ function renderGameScreen() {
       }).join('');
       myGunHtml = `<div class="chamber-pips">${dots}</div>`;
     } else {
-      myGunHtml = `<span style="font-size:11px;color:var(--text-sub);">${me.shots_fired > 0 ? `已躲 ${me.shots_fired} 枪` : '共枪待命'}</span>`;
+      myGunHtml = `<span style="font-family:var(--px-12);font-size:12px;color:var(--text-sub);">${me.shots_fired > 0 ? `已躲 ${me.shots_fired} 枪` : '共枪待命'}</span>`;
     }
 
     let handHtml = '';
@@ -3483,7 +3536,7 @@ function renderGameScreen() {
         <div class="avatar-box ${myRevTurn ? 'crimson' : (myPlayTurn ? 'gold' : '')} ${!me.alive ? 'dead' : ''}" style="width:52px;height:52px;">
           ${PixelArt.avatarImg(me.avatar, 38, !me.alive)}
         </div>
-        <div style="font-size:15px;font-weight:700;color:${myRevTurn ? 'var(--crimson-hi)' : (myPlayTurn ? 'var(--gold-hi)' : 'var(--text)')};">${esc(me.name)}</div>
+        <div style="font-family:var(--px-16);font-size:16px;color:${myRevTurn ? 'var(--crimson-hi)' : (myPlayTurn ? 'var(--gold-hi)' : 'var(--text)')};">${esc(me.name)}</div>
         ${myGunHtml}
         ${statusPill || '<span style="height:20px;"></span>'}
         ${myEm ? `<div class="emote-bubble" style="top:-12px;bottom:auto;right:auto;">${esc(myEm.text)}</div>` : ''}
@@ -3615,16 +3668,16 @@ function renderLeaderboardModal() {
             <div style="display:flex;align-items:center;gap:10px;min-width:0;">
               <div class="avatar-box" style="width:36px;height:36px;">${PixelArt.avatarImg(e.avatar, 26, false)}</div>
               <div style="min-width:0;">
-                <div style="font-size:14px;font-weight:700;color:${isMe ? 'var(--gold-hi)' : 'var(--text)'};">${esc(e.name)}</div>
-                <div style="font-size:11px;color:var(--text-dim);">${esc(e.title)}</div>
+                <div style="font-family:var(--px-16);font-size:16px;color:${isMe ? 'var(--gold-hi)' : 'var(--text)'};">${esc(e.name)}</div>
+                <div style="font-family:var(--px-12);font-size:12px;color:var(--text-dim);">${esc(e.title)}</div>
               </div>
             </div>
             <div>
-              <div style="font-size:13px;font-weight:700;color:var(--jade-hi);">${e.stats.wins} 胜 / ${e.stats.games_played} 局 (${wr}%)</div>
+              <div style="font-family:var(--px-12);font-size:12px;color:var(--jade-hi);">${e.stats.wins} 胜 / ${e.stats.games_played} 局 (${wr}%)</div>
               <div class="wr-bar-bg"><div class="wr-bar-fill" style="width:${wr}%;"></div></div>
             </div>
-            <div class="num" style="font-weight:700;">${e.stats.bluffs_survived}</div>
-            <div class="num" style="color:var(--gold-hi);font-weight:700;">${e.stats.liars_caught}</div>
+            <div class="num">${e.stats.bluffs_survived}</div>
+            <div class="num" style="color:var(--gold-hi);">${e.stats.liars_caught}</div>
             <div class="num" style="color:var(--crimson-hi);">${e.stats.false_challenges}</div>
             <div class="num" style="color:var(--jade-hi);">${e.stats.shots_survived}</div>
           </div>`;
@@ -3647,7 +3700,7 @@ function renderLeaderboardModal() {
           <div class="num">躲枪</div>
         </div>
         <div class="lb-table">${rowsHtml}</div>
-        <div style="text-align:center;font-size:11px;color:var(--text-dim);padding-top:6px;border-top:2px solid var(--rim);">
+        <div style="text-align:center;font-family:var(--px-12);font-size:12px;color:var(--text-dim);padding-top:6px;border-top:2px solid var(--rim);">
           战绩由服务端按设备长期累计 · 称号随胜率与风格实时解锁
         </div>
       </div>
