@@ -80,12 +80,15 @@ async fn handle_connection(stream: TcpStream, state: SharedState) -> Result<(), 
 
     let (tx, mut rx) = mpsc::unbounded_channel::<ServerMsg>();
 
-    // Writer task serializes ServerMsg as newline-delimited JSON.
+    // Writer task serializes ServerMsg as newline-delimited JSON with bounded write timeout.
     let writer_task = tokio::spawn(async move {
         while let Some(msg) = rx.recv().await {
             if let Ok(mut line) = serde_json::to_string(&msg) {
                 line.push('\n');
-                if writer.write_all(line.as_bytes()).await.is_err() {
+                if tokio::time::timeout(Duration::from_secs(10), writer.write_all(line.as_bytes()))
+                    .await
+                    .map_or(true, |r| r.is_err())
+                {
                     break;
                 }
             }

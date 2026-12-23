@@ -1,11 +1,38 @@
 use std::io::{BufRead, BufReader, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use protocol::{ClientMsg, ServerMsg};
 use winit::event_loop::EventLoopProxy;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const READ_TIMEOUT: Duration = Duration::from_secs(26);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+const PING_INTERVAL: Duration = Duration::from_secs(10);
+
+fn connect_with_timeout(addr: &str) -> std::io::Result<TcpStream> {
+    let mut addrs: Vec<SocketAddr> = addr.to_socket_addrs()?.collect();
+    if addrs.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AddrNotAvailable,
+            "无法解析服务器地址",
+        ));
+    }
+    // Prefer IPv4 first so broken home IPv6 routes never stall connection.
+    addrs.sort_by_key(|a| if a.is_ipv4() { 0 } else { 1 });
+    let mut last_err = None;
+    for sock_addr in addrs {
+        match TcpStream::connect_timeout(&sock_addr, CONNECT_TIMEOUT) {
+            Ok(s) => return Ok(s),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::TimedOut, "连接超时")
+    }))
+}
 
 #[derive(Debug, Clone)]
 pub enum NetStatus {
@@ -67,14 +94,14 @@ fn net_worker(cmd_rx: Receiver<NetCmd>, proxy: EventLoopProxy<AppEvent>) {
         };
 
         let _ = proxy.send_event(AppEvent::NetStatus(NetStatus::Connecting));
-        let stream = match TcpStream::connect(&addr) {
+        let stream = match connect_with_timeout(&addr) {
             Ok(s) => s,
             Err(err) => {
                 let _ = proxy.send_event(AppEvent::NetStatus(NetStatus::Error(format!(
                     "连接失败: {err}"
                 ))));
-                // Wait 2s before retry, unless a new Connect command arrives sooner.
-                let wait_until = Instant::now() + Duration::from_secs(2);
+                // Wait 1.6s before retry, unless a new Connect command arrives sooner.
+                let wait_until = Instant::now() + Duration::from_millis(1600);
                 while Instant::now() < wait_until {
                     match cmd_rx.recv_timeout(Duration::from_millis(120)) {
                         Ok(NetCmd::Connect { addr, hello }) => {
@@ -91,9 +118,11 @@ fn net_worker(cmd_rx: Receiver<NetCmd>, proxy: EventLoopProxy<AppEvent>) {
         };
 
         let _ = stream.set_nodelay(true);
+        let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
         let Ok(read_stream) = stream.try_clone() else {
             continue;
         };
+        let _ = read_stream.set_read_timeout(Some(READ_TIMEOUT));
         let mut write_stream = stream;
 
         if !write_json_line(&mut write_stream, &hello) {
@@ -101,7 +130,8 @@ fn net_worker(cmd_rx: Receiver<NetCmd>, proxy: EventLoopProxy<AppEvent>) {
         }
         let _ = proxy.send_event(AppEvent::NetStatus(NetStatus::Connected));
 
-        // Spawn reader thread so main worker handles writes & 15s keepalive pings cleanly.
+        // Spawn reader thread: server replies Pong to our 10s Ping, so a 26s read timeout
+        // cleanly detects half-open / NAT-dropped sockets instead of freezing forever.
         let (dead_tx, dead_rx) = mpsc::channel::<()>();
         let proxy_reader = proxy.clone();
         thread::spawn(move || {
@@ -128,13 +158,13 @@ fn net_worker(cmd_rx: Receiver<NetCmd>, proxy: EventLoopProxy<AppEvent>) {
             if dead_rx.try_recv().is_ok() {
                 break;
             }
-            if last_ping.elapsed() >= Duration::from_secs(15) {
+            if last_ping.elapsed() >= PING_INTERVAL {
                 last_ping = Instant::now();
                 if !write_json_line(&mut write_stream, &ClientMsg::Ping) {
                     break;
                 }
             }
-            match cmd_rx.recv_timeout(Duration::from_millis(1000)) {
+            match cmd_rx.recv_timeout(Duration::from_millis(250)) {
                 Ok(NetCmd::Connect { addr, hello }) => {
                     target = Some((addr, hello));
                     reconnect_now = true;

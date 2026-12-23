@@ -2720,10 +2720,13 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 
-/* WebSocket Connection Manager */
+/* WebSocket Connection Manager (with handshake timeout, Pong watchdog & foreground recovery) */
 let ws = null;
 let reconnectTimer = null;
+let connectTimeout = null;
 let pingTimer = null;
+let probeTimer = null;
+let lastRxAt = 0;
 
 function buildWsUrl(hostInput) {
   let h = (hostInput || '').trim();
@@ -2741,22 +2744,73 @@ function sendMsg(obj) {
     return;
   }
   if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(obj));
+    try {
+      ws.send(JSON.stringify(obj));
+    } catch {
+      forceReconnect();
+    }
   }
+}
+
+function clearNetTimers() {
+  clearTimeout(reconnectTimer);
+  clearTimeout(connectTimeout);
+  clearInterval(pingTimer);
+  clearTimeout(probeTimer);
+  reconnectTimer = null;
+  connectTimeout = null;
+  pingTimer = null;
+  probeTimer = null;
+}
+
+function forceReconnect() {
+  if (DEMO_MODE || !State.configured) return;
+  clearNetTimers();
+  const prev = ws;
+  ws = null;
+  if (prev) {
+    try { prev.onopen = prev.onmessage = prev.onclose = prev.onerror = null; prev.close(); } catch {}
+  }
+  connectWs();
+}
+
+function checkConnectionLiveness() {
+  if (DEMO_MODE || !State.configured) return;
+  if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+    forceReconnect();
+    return;
+  }
+  if (ws.readyState === WebSocket.CONNECTING) {
+    return;
+  }
+  // Socket claims OPEN: send an immediate Ping and require any server frame within 3.5s
+  const probeMark = Date.now();
+  sendMsg('Ping');
+  clearTimeout(probeTimer);
+  probeTimer = setTimeout(() => {
+    if (lastRxAt < probeMark) {
+      forceReconnect();
+    }
+  }, 3500);
 }
 
 function connectWs() {
   if (DEMO_MODE) return;
-  clearTimeout(reconnectTimer);
-  clearInterval(pingTimer);
-  if (ws) { try { ws.close(); } catch {} ws = null; }
+  clearNetTimers();
+  if (ws) {
+    const prev = ws;
+    ws = null;
+    try { prev.onopen = prev.onmessage = prev.onclose = prev.onerror = null; prev.close(); } catch {}
+  }
 
   State.netStatus = 'connecting';
   render();
 
   const url = buildWsUrl(State.serverHost);
+  let sock;
   try {
-    ws = new WebSocket(url);
+    sock = new WebSocket(url);
+    ws = sock;
   } catch {
     State.netStatus = 'disconnected';
     scheduleReconnect();
@@ -2764,7 +2818,21 @@ function connectWs() {
     return;
   }
 
-  ws.onopen = () => {
+  // Handshake timeout: never hang 60s on a dropped SYN or stale mobile radio
+  connectTimeout = setTimeout(() => {
+    if (sock !== ws || sock.readyState === WebSocket.OPEN) return;
+    try { sock.close(); } catch {}
+    ws = null;
+    State.netStatus = 'disconnected';
+    render();
+    scheduleReconnect();
+  }, 6000);
+
+  sock.onopen = () => {
+    if (sock !== ws) return;
+    clearTimeout(connectTimeout);
+    connectTimeout = null;
+    lastRxAt = Date.now();
     State.netStatus = 'connected';
     sendMsg({
       Hello: {
@@ -2774,11 +2842,22 @@ function connectWs() {
         room_id: State.roomId || 'tavern',
       }
     });
-    pingTimer = setInterval(() => sendMsg('Ping'), 15000);
+    pingTimer = setInterval(() => {
+      if (sock !== ws) return;
+      if (Date.now() - lastRxAt > 22000) {
+        forceReconnect();
+        return;
+      }
+      sendMsg('Ping');
+    }, 10000);
     render();
   };
 
-  ws.onmessage = (ev) => {
+  sock.onmessage = (ev) => {
+    if (sock !== ws) return;
+    lastRxAt = Date.now();
+    clearTimeout(probeTimer);
+    probeTimer = null;
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
     if (msg === 'Pong') return;
@@ -2800,8 +2879,10 @@ function connectWs() {
     }
   };
 
-  ws.onclose = () => {
-    clearInterval(pingTimer);
+  sock.onclose = () => {
+    if (sock !== ws) return;
+    clearNetTimers();
+    ws = null;
     if (State.netStatus !== 'disconnected') {
       State.netStatus = 'disconnected';
       render();
@@ -2809,14 +2890,24 @@ function connectWs() {
     scheduleReconnect();
   };
 
-  ws.onerror = () => { try { ws.close(); } catch {} };
+  sock.onerror = () => {
+    if (sock !== ws) return;
+    try { sock.close(); } catch {}
+  };
 }
 
 function scheduleReconnect() {
   if (DEMO_MODE || !State.configured) return;
   clearTimeout(reconnectTimer);
-  reconnectTimer = setTimeout(connectWs, 2200);
+  reconnectTimer = setTimeout(connectWs, 1800);
 }
+
+// Instant recovery when phone wakes from sleep, switches back from another app, or regains network
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') checkConnectionLiveness();
+});
+window.addEventListener('online', () => forceReconnect());
+window.addEventListener('pageshow', (e) => { if (e.persisted) forceReconnect(); });
 
 function showToast(msg) {
   State.toast = msg;
@@ -3095,7 +3186,7 @@ function renderTopbar(islandText, islandClass, showRestart) {
       </div>
 
       ${islandText ? `
-        <div class="island ${islandClass}">
+        <div class="island ${islandClass}" ${State.netStatus !== 'connected' ? 'data-act="reconnect" style="cursor:pointer" title="点击立即重连"' : ''}>
           <span class="led ${islandClass === 'turn' ? 'warn' : (islandClass === 'danger' ? 'err' : '')}"></span>
           <span>${esc(islandText)}</span>
         </div>
@@ -4010,6 +4101,11 @@ document.getElementById('app-shell').addEventListener('click', (e) => {
     case 'start-game':
       Sound.cardPlay();
       sendMsg('StartGame');
+      break;
+
+    case 'reconnect':
+      Sound.click();
+      forceReconnect();
       break;
 
     case 'restart':

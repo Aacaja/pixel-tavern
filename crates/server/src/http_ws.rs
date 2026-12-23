@@ -268,14 +268,26 @@ async fn handle_ws_session(
                 maybe_msg = rx.recv() => {
                     let Some(msg) = maybe_msg else { break; };
                     if let Ok(text) = serde_json::to_string(&msg) {
-                        if write_ws_frame(&mut writer, 0x1, text.as_bytes()).await.is_err() {
+                        if tokio::time::timeout(
+                            Duration::from_secs(10),
+                            write_ws_frame(&mut writer, 0x1, text.as_bytes()),
+                        )
+                        .await
+                        .map_or(true, |r| r.is_err())
+                        {
                             break;
                         }
                     }
                 }
                 maybe_ctrl = ctrl_rx.recv() => {
                     let Some((opcode, payload)) = maybe_ctrl else { break; };
-                    if write_ws_frame(&mut writer, opcode, &payload).await.is_err() {
+                    if tokio::time::timeout(
+                        Duration::from_secs(10),
+                        write_ws_frame(&mut writer, opcode, &payload),
+                    )
+                    .await
+                    .map_or(true, |r| r.is_err())
+                    {
                         break;
                     }
                     if opcode == 0x8 {
