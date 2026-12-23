@@ -1539,6 +1539,25 @@
     0% { transform: translateX(-50%) scale(2.1) rotate(-10deg); opacity: 0; }
     100% { transform: translateX(-50%) scale(1) rotate(-3deg); opacity: 1; }
   }
+  /* Mobile & compact viewport responsive polish (so mobile friends play smoothly!) */
+  @media (max-width: 880px) {
+    html, body { overflow-y: auto; height: auto; min-height: 100%; }
+    #stage-wrap { height: auto; min-height: 100vh; padding: 8px; align-items: flex-start; }
+    #app-shell { height: auto; gap: 10px; }
+    .topbar { flex-wrap: wrap; height: auto; gap: 8px; }
+    .island { order: 3; width: 100%; justify-content: center; }
+    .main-view { flex-direction: column; }
+    .profile-screen { grid-template-columns: 1fr; padding: 8px 4px; gap: 16px; }
+    .hero-cards { height: 140px; transform: scale(0.84); }
+    .sidebar { width: 100%; }
+    .seats-grid { grid-template-columns: 1fr; grid-template-rows: auto; }
+    .arena-grid { grid-template-columns: 1fr; gap: 12px; padding: 14px 12px; }
+    .bottom-deck { height: auto; flex-direction: column; align-items: stretch; }
+    .my-crest { width: 100%; height: auto; flex-direction: row; padding: 10px 14px; }
+    .hand-fan { height: 152px; }
+    .rules-cols { grid-template-columns: 1fr; }
+    .lb-header, .lb-row { grid-template-columns: 44px 1.2fr 1fr 40px 40px 40px 40px; gap: 4px; padding: 8px; }
+  }
 </style>
 </head>
 <body>
@@ -3174,35 +3193,12 @@ function renderLobbyScreen() {
     ${renderTopbar(islandText, '', false)}
     <div class="main-view">
       <div class="lobby-left">
-        <!-- Multi-Game Pixel Cartridge Dock -->
-        <div class="px-panel cartridge-bar">
-          <div class="cartridge active">
-            ${PixelArt.iconImg('cards', 16)}
-            <span>骗子酒馆</span>
-          </div>
-          <div class="cartridge soon" title="底层框架已预留，后续可直接加入">
-            ${PixelArt.iconImg('dice', 16)}
-            <span>吹牛骰子</span>
-            <span class="tag-soon">待扩展</span>
-          </div>
-          <div class="cartridge soon" title="底层框架已预留，后续可直接加入">
-            ${PixelArt.iconImg('bomb', 16)}
-            <span>扫雷竞速</span>
-            <span class="tag-soon">待扩展</span>
-          </div>
-          <div class="cartridge soon" title="底层框架已预留，后续可直接加入">
-            ${PixelArt.iconImg('spy', 16)}
-            <span>谁是卧底</span>
-            <span class="tag-soon">待扩展</span>
-          </div>
-        </div>
-
         <div class="tabletop lobby-table">
           <div class="tabletop-felt">
             <div class="tabletop-track"></div>
             <div class="lobby-table-inner">
               <div class="lobby-table-head">
-                <h3>牌桌席位</h3>
+                <h3>牌桌席位 · 骗子酒馆</h3>
                 <span style="font-family:var(--px-12);font-size:12px;color:var(--text-sub);">${onlineCnt >= 5 ? '5-6人自动扩容 30 张牌' : '2-4人标准 20 张牌'}</span>
               </div>
               <div class="seats-grid">${seatsHtml}</div>

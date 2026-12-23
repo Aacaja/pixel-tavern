@@ -283,6 +283,36 @@ impl ApplicationHandler<AppEvent> for QueueApp {
                                 self.mark_dirty();
                             }
                         }
+                        Key::Named(NamedKey::Space) | Key::Named(NamedKey::Enter) if self.state.screen == Screen::Game => {
+                            if let Some(req) = self.state.handle_click(815, 435, &self.sound) {
+                                self.dispatch_client_req(req);
+                            }
+                            self.mark_dirty();
+                        }
+                        Key::Character(s) if self.state.screen == Screen::Game && matches!(s.as_str(), "1" | "2" | "3" | "4" | "5") => {
+                            if let Ok(n) = s.as_str().parse::<usize>() {
+                                let idx = n - 1;
+                                let valid = self.state.snapshot.as_ref().is_some_and(|sn| {
+                                    matches!(&sn.game_view, Some(protocol::GameView::LiarsDeck(v)) if idx < v.your_hand.len())
+                                });
+                                if valid {
+                                    if let Some(pos) = self.state.selected_cards.iter().position(|&c| c == idx) {
+                                        self.state.selected_cards.remove(pos);
+                                    } else if self.state.selected_cards.len() < 3 {
+                                        self.state.selected_cards.push(idx);
+                                        self.state.glint_t = 1.0;
+                                    }
+                                    self.sound.play(crate::audio::Sfx::Select);
+                                    self.mark_dirty();
+                                }
+                            }
+                        }
+                        Key::Character(s) if self.state.screen == Screen::Game && (s.as_str() == "q" || s.as_str() == "Q") => {
+                            if let Some(req) = self.state.handle_click(815, 492, &self.sound) {
+                                self.dispatch_client_req(req);
+                            }
+                            self.mark_dirty();
+                        }
                         Key::Character(s) if s.as_str() == "?" => {
                             self.state.show_rules = !self.state.show_rules;
                             if self.state.show_rules {
@@ -596,13 +626,40 @@ mod visual_tests {
                 });
             }
         }
+        app2.hammer_cock = 1.0;
         render_frame(&mut app2, &mut canvas, &font, &atlas);
         write_ppm_1x(&out_dir.join("06_revolver.ppm"), &canvas);
 
-        // 7. Leaderboard modal
+        // 7. Live Gunshot BANG! preview (8-ray pixel muzzle blast + BANG! stamp + sparks!)
+        if let Some(snap) = &mut app2.snapshot {
+            if let Some(GameView::LiarsDeck(v)) = &mut snap.game_view {
+                v.stage = LiarsStage::ShotResult;
+                v.shot_outcome = Some(protocol::ShotOutcomeView {
+                    victim_id: "dev-me".into(),
+                    victim_name: "老王".into(),
+                    shot_number: 4,
+                    max_chambers: 6,
+                    was_lethal: true,
+                });
+                v.event_log.push(LogEntry {
+                    seq: 6,
+                    kind: LogKind::ShotLethal,
+                    text: "砰! 第 4/6 发中弹! 老王 出局，桌面共枪重新装填".into(),
+                });
+            }
+        }
+        app2.hammer_cock = 0.0;
+        app2.muzzle_flash = 0.85;
+        app2.red_flash = 0.25;
+        render_frame(&mut app2, &mut canvas, &font, &atlas);
+        write_ppm_1x(&out_dir.join("07_bang.ppm"), &canvas);
+        app2.muzzle_flash = 0.0;
+        app2.red_flash = 0.0;
+
+        // 8. Leaderboard modal
         app2.show_leaderboard = true;
         render_frame(&mut app2, &mut canvas, &font, &atlas);
-        write_ppm_1x(&out_dir.join("07_leaderboard.ppm"), &canvas);
+        write_ppm_1x(&out_dir.join("08_leaderboard.ppm"), &canvas);
     }
 
     fn write_ppm_1x(path: &std::path::Path, canvas: &Canvas) {

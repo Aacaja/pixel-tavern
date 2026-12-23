@@ -124,6 +124,9 @@ pub struct AppState {
     pub reveal_t: f32,
     pub revolver_angle: f32,
     pub revolver_spin_vel: f32,
+    pub hammer_cock: f32,
+    pub muzzle_flash: f32,
+    pub dry_spark: f32,
     pub particles: Vec<Particle>,
     pub shockwaves: Vec<Shockwave>,
     pub emotes: Vec<FloatingEmote>,
@@ -178,6 +181,9 @@ impl AppState {
             reveal_t: 1.0,
             revolver_angle: 0.0,
             revolver_spin_vel: 0.0,
+            hammer_cock: 0.0,
+            muzzle_flash: 0.0,
+            dry_spark: 0.0,
             particles: Vec::new(),
             shockwaves: Vec::new(),
             emotes: Vec::new(),
@@ -278,31 +284,42 @@ impl AppState {
                             });
                         }
                         LiarsEventKind::TriggerReady => {
-                            self.revolver_spin_vel = 16.5;
+                            self.revolver_spin_vel = 17.0;
+                            self.hammer_cock = 1.0;
+                            self.muzzle_flash = 0.0;
+                            self.dry_spark = 0.0;
                         }
                         LiarsEventKind::ShotClick => {
                             sound.play(Sfx::Click);
                             self.revolver_spin_vel = 9.0;
-                            self.spawn_smoke(356.0, 248.0);
+                            self.hammer_cock = 0.0;
+                            self.muzzle_flash = 0.0;
+                            self.dry_spark = 1.0;
+                            self.shake_time = 0.16;
+                            self.shake_amp = 3.5;
+                            self.spawn_smoke(352.0, 232.0);
                             self.shockwaves.push(Shockwave {
-                                cx: 356.0,
-                                cy: 248.0,
-                                radius: 26.0,
-                                max_radius: 110.0,
-                                color: pal::SAGE_HI,
+                                cx: 352.0,
+                                cy: 232.0,
+                                radius: 28.0,
+                                max_radius: 112.0,
+                                color: pal::JADE_HI,
                             });
                         }
                         LiarsEventKind::ShotBang => {
                             sound.play(Sfx::Bang);
                             self.revolver_spin_vel = 21.0;
+                            self.hammer_cock = 0.0;
+                            self.muzzle_flash = 1.0;
+                            self.dry_spark = 0.0;
                             self.shake_time = 0.55;
-                            self.shake_amp = 11.0;
+                            self.shake_amp = 13.0;
                             self.red_flash = 0.85;
-                            self.spawn_explosion(356.0, 248.0);
+                            self.spawn_explosion(352.0, 224.0);
                             self.shockwaves.push(Shockwave {
-                                cx: 356.0,
-                                cy: 248.0,
-                                radius: 18.0,
+                                cx: 352.0,
+                                cy: 232.0,
+                                radius: 22.0,
                                 max_radius: 175.0,
                                 color: pal::CRIMSON_HI,
                             });
@@ -361,6 +378,8 @@ impl AppState {
     pub fn has_fast_animation(&self) -> bool {
         self.shake_time > 0.0
             || self.red_flash > 0.0
+            || self.muzzle_flash > 0.0
+            || self.dry_spark > 0.0
             || self.card_flight_t > 0.0
             || self.glint_t > 0.0
             || self.revolver_spin_vel > 0.12
@@ -437,6 +456,12 @@ impl AppState {
         }
         if self.red_flash > 0.0 {
             self.red_flash = (self.red_flash - dt * 1.7).max(0.0);
+        }
+        if self.muzzle_flash > 0.0 {
+            self.muzzle_flash = (self.muzzle_flash - dt * 2.4).max(0.0);
+        }
+        if self.dry_spark > 0.0 {
+            self.dry_spark = (self.dry_spark - dt * 2.1).max(0.0);
         }
         if self.card_flight_t > 0.0 {
             self.card_flight_t = (self.card_flight_t - dt * 3.2).max(0.0);
@@ -736,19 +761,19 @@ impl AppState {
     }
 
     fn spawn_explosion(&mut self, cx: f32, cy: f32) {
-        let cols = [pal::CRIMSON_HI, pal::AMBER, 0xFF8C3B, pal::WHITE];
+        let cols = [pal::CRIMSON_HI, pal::GOLD_HI, 0xFF8C3B, pal::WHITE, 0x857B87, 0x59505C];
         for i in 0..38 {
             let ang = self.next_rand() * std::f32::consts::TAU;
-            let spd = 50.0 + self.next_rand() * 145.0;
-            let life = 0.5 + self.next_rand() * 0.5;
-            let size = 2.5 + self.next_rand() * 3.5;
+            let spd = 48.0 + self.next_rand() * 140.0;
+            let life = 0.5 + self.next_rand() * 0.55;
+            let size = if i % 3 == 0 { 6.0 } else { 4.0 };
             self.particles.push(Particle {
                 x: cx,
                 y: cy,
                 vx: ang.cos() * spd,
-                vy: ang.sin() * spd - 24.0,
+                vy: ang.sin() * spd - 26.0,
                 life,
-                max_life: 1.0,
+                max_life: 1.05,
                 color: cols[i % cols.len()],
                 size,
             });
@@ -756,12 +781,12 @@ impl AppState {
     }
 
     fn spawn_confetti(&mut self, cx: f32, cy: f32) {
-        let cols = [pal::AMBER, pal::GOLD, pal::SAGE_HI, pal::CRIMSON_HI, pal::COBALT];
+        let cols = [pal::GOLD_HI, pal::GOLD, pal::JADE_HI, pal::CRIMSON_HI, pal::PLUM];
         for i in 0..42 {
             let ang = self.next_rand() * std::f32::consts::TAU;
             let spd = 40.0 + self.next_rand() * 120.0;
             let life = 0.95 + self.next_rand() * 0.7;
-            let size = 3.0 + self.next_rand() * 2.5;
+            let size = 4.0;
             self.particles.push(Particle {
                 x: cx,
                 y: cy,

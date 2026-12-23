@@ -8,7 +8,6 @@ name = "Queue"
 path = "src/main.rs"
 
 [dependencies]
-fontdue = "0.9"
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 protocol = { path = "../protocol" }
 serde = { version = "1", features = ["derive"] }
