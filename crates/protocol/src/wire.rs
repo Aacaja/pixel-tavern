@@ -10,6 +10,25 @@ pub enum GameAction {
     LiarsProceedToRevolver,
     LiarsPullTrigger,
     LiarsNextHand,
+    /// Doudizhu: bid 0 = pass, 1..=3 = score (must exceed current highest bid).
+    DoudizhuBid { score: u8 },
+    /// Doudizhu: play cards by their server-issued stable ids.
+    DoudizhuPlay { card_ids: Vec<u8> },
+    DoudizhuPass,
+    /// Doudizhu: start the next game after MatchOver.
+    DoudizhuNextGame,
+}
+
+impl GameAction {
+    pub fn is_doudizhu(&self) -> bool {
+        matches!(
+            self,
+            GameAction::DoudizhuBid { .. }
+                | GameAction::DoudizhuPlay { .. }
+                | GameAction::DoudizhuPass
+                | GameAction::DoudizhuNextGame
+        )
+    }
 }
 
 /// Messages sent from Desktop Client -> Rust Server (newline-delimited JSON).

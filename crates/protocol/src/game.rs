@@ -9,6 +9,8 @@ pub struct StatDelta {
     pub games_played: u32,
     pub wins: u32,
     pub lost_match: bool,
+    /// Table points earned/lost in a Doudizhu match (ignored by Liar's Deck).
+    pub score_delta: i64,
     pub bluffs_survived: u32,
     pub bluffs_caught: u32,
     pub liars_caught: u32,
@@ -19,6 +21,7 @@ pub struct StatDelta {
 
 impl StatDelta {
     pub fn apply_to(&self, stats: &mut PlayerStats) {
+        stats.score += self.score_delta;
         stats.games_played += self.games_played;
         if self.wins > 0 {
             stats.wins += self.wins;
@@ -69,4 +72,18 @@ pub trait GameEngine: Send + Sync {
     fn update_player_profile(&mut self, device_id: &str, name: String, avatar: u8, title: String);
     fn view_for(&self, viewer_id: &str) -> GameView;
     fn is_finished(&self) -> bool;
+
+    /// Monotonic event counter used by clients to fire animations / SFX exactly once.
+    fn event_seq(&self) -> u64 {
+        0
+    }
+    /// Optional automatic visual beat after an action: (event_seq, delay_ms).
+    /// Player decision turns must NEVER return a beat - only scripted transitions.
+    fn auto_beat(&self) -> Option<(u64, u64)> {
+        None
+    }
+    /// Advance a scripted beat if the seq still matches. Returns true if state changed.
+    fn auto_advance_if_seq(&mut self, _expected_seq: u64) -> bool {
+        false
+    }
 }

@@ -703,6 +703,8 @@ impl GameEngine for LiarsDeckEngine {
                     Err("当前不能发下一轮".into())
                 }
             }
+            // Actions belonging to the other game cartridge.
+            _ => Err("当前牌局不支持该操作".into()),
         }
     }
 
@@ -805,6 +807,36 @@ impl GameEngine for LiarsDeckEngine {
 
     fn is_finished(&self) -> bool {
         self.stage == LiarsStage::MatchOver
+    }
+
+    fn event_seq(&self) -> u64 {
+        self.event_seq
+    }
+
+    fn auto_beat(&self) -> Option<(u64, u64)> {
+        match self.stage {
+            LiarsStage::Reveal => Some((self.event_seq, 2400)),
+            LiarsStage::ShotResult => Some((self.event_seq, 2100)),
+            _ => None,
+        }
+    }
+
+    fn auto_advance_if_seq(&mut self, expected_seq: u64) -> bool {
+        if self.event_seq != expected_seq {
+            return false;
+        }
+        match self.stage {
+            LiarsStage::Reveal => {
+                self.enter_revolver_stage();
+                true
+            }
+            LiarsStage::ShotResult => {
+                let starter = self.next_starter_idx;
+                self.deal_new_hand(starter);
+                true
+            }
+            _ => false,
+        }
     }
 }
 

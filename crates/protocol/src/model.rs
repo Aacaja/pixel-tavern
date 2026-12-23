@@ -8,12 +8,29 @@ pub const AVATAR_COUNT: u8 = 8;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GameMode {
     LiarsDeck,
+    Doudizhu,
 }
 
 impl GameMode {
     pub fn display_name(&self) -> &'static str {
         match self {
             GameMode::LiarsDeck => "骗子牌局",
+            GameMode::Doudizhu => "斗地主",
+        }
+    }
+
+    /// Seat limits are per game mode: Doudizhu is a fixed 3-player game.
+    pub fn min_players(&self) -> usize {
+        match self {
+            GameMode::LiarsDeck => MIN_PLAYERS,
+            GameMode::Doudizhu => 3,
+        }
+    }
+
+    pub fn max_players(&self) -> usize {
+        match self {
+            GameMode::LiarsDeck => MAX_PLAYERS,
+            GameMode::Doudizhu => 3,
         }
     }
 }
@@ -72,6 +89,9 @@ pub struct PlayerRecord {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PlayerStats {
+    /// Lifetime table points (Doudizhu). Safe to default when reading old save files.
+    #[serde(default)]
+    pub score: i64,
     pub games_played: u32,
     pub wins: u32,
     pub win_streak: u32,
@@ -205,6 +225,11 @@ pub enum LogKind {
     ShotSafe,
     ShotLethal,
     Win,
+    // Doudizhu chronicle flavours
+    Bid,
+    Pass,
+    Bomb,
+    Rocket,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -235,6 +260,7 @@ pub struct RoomSnapshot {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum GameView {
     LiarsDeck(LiarsDeckView),
+    Doudizhu(DoudizhuView),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -338,4 +364,182 @@ pub enum LiarsEventKind {
     ShotClick,
     ShotBang,
     MatchWon,
+}
+
+/* ============================================================================
+   DOUDIZHU (斗地主) - second game cartridge of the extensible tavern.
+   Views are rotated so `players[0]` is always the viewer; `your_hand` is the
+   ONLY place real cards appear, and it is empty for spectators.
+   ============================================================================ */
+
+/// 54-card deck: rank 3..=15 (15 = "2"), 16 = small joker, 17 = big joker.
+/// suit 0..=3 = ♠♥♣♦, -1 = joker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoudizhuCard {
+    pub id: u8,
+    pub rank: u8,
+    pub suit: i8,
+}
+
+impl DoudizhuCard {
+    pub fn is_joker(&self) -> bool {
+        self.rank >= 16
+    }
+    pub fn label(&self) -> String {
+        let r = match self.rank {
+            10 => "10".to_string(),
+            11 => "J".to_string(),
+            12 => "Q".to_string(),
+            13 => "K".to_string(),
+            14 => "A".to_string(),
+            15 => "2".to_string(),
+            16 => "小王".to_string(),
+            17 => "大王".to_string(),
+            n => n.to_string(),
+        };
+        if self.is_joker() {
+            r
+        } else {
+            let s = match self.suit {
+                0 => '♠',
+                1 => '♥',
+                2 => '♣',
+                _ => '♦',
+            };
+            format!("{r}{s}")
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ComboType {
+    Single,
+    Pair,
+    Triple,
+    TripleOne,
+    TriplePair,
+    Straight,
+    PairStraight,
+    Plane,
+    PlaneOne,
+    PlanePair,
+    FourTwo,
+    FourTwoPair,
+    Bomb,
+    Rocket,
+}
+
+impl ComboType {
+    pub fn label(&self) -> &'static str {
+        match self {
+            ComboType::Single => "单张",
+            ComboType::Pair => "对子",
+            ComboType::Triple => "三张",
+            ComboType::TripleOne => "三带一",
+            ComboType::TriplePair => "三带二",
+            ComboType::Straight => "顺子",
+            ComboType::PairStraight => "连对",
+            ComboType::Plane => "飞机",
+            ComboType::PlaneOne => "飞机带单",
+            ComboType::PlanePair => "飞机带对",
+            ComboType::FourTwo => "四带二",
+            ComboType::FourTwoPair => "四带两对",
+            ComboType::Bomb => "炸弹",
+            ComboType::Rocket => "王炸",
+        }
+    }
+    pub fn is_bomb(&self) -> bool {
+        matches!(self, ComboType::Bomb | ComboType::Rocket)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DoudizhuCombo {
+    pub combo_type: ComboType,
+    pub main: u8,
+    pub len: usize,
+    pub cards: Vec<DoudizhuCard>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum DoudizhuStage {
+    Bidding,
+    Playing,
+    MatchOver,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DoudizhuPlayerView {
+    pub device_id: String,
+    pub name: String,
+    pub avatar: u8,
+    pub title: String,
+    pub online: bool,
+    pub card_count: u8,
+    pub is_landlord: bool,
+    /// -1 = not bid yet, 0 = pass, 1..=3 = score.
+    pub bid: i8,
+    pub is_turn: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LastPlayView {
+    pub player_idx: usize,
+    pub player_name: String,
+    pub combo: DoudizhuCombo,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DoudizhuResultView {
+    pub winner_idx: usize,
+    pub winner_name: String,
+    pub landlord_win: bool,
+    pub spring: String,
+    pub base: u8,
+    pub mult: u32,
+    pub unit: i32,
+    pub your_delta: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum DoudizhuEventKind {
+    Dealt,
+    Bid,
+    Landlord,
+    Play,
+    Bomb,
+    Rocket,
+    Pass,
+    Redeal,
+    MatchWon,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DoudizhuView {
+    pub stage: DoudizhuStage,
+    /// Rotated: index 0 is the viewer (or seat 0 for spectators).
+    pub players: Vec<DoudizhuPlayerView>,
+    /// Real cards ONLY for the viewer, empty for spectators.
+    pub your_hand: Vec<DoudizhuCard>,
+    /// Real bottom cards only after the landlord is decided; empty while bidding.
+    pub bottom: Vec<DoudizhuCard>,
+    pub bottom_revealed: bool,
+    pub landlord_idx: i8,
+    pub bid_turn: usize,
+    pub highest_bid: u8,
+    pub turn_idx: usize,
+    pub last_play: Option<LastPlayView>,
+    pub base: u8,
+    pub mult: u32,
+    pub result: Option<DoudizhuResultView>,
+    pub banner_text: String,
+    #[serde(default)]
+    pub event_log: Vec<LogEntry>,
+    /// Monotonic event counter so the client knows when to fire animations & SFX.
+    pub event_seq: u64,
+    pub last_event: Option<DoudizhuEventKind>,
+    pub is_spectator: bool,
 }

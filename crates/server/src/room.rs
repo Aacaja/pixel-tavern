@@ -3,12 +3,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use protocol::{
-    ClientMsg, EmoteKind, EnginePlayer, GameAction, GameEngine, GameMode, GunRule, LiarsStage,
-    LogEntry, LogKind, MAX_PLAYERS, MIN_PLAYERS, RevolverMode, RoomPhase, RoomSnapshot, SeatInfo,
-    ServerMsg,
+    ClientMsg, EmoteKind, EnginePlayer, GameAction, GameEngine, GameMode, GunRule, LogEntry, LogKind,
+    RevolverMode, RoomPhase, RoomSnapshot, SeatInfo, ServerMsg,
 };
 use tokio::sync::{mpsc, Mutex};
 
+use crate::games::doudizhu::DoudizhuEngine;
 use crate::games::liars_deck::LiarsDeckEngine;
 use crate::storage::Storage;
 
@@ -32,7 +32,8 @@ struct Room {
     revolver_mode: RevolverMode,
     gun_rule: GunRule,
     members: Vec<RoomMember>,
-    engine: Option<LiarsDeckEngine>,
+    /// The extensible cartridge slot - the room layer never knows the concrete game.
+    engine: Option<Box<dyn GameEngine>>,
     notice: Option<String>,
     room_log: Vec<LogEntry>,
     room_log_seq: u64,
@@ -156,7 +157,7 @@ impl ServerState {
         } else {
             let seated_count = room.members.iter().filter(|m| !m.is_spectator).count();
             let in_game = room.engine.is_some();
-            let is_spectator = in_game || seated_count >= MAX_PLAYERS;
+            let is_spectator = in_game || seated_count >= room.game_mode.max_players();
             room.members.push(RoomMember {
                 device_id: device_id.clone(),
                 name: rec.name.clone(),
@@ -219,6 +220,9 @@ impl ServerState {
         };
 
         state.broadcast_room(room_key);
+        // If the disconnected player was (or became) the current actor, take over
+        // their turn after a grace period so the match never gets stuck.
+        schedule_auto_beat(state_arc, state, room_key);
 
         if let Some((epoch, grace_secs)) = should_schedule_cleanup {
             let arc = Arc::clone(state_arc);
@@ -281,7 +285,11 @@ impl ServerState {
                         room.game_mode = game_mode;
                         room.revolver_mode = revolver_mode;
                         room.gun_rule = gun_rule;
-                        let msg = format!("规则已切换: {} / {}", gun_rule.label(), revolver_mode.label());
+                        let msg = if game_mode == GameMode::Doudizhu {
+                            format!("玩法已切换: {} · 3 人同房", game_mode.display_name())
+                        } else {
+                            format!("规则已切换: {} / {}", gun_rule.label(), revolver_mode.label())
+                        };
                         room.notice = Some(msg.clone());
                         room.push_room_log(LogKind::System, msg);
                     }
@@ -308,8 +316,9 @@ impl ServerState {
                 if let Some(room) = state.rooms.get_mut(room_key) {
                     room.engine = None;
                     room.members.retain(|m| m.online);
+                    let max_seats = room.game_mode.max_players();
                     for (idx, m) in room.members.iter_mut().enumerate() {
-                        m.is_spectator = idx >= MAX_PLAYERS;
+                        m.is_spectator = idx >= max_seats;
                         m.join_next_round = true;
                     }
                     room.notice = Some("已返回大厅".into());
@@ -331,12 +340,15 @@ impl ServerState {
         let room = self.rooms.get_mut(room_key)?;
         // Refresh titles & keep only online members who want to play.
         room.members.retain(|m| m.online);
+        let mode = room.game_mode;
+        let max_seats = mode.max_players();
+        let min_seats = mode.min_players();
         let mut participants = Vec::new();
         for m in &mut room.members {
             if let Some(rec) = self.storage.get(&m.device_id) {
                 m.title = rec.stats.title().to_string();
             }
-            if m.join_next_round && participants.len() < MAX_PLAYERS {
+            if m.join_next_round && participants.len() < max_seats {
                 m.is_spectator = false;
                 participants.push(EnginePlayer {
                     device_id: m.device_id.clone(),
@@ -350,11 +362,23 @@ impl ServerState {
             }
         }
 
-        if participants.len() < MIN_PLAYERS {
-            return Some(format!("至少需要 {} 名在线玩家才能开局", MIN_PLAYERS));
+        if participants.len() < min_seats {
+            return Some(format!(
+                "{} 需要至少 {} 名在线玩家才能开局",
+                mode.display_name(),
+                min_seats
+            ));
         }
 
-        let engine = LiarsDeckEngine::new(participants, room.revolver_mode, room.gun_rule);
+        // The cartridge slot is filled according to the lobby's selected mode.
+        let engine: Box<dyn GameEngine> = match mode {
+            GameMode::LiarsDeck => Box::new(LiarsDeckEngine::new(
+                participants,
+                room.revolver_mode,
+                room.gun_rule,
+            )),
+            GameMode::Doudizhu => Box::new(DoudizhuEngine::new(participants)),
+        };
         room.engine = Some(engine);
         room.notice = None;
         None
@@ -394,37 +418,11 @@ impl ServerState {
                     }
                 }
 
-                // Schedule smooth automatic visual beat transitions (Reveal -> Revolver, ShotResult -> NextHand).
-                // Player decision turns NEVER have timers!
-                let auto_step = self.rooms.get(room_key).and_then(|r| {
-                    let eng = r.engine.as_ref()?;
-                    match eng.stage() {
-                        LiarsStage::Reveal => Some((eng.event_seq(), Duration::from_millis(2400))),
-                        LiarsStage::ShotResult => {
-                            Some((eng.event_seq(), Duration::from_millis(2100)))
-                        }
-                        _ => None,
-                    }
-                });
-
                 self.broadcast_room(room_key);
-
-                if let Some((seq, delay)) = auto_step {
-                    let arc = Arc::clone(state_arc);
-                    let rk = room_key.to_string();
-                    tokio::spawn(async move {
-                        tokio::time::sleep(delay).await;
-                        let mut guard = arc.lock().await;
-                        let advanced = guard
-                            .rooms
-                            .get_mut(&rk)
-                            .and_then(|r| r.engine.as_mut())
-                            .is_some_and(|e| e.auto_advance_if_seq(seq));
-                        if advanced {
-                            guard.broadcast_room(&rk);
-                        }
-                    });
-                }
+                // Scripted visual beats (LiarsDeck Reveal/ShotResult) and offline
+                // turn takeover (Doudizhu) both come from the engine's auto_beat().
+                // Online decision turns are never timed.
+                schedule_auto_beat(state_arc, self, room_key);
             }
             Err(err) => {
                 self.send_error(room_key, device_id, err);
@@ -490,6 +488,43 @@ impl ServerState {
             let _ = tx.send(ServerMsg::Snapshot(snapshot));
         }
     }
+}
+
+/// Schedule the engine's optional auto beat (scripted transition or offline
+/// turn takeover). Shared by both `handle_game_action` and `handle_disconnect`.
+fn schedule_auto_beat(state_arc: &SharedState, state: &ServerState, room_key: &str) {
+    if let Some((seq, delay_ms)) = state
+        .rooms
+        .get(room_key)
+        .and_then(|r| r.engine.as_ref().and_then(|e| e.auto_beat()))
+    {
+        spawn_auto_beat(Arc::clone(state_arc), room_key.to_string(), seq, delay_ms);
+    }
+}
+
+fn spawn_auto_beat(arc: SharedState, room_key: String, seq: u64, delay_ms: u64) {
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+        let mut guard = arc.lock().await;
+        let advanced = guard
+            .rooms
+            .get_mut(&room_key)
+            .and_then(|r| r.engine.as_mut())
+            .is_some_and(|e| e.auto_advance_if_seq(seq));
+        if !advanced {
+            return;
+        }
+        guard.broadcast_room(&room_key);
+        // Chain another beat in case the next actor is offline too.
+        let next = guard
+            .rooms
+            .get(&room_key)
+            .and_then(|r| r.engine.as_ref().and_then(|e| e.auto_beat()));
+        if let Some((next_seq, next_ms)) = next {
+            drop(guard);
+            spawn_auto_beat(arc, room_key, next_seq, next_ms);
+        }
+    });
 }
 
 fn sanitize_room_id(raw: &str) -> String {
