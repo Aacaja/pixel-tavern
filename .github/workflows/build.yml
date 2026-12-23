@@ -101,6 +101,6 @@ jobs:
             gh release create latest \
               release-assets/queue-windows-x64/Queue.exe \
               --title "Queue Latest Build" \
-              --notes "Auto-built via GitHub Actions: Queue Windows native minimalist TUI pixel client." \
+              --notes "Auto-built via GitHub Actions: Queue 16:9 modern smoked-glass Inscryption client (Shared Table & Individual Revolver modes)." \
               --repo "${GITHUB_REPOSITORY}"
           fi

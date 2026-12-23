@@ -193,7 +193,7 @@ fn render_floating_header(
         let pr = Rect::new(355 - pw / 2, 13, pw, 34);
         canvas.draw_glass_panel(pr, 17.0, pal::GLASS_DARK, 218, Some(pal::GLASS_RIM));
         canvas.draw_aa_circle((pr.x + 16) as f32, (pr.y + 17) as f32, 3.2, island_accent, 240);
-        font.draw(canvas, pr.x + 28, pr.y + 9, island_text, 13, false, pal::TEXT);
+        font.draw(canvas, pr.x + 28, pr.y + 10, island_text, 13, false, pal::TEXT);
     }
 
     // Right Floating Magnetic Pill Controls
@@ -292,7 +292,7 @@ fn render_title_profile(app: &mut AppState, canvas: &mut Canvas, font: &UiFont, 
     canvas.draw_aa_diamond(248.0, 98.5, 3.0, 3.0, pal::AMBER, 200);
     let sub = "LIAR'S DECK  ·  2-6 PLAYERS";
     let sw = font.measure_tracked(sub, 11, false, 2);
-    font.draw_tracked(canvas, 248 - sw / 2, 108, sub, 11, false, pal::TEXT_DIM, 2);
+    font.draw_alpha(canvas, 248 - sw / 2, 108, sub, 11, false, pal::TEXT_SUB, 200, 2);
 
     // Graceful tilted 3-card fan with sculptural shadows
     draw_fanned_card(canvas, atlas, Some(CardRank::Queen), 166.0, 238.0, -0.23, 0.96, 0.96, 5.0, false, false, None, None);
@@ -497,15 +497,16 @@ fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
     let table_r = Rect::new(24, 66, 652, 450);
     draw_modern_tabletop(canvas, table_r, None);
 
-    font.draw(canvas, 50, 86, "牌桌席位", 16, true, pal::TEXT);
+    // Placed cleanly inside the inlaid brass track (track top = 85, track left = 44, track right = 656)
+    font.draw(canvas, 56, 98, "牌桌席位", 16, true, pal::TEXT);
     let deck_hint = if online_cnt >= 5 { "5-6人自动扩容 30 张牌" } else { "2-4人标准 20 张牌" };
-    let dw = font.measure(deck_hint, 13, false);
-    font.draw(canvas, table_r.x + table_r.w - 26 - dw, 88, deck_hint, 13, false, pal::TEXT_DIM);
+    let dw = font.measure(deck_hint, 12, false);
+    font.draw(canvas, table_r.x + table_r.w - 34 - dw, 101, deck_hint, 12, false, pal::TEXT_SUB);
 
     for slot in 0..6 {
         let col = (slot % 2) as i32;
         let row = (slot / 2) as i32;
-        let sr = Rect::new(48 + col * 308, 124 + row * 124, 296, 108);
+        let sr = Rect::new(56 + col * 300, 130 + row * 118, 288, 104);
         if let Some(seat) = seats.get(slot) {
             let is_me = seat.device_id == app.config.device_id;
             canvas.draw_glass_panel(
@@ -1052,30 +1053,31 @@ fn render_center_arena(
                 tension.max(0.38),
             );
 
-            // Show live Russian roulette odds directly on the right wing during Revolver stage!
+            // Show live Russian roulette odds cleanly inset inside the right wing of the brass track!
             let remaining = max_ch.saturating_sub(fired).max(1);
             let lethal_pct = (100u32 + (remaining as u32 / 2)) / remaining as u32;
             let gun_mode_str = if view.gun_rule == GunRule::SharedTable { "桌面共枪" } else { "个人左轮" };
-            let odds_r = Rect::new(530, 200, 128, 74);
+            let odds_r = Rect::new(530, 199, 114, 74);
+            let odds_cx = odds_r.x + odds_r.w / 2;
             canvas.draw_glass_panel(
                 odds_r,
                 14.0,
                 pal::GLASS_DARK,
-                195,
+                198,
                 Some(if lethal_pct >= 50 { pal::CRIMSON_HI } else { pal::GOLD_DIM }),
             );
-            font.draw_centered(canvas, 594, 210, gun_mode_str, 11, false, pal::TEXT_DIM, false);
+            font.draw_centered(canvas, odds_cx, 209, gun_mode_str, 11, false, pal::TEXT_DIM, false);
             font.draw_centered(
                 canvas,
-                594,
-                228,
+                odds_cx,
+                227,
                 &format!("{}%", lethal_pct),
                 22,
                 true,
                 if lethal_pct >= 50 { pal::CRIMSON_HI } else { pal::AMBER },
                 false,
             );
-            font.draw_centered(canvas, 594, 255, "本发致命率", 11, false, pal::TEXT_SUB, false);
+            font.draw_centered(canvas, odds_cx, 254, "本发致命率", 11, false, pal::TEXT_SUB, false);
 
             if view.stage == LiarsStage::Revolver {
                 let is_me = victim_id == app.config.device_id;
@@ -1174,16 +1176,31 @@ fn render_my_fanned_hand(
 ) {
     // Left Sleek Obsidian Player Crest (x: 20..=154, y: 374..=520)
     let crest = Rect::new(20, 374, 134, 146);
-    let my_turn = app.is_my_turn();
-    if my_turn {
-        canvas.draw_radial_glow(crest.x + crest.w / 2, crest.y + crest.h / 2, 92, pal::GOLD, 30);
+    let my_play_turn = view.stage == LiarsStage::Playing
+        && view.turn_player_id.as_deref() == Some(me.device_id.as_str())
+        && me.alive;
+    let my_revolver_turn = view.stage == LiarsStage::Revolver
+        && view
+            .reveal
+            .as_ref()
+            .is_some_and(|r| r.victim_id == me.device_id);
+    let my_turn = my_play_turn || my_revolver_turn;
+    let crest_accent = if my_revolver_turn {
+        Some(pal::CRIMSON_HI)
+    } else if my_play_turn {
+        Some(pal::GOLD)
+    } else {
+        None
+    };
+    if let Some(glow_col) = crest_accent {
+        canvas.draw_radial_glow(crest.x + crest.w / 2, crest.y + crest.h / 2, 92, glow_col, 32);
     }
     canvas.draw_glass_panel(
         crest,
         18.0,
         if my_turn { 0x241F26 } else { pal::GLASS_DARK },
         226,
-        if my_turn { Some(pal::GOLD) } else { None },
+        crest_accent,
     );
     draw_avatar_medallion(
         canvas,
@@ -1191,7 +1208,13 @@ fn render_my_fanned_hand(
         crest.y + 38,
         50,
         me.avatar,
-        if my_turn { Some(pal::AMBER) } else { None },
+        if my_revolver_turn {
+            Some(pal::CRIMSON_HI)
+        } else if my_play_turn {
+            Some(pal::AMBER)
+        } else {
+            None
+        },
         !me.alive,
     );
     font.draw_centered(
@@ -1201,7 +1224,13 @@ fn render_my_fanned_hand(
         &truncate_chars(&me.name, 7),
         15,
         true,
-        if my_turn { pal::AMBER } else { pal::TEXT },
+        if my_revolver_turn {
+            pal::CRIMSON_HI
+        } else if my_play_turn {
+            pal::AMBER
+        } else {
+            pal::TEXT
+        },
         false,
     );
 
@@ -1224,7 +1253,11 @@ fn render_my_fanned_hand(
         font.draw_centered(canvas, crest.x + crest.w / 2, crest.y + 96, &sub, 12, false, pal::TEXT_SUB, false);
     }
 
-    if my_turn && me.alive {
+    if my_revolver_turn {
+        let pill = Rect::new(crest.x + 26, crest.y + 118, 82, 20);
+        canvas.draw_rounded_rect(pill, 10.0, pal::CRIMSON_DARK, 240, Some((pal::CRIMSON_HI, 225)), None);
+        font.draw_centered(canvas, pill.x + pill.w / 2, pill.y + 4, "轮你开枪", 11, true, pal::WHITE, false);
+    } else if my_play_turn {
         let pill = Rect::new(crest.x + 26, crest.y + 118, 82, 20);
         canvas.draw_rounded_rect(pill, 10.0, 0x3A2E1B, 235, Some((pal::GOLD, 215)), None);
         font.draw_centered(canvas, pill.x + pill.w / 2, pill.y + 4, "你的回合", 11, true, pal::AMBER, false);

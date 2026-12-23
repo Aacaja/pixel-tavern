@@ -5,6 +5,7 @@ pub const LOGICAL_W: usize = 960;
 pub const LOGICAL_H: usize = 540;
 
 /// Restrained Modern Noir × Inscryption Candlelight & Smoked-Glass Palette (0x00RRGGBB).
+#[allow(dead_code)]
 pub mod pal {
     pub const SHADOW: u32 = 0x040305;
     pub const BG_EDGE: u32 = 0x09080B;
@@ -735,6 +736,7 @@ pub fn mix_color(a: u32, b: u32, t: f32) -> u32 {
     (r << 16) | (g << 8) | bl
 }
 
+#[allow(dead_code)]
 pub fn lighten(c: u32, delta: u32) -> u32 {
     let r = (((c >> 16) & 0xFF) + delta).min(255);
     let g = (((c >> 8) & 0xFF) + delta).min(255);

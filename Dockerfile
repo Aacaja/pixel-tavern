@@ -1,4 +1,5 @@
-FROM rust:1.85-alpine AS builder
+ARG RUST_IMAGE=rust:1.85-alpine
+FROM ${RUST_IMAGE} AS builder
 RUN apk add --no-cache musl-dev
 WORKDIR /app
 

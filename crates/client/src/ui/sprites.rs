@@ -180,16 +180,16 @@ pub fn draw_sculpted_revolver(
     canvas.draw_aa_ring(cx - 0.5, cy - 0.5, radius - 2.6, 1.2, 0x99A6BF, 115);
     canvas.draw_aa_ring(cx, cy, radius * 0.84, 1.0, 0x151921, 160);
 
-    // Machined revolver cylinder flutes (authentic concave scallops between chambers!)
+    // Machined revolver cylinder flutes strictly inside the outer bevel rim (razor-sharp silhouette!)
     let n = chambers.max(4) as usize;
-    let flute_r = radius * 0.145;
+    let flute_r = radius * 0.105;
     for i in 0..n {
         let theta = angle_rad + (i as f32 + 0.5) * std::f32::consts::TAU / (n as f32)
             - std::f32::consts::FRAC_PI_2;
-        let fx = cx + theta.cos() * (radius * 0.94);
-        let fy = cy + theta.sin() * (radius * 0.94);
-        canvas.draw_aa_circle(fx, fy, flute_r, 0x0E1016, 175);
-        canvas.draw_aa_ring(fx, fy, flute_r, 0.9, 0x5A657A, 75);
+        let fx = cx + theta.cos() * (radius * 0.855);
+        let fy = cy + theta.sin() * (radius * 0.855);
+        canvas.draw_aa_circle(fx, fy, flute_r, 0x0E1016, 155);
+        canvas.draw_aa_ring(fx, fy, flute_r, 0.85, 0x67738A, 80);
     }
 
     // Individual rotating chambers
