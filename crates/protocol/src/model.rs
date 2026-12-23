@@ -21,8 +21,8 @@ impl GameMode {
 /// Revolver cylinder size options for Liar's Deck.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RevolverMode {
-    Fast4,    // 4 chambers, 1 live bullet (queue-friendly speed!)
-    Classic6, // 6 chambers, 1 live bullet (classic tavern drama)
+    Fast4,    // 4 chambers, 1 live bullet
+    Classic6, // 6 chambers, 1 live bullet (authentic Liar's Bar)
 }
 
 impl RevolverMode {
@@ -35,8 +35,28 @@ impl RevolverMode {
 
     pub fn label(&self) -> &'static str {
         match self {
-            RevolverMode::Fast4 => "极速4发",
-            RevolverMode::Classic6 => "经典6发",
+            RevolverMode::Fast4 => "4发弹仓",
+            RevolverMode::Classic6 => "6发弹仓",
+        }
+    }
+}
+
+/// Whether each player holds their own revolver or everyone shares ONE table revolver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum GunRule {
+    /// Classic Liar's Bar: each player has an independent revolver.
+    #[default]
+    Individual,
+    /// Shared Table Gun: ONE revolver on the table; every penalty advances the same cylinder,
+    /// reloading only after a live shot eliminates a player.
+    SharedTable,
+}
+
+impl GunRule {
+    pub fn label(&self) -> &'static str {
+        match self {
+            GunRule::Individual => "各自持枪",
+            GunRule::SharedTable => "桌面共枪",
         }
     }
 }
@@ -201,6 +221,8 @@ pub struct RoomSnapshot {
     pub phase: RoomPhase,
     pub game_mode: GameMode,
     pub revolver_mode: RevolverMode,
+    #[serde(default)]
+    pub gun_rule: GunRule,
     pub seats: Vec<SeatInfo>,
     pub game_view: Option<GameView>,
     pub leaderboard: Vec<LeaderboardEntry>,
@@ -284,6 +306,12 @@ pub struct LiarsDeckView {
     pub deck_size: u8,
     pub target_rank: CardRank,
     pub stage: LiarsStage,
+    #[serde(default)]
+    pub gun_rule: GunRule,
+    #[serde(default)]
+    pub table_shots_fired: u8,
+    #[serde(default)]
+    pub table_max_chambers: u8,
     pub players: Vec<LiarsPlayerView>,
     pub turn_player_id: Option<String>,
     pub must_challenge: bool,

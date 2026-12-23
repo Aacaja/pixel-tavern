@@ -3,8 +3,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use protocol::{
-    ClientMsg, EmoteKind, EnginePlayer, GameAction, GameEngine, GameMode, LiarsStage, LogEntry,
-    LogKind, MAX_PLAYERS, MIN_PLAYERS, RevolverMode, RoomPhase, RoomSnapshot, SeatInfo, ServerMsg,
+    ClientMsg, EmoteKind, EnginePlayer, GameAction, GameEngine, GameMode, GunRule, LiarsStage,
+    LogEntry, LogKind, MAX_PLAYERS, MIN_PLAYERS, RevolverMode, RoomPhase, RoomSnapshot, SeatInfo,
+    ServerMsg,
 };
 use tokio::sync::{mpsc, Mutex};
 
@@ -29,6 +30,7 @@ struct Room {
     room_id: String,
     game_mode: GameMode,
     revolver_mode: RevolverMode,
+    gun_rule: GunRule,
     members: Vec<RoomMember>,
     engine: Option<LiarsDeckEngine>,
     notice: Option<String>,
@@ -43,7 +45,8 @@ impl Room {
         Self {
             room_id,
             game_mode: GameMode::LiarsDeck,
-            revolver_mode: RevolverMode::Fast4,
+            revolver_mode: RevolverMode::Classic6,
+            gun_rule: GunRule::SharedTable,
             members: Vec::new(),
             engine: None,
             notice: None,
@@ -270,13 +273,15 @@ impl ServerState {
             ClientMsg::ConfigureLobby {
                 game_mode,
                 revolver_mode,
+                gun_rule,
             } => {
                 if let Some(room) = state.rooms.get_mut(room_key) {
                     if room.engine.is_none() || room.engine.as_ref().is_some_and(|e| e.is_finished())
                     {
                         room.game_mode = game_mode;
                         room.revolver_mode = revolver_mode;
-                        let msg = format!("规则已切换: {}", revolver_mode.label());
+                        room.gun_rule = gun_rule;
+                        let msg = format!("规则已切换: {} / {}", gun_rule.label(), revolver_mode.label());
                         room.notice = Some(msg.clone());
                         room.push_room_log(LogKind::System, msg);
                     }
@@ -349,7 +354,7 @@ impl ServerState {
             return Some(format!("至少需要 {} 名在线玩家才能开局", MIN_PLAYERS));
         }
 
-        let engine = LiarsDeckEngine::new(participants, room.revolver_mode);
+        let engine = LiarsDeckEngine::new(participants, room.revolver_mode, room.gun_rule);
         room.engine = Some(engine);
         room.notice = None;
         None
@@ -475,6 +480,7 @@ impl ServerState {
                 phase,
                 game_mode: room.game_mode,
                 revolver_mode: room.revolver_mode,
+                gun_rule: room.gun_rule,
                 seats: seats.clone(),
                 game_view,
                 leaderboard: leaderboard.clone(),

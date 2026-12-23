@@ -6,8 +6,8 @@ pub mod sprites;
 use std::time::{Duration, Instant};
 
 use protocol::{
-    AVATAR_COUNT, ClientMsg, EmoteKind, GameAction, GameMode, GameView, LiarsEventKind, LiarsStage,
-    RevolverMode, RoomPhase, RoomSnapshot,
+    AVATAR_COUNT, ClientMsg, EmoteKind, GameAction, GameMode, GameView, GunRule, LiarsEventKind,
+    LiarsStage, RevolverMode, RoomPhase, RoomSnapshot,
 };
 
 use crate::audio::{Sfx, SoundBank};
@@ -40,6 +40,7 @@ pub enum UiAction {
     ScrollLog(i32),
     ToggleMute,
     SetRevolverMode(RevolverMode),
+    SetGunRule(GunRule),
     StartGame,
     RestartToLobby,
     ToggleJoinNext,
@@ -63,12 +64,12 @@ pub struct Particle {
     pub life: f32,
     pub max_life: f32,
     pub color: u32,
-    pub size: i32,
+    pub size: f32,
 }
 
 pub struct Shockwave {
-    pub cx: i32,
-    pub cy: i32,
+    pub cx: f32,
+    pub cy: f32,
     pub radius: f32,
     pub max_radius: f32,
     pub color: u32,
@@ -89,7 +90,7 @@ pub struct AppState {
     pub show_rules: bool,
     pub log_scroll: usize,
 
-    // Profile form state
+    // Profile form
     pub active_field: InputField,
     pub draft_name: String,
     pub draft_server: String,
@@ -97,10 +98,12 @@ pub struct AppState {
     pub draft_avatar: u8,
     pub ime_preedit: String,
 
-    // Gameplay interactive state
+    // Gameplay & spring-physics card fan state
     pub selected_cards: Vec<usize>,
     pub last_seen_event_seq: u64,
     pub card_lift: [f32; 5],
+    pub card_lift_vel: [f32; 5],
+    pub card_spread: [f32; 5], // Neighbor parting X offset on hover!
     pub glint_t: f32,
 
     // Mouse & hitboxes
@@ -109,10 +112,10 @@ pub struct AppState {
     pub hovered_card: Option<usize>,
     pub hitboxes: Vec<HitBox>,
 
-    // Refined lightweight animations (0.0% CPU when idle/unfocused!)
+    // Animations (strictly 0% CPU when settled / unfocused!)
     pub tick: u32,
-    pub candle_step: u32,
-    pub last_candle_at: Instant,
+    pub ambient_phase: u32,
+    pub last_ambient_at: Instant,
     pub last_frame: Instant,
     pub shake_time: f32,
     pub shake_amp: f32,
@@ -157,14 +160,16 @@ impl AppState {
             selected_cards: Vec::new(),
             last_seen_event_seq: 0,
             card_lift: [0.0; 5],
+            card_lift_vel: [0.0; 5],
+            card_spread: [0.0; 5],
             glint_t: 0.0,
             mouse_x: -100,
             mouse_y: -100,
             hovered_card: None,
             hitboxes: Vec::new(),
             tick: 0,
-            candle_step: 0,
-            last_candle_at: now,
+            ambient_phase: 0,
+            last_ambient_at: now,
             last_frame: now,
             shake_time: 0.0,
             shake_amp: 0.0,
@@ -243,18 +248,19 @@ impl AppState {
                             sound.play(Sfx::Deal);
                             self.card_flight_t = 1.0;
                             self.reveal_t = 0.0;
-                            self.card_lift = [0.0; 5];
+                            self.card_lift = [-18.0; 5]; // cards spring up smoothly on deal!
+                            self.card_lift_vel = [0.0; 5];
                         }
                         LiarsEventKind::CardsPlayed => {
                             sound.play(Sfx::Play);
                             self.card_flight_t = 1.0;
                             self.shake_time = 0.14;
-                            self.shake_amp = 2.0;
+                            self.shake_amp = 3.0;
                             self.shockwaves.push(Shockwave {
-                                cx: 196,
-                                cy: 122,
-                                radius: 8.0,
-                                max_radius: 42.0,
+                                cx: 356.0,
+                                cy: 256.0,
+                                radius: 18.0,
+                                max_radius: 90.0,
                                 color: pal::GOLD,
                             });
                         }
@@ -262,51 +268,51 @@ impl AppState {
                             sound.play(Sfx::Challenge);
                             self.reveal_t = 0.0;
                             self.shake_time = 0.28;
-                            self.shake_amp = 3.5;
+                            self.shake_amp = 5.0;
                             self.shockwaves.push(Shockwave {
-                                cx: 196,
-                                cy: 124,
-                                radius: 10.0,
-                                max_radius: 62.0,
-                                color: pal::BLOOD_HI,
+                                cx: 356.0,
+                                cy: 256.0,
+                                radius: 22.0,
+                                max_radius: 135.0,
+                                color: pal::CRIMSON_HI,
                             });
                         }
                         LiarsEventKind::TriggerReady => {
-                            self.revolver_spin_vel = 16.0;
+                            self.revolver_spin_vel = 16.5;
                         }
                         LiarsEventKind::ShotClick => {
                             sound.play(Sfx::Click);
                             self.revolver_spin_vel = 9.0;
-                            self.spawn_smoke(196.0, 122.0);
+                            self.spawn_smoke(356.0, 248.0);
                             self.shockwaves.push(Shockwave {
-                                cx: 196,
-                                cy: 122,
-                                radius: 14.0,
-                                max_radius: 48.0,
-                                color: pal::MOSS_HI,
+                                cx: 356.0,
+                                cy: 248.0,
+                                radius: 26.0,
+                                max_radius: 110.0,
+                                color: pal::SAGE_HI,
                             });
                         }
                         LiarsEventKind::ShotBang => {
                             sound.play(Sfx::Bang);
-                            self.revolver_spin_vel = 20.0;
+                            self.revolver_spin_vel = 21.0;
                             self.shake_time = 0.55;
-                            self.shake_amp = 6.5;
+                            self.shake_amp = 11.0;
                             self.red_flash = 0.85;
-                            self.spawn_explosion(196.0, 122.0);
+                            self.spawn_explosion(356.0, 248.0);
                             self.shockwaves.push(Shockwave {
-                                cx: 196,
-                                cy: 122,
-                                radius: 8.0,
-                                max_radius: 78.0,
-                                color: pal::BLOOD_HI,
+                                cx: 356.0,
+                                cy: 248.0,
+                                radius: 18.0,
+                                max_radius: 175.0,
+                                color: pal::CRIMSON_HI,
                             });
                         }
                         LiarsEventKind::MatchWon => {
                             sound.play(Sfx::Victory);
-                            self.shake_time = 0.38;
-                            self.shake_amp = 4.2;
+                            self.shake_time = 0.35;
+                            self.shake_amp = 6.5;
                             self.red_flash = 0.45;
-                            self.spawn_confetti(196.0, 118.0);
+                            self.spawn_confetti(356.0, 236.0);
                         }
                     }
                 }
@@ -322,20 +328,36 @@ impl AppState {
 
     fn target_card_lift(&self, idx: usize) -> f32 {
         if self.selected_cards.contains(&idx) {
-            8.0
+            24.0
         } else if self.hovered_card == Some(idx) {
-            3.0
+            16.0
+        } else {
+            0.0
+        }
+    }
+
+    fn target_card_spread(&self, idx: usize) -> f32 {
+        if let Some(hov) = self.hovered_card {
+            if idx < hov {
+                -10.0
+            } else if idx > hov {
+                10.0
+            } else {
+                0.0
+            }
         } else {
             0.0
         }
     }
 
     fn cards_animating(&self) -> bool {
-        (0..5).any(|i| (self.card_lift[i] - self.target_card_lift(i)).abs() > 0.15)
+        (0..5).any(|i| {
+            (self.card_lift[i] - self.target_card_lift(i)).abs() > 0.25
+                || self.card_lift_vel[i].abs() > 1.5
+                || (self.card_spread[i] - self.target_card_spread(i)).abs() > 0.25
+        })
     }
 
-    /// True ONLY while an active motion/effect needs 30 FPS frames.
-    /// Automatically drops back to 0% / gentle 2 FPS candle breathe the moment motion settles!
     pub fn has_fast_animation(&self) -> bool {
         self.shake_time > 0.0
             || self.red_flash > 0.0
@@ -353,57 +375,74 @@ impl AppState {
             })
     }
 
-    /// Ultra-low-CPU idle wakeups (450ms gentle candle breathe = <0.05% CPU while focused;
-    /// 0.0% CPU when unfocused!).
     pub fn next_idle_wakeup(&self) -> Option<Instant> {
         let now = Instant::now();
-        let mut earliest = now + Duration::from_millis(450);
+        let mut earliest: Option<Instant> = None;
+        let mut consider = |t: Instant| {
+            earliest = Some(match earliest {
+                Some(prev) => prev.min(t),
+                None => t,
+            });
+        };
+        if self.screen == Screen::Onboarding {
+            consider(now + Duration::from_millis(500));
+        }
         for e in &self.emotes {
-            earliest = earliest.min(e.expires_at);
+            consider(e.expires_at);
         }
         if let Some((_, exp)) = &self.toast {
-            earliest = earliest.min(*exp);
+            consider(*exp);
         }
-        Some(earliest)
+        earliest
     }
 
     pub fn step_animations(&mut self) {
         let now = Instant::now();
-        let dt = (now - self.last_frame).as_secs_f32().min(0.06);
+        let dt = (now - self.last_frame).as_secs_f32().min(0.05);
         self.last_frame = now;
         self.tick = self.tick.wrapping_add(1);
 
-        if now.duration_since(self.last_candle_at) >= Duration::from_millis(400) {
-            self.last_candle_at = now;
-            self.candle_step = self.candle_step.wrapping_add(1);
+        if now.duration_since(self.last_ambient_at) >= Duration::from_millis(450) {
+            self.last_ambient_at = now;
+            self.ambient_phase = self.ambient_phase.wrapping_add(1);
         }
 
-        // Smooth eased hand card lift
-        let lerp_k = (dt * 18.0).min(1.0);
+        // Critically-damped spring physics for silky card lift & neighbor parting!
+        let stiffness = 260.0;
+        let damping = 22.0;
+        let spread_k = (dt * 16.0).min(1.0);
         for i in 0..5 {
             let target = self.target_card_lift(i);
-            let diff = target - self.card_lift[i];
-            if diff.abs() < 0.12 {
+            let force = (target - self.card_lift[i]) * stiffness - self.card_lift_vel[i] * damping;
+            self.card_lift_vel[i] += force * dt;
+            self.card_lift[i] += self.card_lift_vel[i] * dt;
+            if (target - self.card_lift[i]).abs() < 0.2 && self.card_lift_vel[i].abs() < 1.0 {
                 self.card_lift[i] = target;
+                self.card_lift_vel[i] = 0.0;
+            }
+            let starget = self.target_card_spread(i);
+            let sdiff = starget - self.card_spread[i];
+            if sdiff.abs() < 0.2 {
+                self.card_spread[i] = starget;
             } else {
-                self.card_lift[i] += diff * lerp_k;
+                self.card_spread[i] += sdiff * spread_k;
             }
         }
 
         if self.glint_t > 0.0 {
-            self.glint_t = (self.glint_t - dt * 2.4).max(0.0);
+            self.glint_t = (self.glint_t - dt * 2.2).max(0.0);
         }
         if self.shake_time > 0.0 {
             self.shake_time = (self.shake_time - dt).max(0.0);
         }
         if self.red_flash > 0.0 {
-            self.red_flash = (self.red_flash - dt * 1.8).max(0.0);
+            self.red_flash = (self.red_flash - dt * 1.7).max(0.0);
         }
         if self.card_flight_t > 0.0 {
-            self.card_flight_t = (self.card_flight_t - dt * 3.4).max(0.0);
+            self.card_flight_t = (self.card_flight_t - dt * 3.2).max(0.0);
         }
         if self.reveal_t < 1.0 {
-            self.reveal_t = (self.reveal_t + dt * 1.45).min(1.0);
+            self.reveal_t = (self.reveal_t + dt * 1.4).min(1.0);
         }
         if self.revolver_spin_vel > 0.05 {
             self.revolver_angle += self.revolver_spin_vel * dt;
@@ -414,14 +453,14 @@ impl AppState {
         }
 
         for sw in &mut self.shockwaves {
-            sw.radius += (sw.max_radius - sw.radius) * (dt * 8.5).min(1.0) + dt * 28.0;
+            sw.radius += (sw.max_radius - sw.radius) * (dt * 8.0).min(1.0) + dt * 45.0;
         }
         self.shockwaves.retain(|sw| sw.radius < sw.max_radius);
 
         for p in &mut self.particles {
             p.x += p.vx * dt;
             p.y += p.vy * dt;
-            p.vy += 42.0 * dt;
+            p.vy += 65.0 * dt;
             p.life -= dt;
         }
         self.particles.retain(|p| p.life > 0.0);
@@ -488,6 +527,17 @@ impl AppState {
             .rev()
             .find(|h| h.rect.contains(x, y))
             .map(|h| h.action.clone())?;
+
+        let cur_rev = self
+            .snapshot
+            .as_ref()
+            .map(|s| s.revolver_mode)
+            .unwrap_or(RevolverMode::Classic6);
+        let cur_gun = self
+            .snapshot
+            .as_ref()
+            .map(|s| s.gun_rule)
+            .unwrap_or(GunRule::SharedTable);
 
         match found {
             UiAction::FocusField(f) => {
@@ -582,10 +632,20 @@ impl AppState {
             }
             UiAction::SetRevolverMode(mode) => {
                 sound.play(Sfx::Select);
-                self.revolver_spin_vel = 9.0;
+                self.revolver_spin_vel = 10.0;
                 Some(ClientActionRequest::Send(ClientMsg::ConfigureLobby {
                     game_mode: GameMode::LiarsDeck,
                     revolver_mode: mode,
+                    gun_rule: cur_gun,
+                }))
+            }
+            UiAction::SetGunRule(rule) => {
+                sound.play(Sfx::Select);
+                self.revolver_spin_vel = 12.0;
+                Some(ClientActionRequest::Send(ClientMsg::ConfigureLobby {
+                    game_mode: GameMode::LiarsDeck,
+                    revolver_mode: cur_rev,
+                    gun_rule: rule,
                 }))
             }
             UiAction::StartGame => {
@@ -614,7 +674,7 @@ impl AppState {
                     sound.play(Sfx::Select);
                 } else if self.selected_cards.len() < 3 {
                     self.selected_cards.push(idx);
-                    self.glint_t = 1.0; // trigger subtle gold sheen sweep!
+                    self.glint_t = 1.0;
                     sound.play(Sfx::Select);
                 } else {
                     self.push_toast("每次最多选择 3 张牌");
@@ -655,59 +715,62 @@ impl AppState {
     }
 
     fn spawn_smoke(&mut self, cx: f32, cy: f32) {
-        for _ in 0..16 {
+        for _ in 0..20 {
             let ang = self.next_rand() * std::f32::consts::TAU;
-            let spd = 12.0 + self.next_rand() * 26.0;
-            let vy = -22.0 - self.next_rand() * 22.0;
-            let life = 0.65 + self.next_rand() * 0.45;
-            let color = if self.next_rand() > 0.5 { 0xC4BEB3 } else { 0x80796F };
+            let spd = 18.0 + self.next_rand() * 44.0;
+            let vy = -38.0 - self.next_rand() * 38.0;
+            let life = 0.7 + self.next_rand() * 0.5;
+            let color = if self.next_rand() > 0.5 { 0xCCC5B8 } else { 0x8A837A };
+            let size = 3.0 + self.next_rand() * 3.5;
             self.particles.push(Particle {
                 x: cx,
-                y: cy - 16.0,
+                y: cy - 26.0,
                 vx: ang.cos() * spd,
                 vy,
                 life,
-                max_life: 1.1,
+                max_life: 1.2,
                 color,
-                size: 2,
+                size,
             });
         }
     }
 
     fn spawn_explosion(&mut self, cx: f32, cy: f32) {
-        let cols = [pal::BLOOD_HI, pal::AMBER, 0xFF8C2E, pal::WHITE];
-        for i in 0..32 {
+        let cols = [pal::CRIMSON_HI, pal::AMBER, 0xFF8C3B, pal::WHITE];
+        for i in 0..38 {
             let ang = self.next_rand() * std::f32::consts::TAU;
-            let spd = 30.0 + self.next_rand() * 88.0;
-            let life = 0.48 + self.next_rand() * 0.5;
+            let spd = 50.0 + self.next_rand() * 145.0;
+            let life = 0.5 + self.next_rand() * 0.5;
+            let size = 2.5 + self.next_rand() * 3.5;
             self.particles.push(Particle {
                 x: cx,
                 y: cy,
                 vx: ang.cos() * spd,
-                vy: ang.sin() * spd - 16.0,
+                vy: ang.sin() * spd - 24.0,
                 life,
-                max_life: 0.98,
+                max_life: 1.0,
                 color: cols[i % cols.len()],
-                size: if i % 3 == 0 { 3 } else { 2 },
+                size,
             });
         }
     }
 
     fn spawn_confetti(&mut self, cx: f32, cy: f32) {
-        let cols = [pal::AMBER, pal::GOLD, pal::MOSS_HI, pal::BLOOD_HI, pal::ARCANE_HI];
-        for i in 0..36 {
+        let cols = [pal::AMBER, pal::GOLD, pal::SAGE_HI, pal::CRIMSON_HI, pal::COBALT];
+        for i in 0..42 {
             let ang = self.next_rand() * std::f32::consts::TAU;
-            let spd = 24.0 + self.next_rand() * 72.0;
-            let life = 0.9 + self.next_rand() * 0.7;
+            let spd = 40.0 + self.next_rand() * 120.0;
+            let life = 0.95 + self.next_rand() * 0.7;
+            let size = 3.0 + self.next_rand() * 2.5;
             self.particles.push(Particle {
                 x: cx,
                 y: cy,
                 vx: ang.cos() * spd,
-                vy: ang.sin() * spd - 40.0,
+                vy: ang.sin() * spd - 65.0,
                 life,
-                max_life: 1.6,
+                max_life: 1.65,
                 color: cols[i % cols.len()],
-                size: 2,
+                size,
             });
         }
     }

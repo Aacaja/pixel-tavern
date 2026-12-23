@@ -22,15 +22,17 @@ use crate::audio::SoundBank;
 use crate::config::LocalConfig;
 use crate::net::{AppEvent, NetClient};
 use crate::ui::canvas::{Canvas, LOGICAL_H, LOGICAL_W};
-use crate::ui::font::PixelFont;
+use crate::ui::font::UiFont;
 use crate::ui::render::render_frame;
+use crate::ui::sprites::CardAtlas;
 use crate::ui::{AppState, ClientActionRequest, InputField, Screen};
 
 struct QueueApp {
     state: AppState,
     sound: SoundBank,
     canvas: Canvas,
-    font: PixelFont,
+    font: UiFont,
+    atlas: CardAtlas,
     net: NetClient,
     window: Option<Rc<Window>>,
     _context: Option<Context<Rc<Window>>>,
@@ -53,11 +55,15 @@ impl QueueApp {
             net.connect(state.config.server_addr.clone(), state.hello_msg());
         }
 
+        let font = UiFont::load();
+        let atlas = CardAtlas::build(&font);
+
         Self {
             state,
             sound,
             canvas: Canvas::new(LOGICAL_W, LOGICAL_H),
-            font: PixelFont::load(),
+            font,
+            atlas,
             net,
             window: None,
             _context: None,
@@ -109,10 +115,10 @@ impl QueueApp {
         }
     }
 
-    /// Strict 0% idle CPU scheduler:
-    /// - Unfocused: ControlFlow::Wait (true 0.0% CPU sleep until OS or TCP packet wakes us).
-    /// - Focused + active animation: strictly 30 FPS (33ms interval) ONLY while animating.
-    /// - Focused + idle: ControlFlow::Wait (or wake once at exact expiry of toast/emote/cursor).
+    /// Strict 0.0% idle CPU scheduler:
+    /// - Unfocused: ControlFlow::Wait (true 0.0% CPU sleep!)
+    /// - Focused + active spring/spin/particle animation: 30 FPS (33ms)
+    /// - Focused + idle: ControlFlow::Wait (or exact timer for toast/emote/cursor expiry)
     fn schedule_next_frame(&mut self, event_loop: &ActiveEventLoop) {
         if !self.focused {
             self.next_anim_frame = None;
@@ -138,14 +144,11 @@ impl ApplicationHandler<AppEvent> for QueueApp {
         if self.window.is_some() {
             return;
         }
-        // Exact 2x integer physical size (720x880) so every pixel is a razor-sharp 2x2 square.
+        // Native 1:1 16:9 widescreen mini-window (960 x 540 physical pixels!)
         let attrs = Window::default_attributes()
             .with_title("Queue")
-            .with_inner_size(PhysicalSize::new(
-                (LOGICAL_W * 2) as u32,
-                (LOGICAL_H * 2) as u32,
-            ))
-            .with_min_inner_size(PhysicalSize::new(LOGICAL_W as u32, LOGICAL_H as u32));
+            .with_inner_size(PhysicalSize::new(LOGICAL_W as u32, LOGICAL_H as u32))
+            .with_min_inner_size(PhysicalSize::new(640, 360));
         let window = Rc::new(event_loop.create_window(attrs).expect("create window"));
         window.set_ime_allowed(true);
 
@@ -206,6 +209,7 @@ impl ApplicationHandler<AppEvent> for QueueApp {
                 if lx != self.state.mouse_x || ly != self.state.mouse_y {
                     self.state.mouse_x = lx;
                     self.state.mouse_y = ly;
+                    self.state.last_frame = Instant::now();
                     self.mark_dirty();
                 }
             }
@@ -259,7 +263,7 @@ impl ApplicationHandler<AppEvent> for QueueApp {
                             };
                         }
                         Key::Named(NamedKey::Enter) => {
-                            if let Some(req) = self.state.handle_click(340, 228, &self.sound) {
+                            if let Some(req) = self.state.handle_click(700, 455, &self.sound) {
                                 self.dispatch_client_req(req);
                             }
                         }
@@ -296,7 +300,7 @@ impl ApplicationHandler<AppEvent> for QueueApp {
             WindowEvent::RedrawRequested => {
                 self.dirty = false;
                 self.state.step_animations();
-                render_frame(&mut self.state, &mut self.canvas, &self.font);
+                render_frame(&mut self.state, &mut self.canvas, &self.font, &self.atlas);
 
                 if let (Some(win), Some(surface)) = (&self.window, &mut self.surface) {
                     let size = win.inner_size();
@@ -329,7 +333,6 @@ impl ApplicationHandler<AppEvent> for QueueApp {
                 win.request_redraw();
             }
         }
-        // Only update control flow when we're not about to immediately redraw
         if !self.dirty && !(self.focused && timer_due) {
             self.schedule_next_frame(event_loop);
         }
@@ -349,7 +352,7 @@ fn main() {
 mod visual_tests {
     use super::*;
     use protocol::{
-        CardRank, GameMode, GameView, LeaderboardEntry, LiarsDeckView, LiarsEventKind,
+        CardRank, GameMode, GameView, GunRule, LeaderboardEntry, LiarsDeckView, LiarsEventKind,
         LiarsPlayerView, LiarsStage, LogEntry, LogKind, PlayerStats, RevolverMode, RoomPhase,
         RoomSnapshot, SeatInfo,
     };
@@ -359,9 +362,10 @@ mod visual_tests {
         let out_dir = std::env::temp_dir().join("pixel_tavern_previews");
         let _ = std::fs::create_dir_all(&out_dir);
         let mut canvas = Canvas::new(LOGICAL_W, LOGICAL_H);
-        let font = PixelFont::load();
+        let font = UiFont::load();
+        let atlas = CardAtlas::build(&font);
 
-        // 1. Minimalist Profile Screen
+        // 1. Title & Profile
         let mut cfg = LocalConfig {
             device_id: "dev-me".into(),
             name: "老王".into(),
@@ -373,10 +377,10 @@ mod visual_tests {
         };
         let mut app = AppState::new(cfg.clone());
         app.draft_name = "老王".into();
-        render_frame(&mut app, &mut canvas, &font);
-        write_ppm_2x(&out_dir.join("01_profile.ppm"), &canvas);
+        render_frame(&mut app, &mut canvas, &font, &atlas);
+        write_ppm_1x(&out_dir.join("01_profile.ppm"), &canvas);
 
-        // 2. Minimalist Lobby Screen
+        // 2. Lobby (Shared Table Gun default!)
         cfg.configured = true;
         let mut app2 = AppState::new(cfg.clone());
         app2.net_status = crate::net::NetStatus::Connected;
@@ -416,7 +420,8 @@ mod visual_tests {
             room_id: "tavern".into(),
             phase: RoomPhase::Lobby,
             game_mode: GameMode::LiarsDeck,
-            revolver_mode: RevolverMode::Fast4,
+            revolver_mode: RevolverMode::Classic6,
+            gun_rule: GunRule::SharedTable,
             seats: vec![
                 SeatInfo {
                     device_id: "dev-me".into(),
@@ -452,22 +457,23 @@ mod visual_tests {
             room_log: vec![
                 LogEntry { seq: 1, kind: LogKind::System, text: "老王 进入房间".into() },
                 LogEntry { seq: 2, kind: LogKind::System, text: "阿强 进入房间".into() },
-                LogEntry { seq: 3, kind: LogKind::System, text: "小白 进入房间，规则: 极速4发".into() },
+                LogEntry { seq: 3, kind: LogKind::System, text: "规则已切换: 桌面共枪 / 6发弹仓".into() },
             ],
         });
-        render_frame(&mut app2, &mut canvas, &font);
-        write_ppm_2x(&out_dir.join("02_lobby.ppm"), &canvas);
+        render_frame(&mut app2, &mut canvas, &font, &atlas);
+        write_ppm_1x(&out_dir.join("02_lobby.ppm"), &canvas);
 
-        // 3. In-game screen with long auto-wrapped event log
+        // 3. Active Game (Shared Table Gun at 3/6 tension + fanned lifted cards!)
         app2.screen = Screen::Game;
         app2.selected_cards = vec![0, 2];
-        app2.card_lift = [8.0, 0.0, 8.0, 0.0, 0.0];
+        app2.card_lift = [24.0, 0.0, 24.0, 0.0, 0.0];
         app2.push_emote("dev-2".into(), protocol::EmoteKind::Sus);
         app2.snapshot = Some(RoomSnapshot {
             room_id: "tavern".into(),
             phase: RoomPhase::InGame,
             game_mode: GameMode::LiarsDeck,
-            revolver_mode: RevolverMode::Fast4,
+            revolver_mode: RevolverMode::Classic6,
+            gun_rule: GunRule::SharedTable,
             seats: vec![],
             leaderboard: sample_lb,
             notice: None,
@@ -477,6 +483,9 @@ mod visual_tests {
                 deck_size: 20,
                 target_rank: CardRank::Queen,
                 stage: LiarsStage::Playing,
+                gun_rule: GunRule::SharedTable,
+                table_shots_fired: 3,
+                table_max_chambers: 6,
                 players: vec![
                     LiarsPlayerView {
                         device_id: "dev-me".into(),
@@ -487,7 +496,7 @@ mod visual_tests {
                         alive: true,
                         card_count: 5,
                         shots_fired: 1,
-                        max_chambers: 4,
+                        max_chambers: 6,
                     },
                     LiarsPlayerView {
                         device_id: "dev-2".into(),
@@ -498,7 +507,7 @@ mod visual_tests {
                         alive: true,
                         card_count: 3,
                         shots_fired: 2,
-                        max_chambers: 4,
+                        max_chambers: 6,
                     },
                     LiarsPlayerView {
                         device_id: "dev-3".into(),
@@ -509,7 +518,7 @@ mod visual_tests {
                         alive: true,
                         card_count: 4,
                         shots_fired: 0,
-                        max_chambers: 4,
+                        max_chambers: 6,
                     },
                 ],
                 turn_player_id: Some("dev-me".into()),
@@ -540,13 +549,13 @@ mod visual_tests {
                 last_event: Some(LiarsEventKind::CardsPlayed),
             })),
         });
-        render_frame(&mut app2, &mut canvas, &font);
-        write_ppm_2x(&out_dir.join("03_ingame.ppm"), &canvas);
+        render_frame(&mut app2, &mut canvas, &font, &atlas);
+        write_ppm_1x(&out_dir.join("03_ingame.ppm"), &canvas);
 
-        // 4. Open-book Rules spread preview
+        // 4. Rules modal
         app2.show_rules = true;
-        render_frame(&mut app2, &mut canvas, &font);
-        write_ppm_2x(&out_dir.join("04_rules.ppm"), &canvas);
+        render_frame(&mut app2, &mut canvas, &font, &atlas);
+        write_ppm_1x(&out_dir.join("04_rules.ppm"), &canvas);
         app2.show_rules = false;
 
         // 5. Reveal preview
@@ -563,21 +572,13 @@ mod visual_tests {
                     victim_id: "dev-2".into(),
                     victim_name: "阿强".into(),
                 });
-                v.event_log.push(LogEntry {
-                    seq: 4,
-                    kind: LogKind::Challenge,
-                    text: "老王 质疑 阿强，翻出 [Q/K]".into(),
-                });
-                v.event_log.push(LogEntry {
-                    seq: 5,
-                    kind: LogKind::VerdictBad,
-                    text: "有假牌! 阿强 撒谎被抓，接受左轮惩罚".into(),
-                });
+                v.event_log.push(LogEntry { seq: 4, kind: LogKind::Challenge, text: "老王 质疑 阿强，翻出 [Q/K]".into() });
+                v.event_log.push(LogEntry { seq: 5, kind: LogKind::VerdictBad, text: "有假牌! 阿强 撒谎被抓，接受桌面共枪惩罚".into() });
             }
         }
         app2.reveal_t = 1.0;
-        render_frame(&mut app2, &mut canvas, &font);
-        write_ppm_2x(&out_dir.join("05_reveal.ppm"), &canvas);
+        render_frame(&mut app2, &mut canvas, &font, &atlas);
+        write_ppm_1x(&out_dir.join("05_reveal.ppm"), &canvas);
 
         // 6. Revolver preview
         if let Some(snap) = &mut app2.snapshot {
@@ -595,29 +596,21 @@ mod visual_tests {
                 });
             }
         }
-        render_frame(&mut app2, &mut canvas, &font);
-        write_ppm_2x(&out_dir.join("06_revolver.ppm"), &canvas);
+        render_frame(&mut app2, &mut canvas, &font, &atlas);
+        write_ppm_1x(&out_dir.join("06_revolver.ppm"), &canvas);
 
-        // 7. Leaderboard modal preview
+        // 7. Leaderboard modal
         app2.show_leaderboard = true;
-        render_frame(&mut app2, &mut canvas, &font);
-        write_ppm_2x(&out_dir.join("07_leaderboard.ppm"), &canvas);
+        render_frame(&mut app2, &mut canvas, &font, &atlas);
+        write_ppm_1x(&out_dir.join("07_leaderboard.ppm"), &canvas);
     }
 
-    fn write_ppm_2x(path: &std::path::Path, canvas: &Canvas) {
-        let w2 = canvas.w * 2;
-        let h2 = canvas.h * 2;
-        let mut buf = format!("P6\n{} {}\n255\n", w2, h2).into_bytes();
-        for y in 0..canvas.h {
-            for _ in 0..2 {
-                for x in 0..canvas.w {
-                    let px = canvas.pixels[y * canvas.w + x];
-                    let r = ((px >> 16) & 0xFF) as u8;
-                    let g = ((px >> 8) & 0xFF) as u8;
-                    let b = (px & 0xFF) as u8;
-                    buf.extend_from_slice(&[r, g, b, r, g, b]);
-                }
-            }
+    fn write_ppm_1x(path: &std::path::Path, canvas: &Canvas) {
+        let mut buf = format!("P6\n{} {}\n255\n", canvas.w, canvas.h).into_bytes();
+        for &px in &canvas.pixels {
+            buf.push(((px >> 16) & 0xFF) as u8);
+            buf.push(((px >> 8) & 0xFF) as u8);
+            buf.push((px & 0xFF) as u8);
         }
         std::fs::write(path, buf).expect("write ppm");
     }

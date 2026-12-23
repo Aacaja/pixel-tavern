@@ -1,5 +1,5 @@
 use protocol::{
-    ActionOutcome, CardRank, EnginePlayer, GameAction, GameEngine, GameMode, GameView,
+    ActionOutcome, CardRank, EnginePlayer, GameAction, GameEngine, GameMode, GameView, GunRule,
     LastClaimView, LiarsDeckView, LiarsEventKind, LiarsPlayerView, LiarsStage, LogEntry, LogKind,
     MatchSummaryView, RevealView, RevolverMode, ShotOutcomeView, StatDelta,
 };
@@ -44,6 +44,9 @@ struct PendingShotOutcome {
 
 pub struct LiarsDeckEngine {
     revolver_mode: RevolverMode,
+    gun_rule: GunRule,
+    table_bullet_slot: u8,
+    table_shots_fired: u8,
     players: Vec<PlayerState>,
     hand_number: u32,
     deck_size: u8,
@@ -64,7 +67,11 @@ pub struct LiarsDeckEngine {
 }
 
 impl LiarsDeckEngine {
-    pub fn new(players: Vec<EnginePlayer>, revolver_mode: RevolverMode) -> Self {
+    pub fn new(
+        players: Vec<EnginePlayer>,
+        revolver_mode: RevolverMode,
+        gun_rule: GunRule,
+    ) -> Self {
         let mut rng = rand::thread_rng();
         let chambers = revolver_mode.chambers();
         let state_players: Vec<PlayerState> = players
@@ -89,6 +96,9 @@ impl LiarsDeckEngine {
         let starter = rng.gen_range(0..state_players.len());
         let mut engine = Self {
             revolver_mode,
+            gun_rule,
+            table_bullet_slot: rng.gen_range(0..chambers),
+            table_shots_fired: 0,
             players: state_players,
             hand_number: 0,
             deck_size: 20,
@@ -259,14 +269,21 @@ impl LiarsDeckEngine {
     fn enter_revolver_stage(&mut self) {
         if let Some(rev) = &self.reveal {
             let victim_name = self.players[rev.victim_idx].name.clone();
-            let shot_no = self.players[rev.victim_idx].shots_fired + 1;
             let chambers = self.revolver_mode.chambers();
+            let shot_no = match self.gun_rule {
+                GunRule::Individual => self.players[rev.victim_idx].shots_fired + 1,
+                GunRule::SharedTable => self.table_shots_fired + 1,
+            };
             self.stage = LiarsStage::Revolver;
             self.turn_idx = rev.victim_idx;
-            self.banner_text = format!("{} 扣动扳机 ({}/{})", victim_name, shot_no, chambers);
+            let gun_label = match self.gun_rule {
+                GunRule::Individual => "左轮",
+                GunRule::SharedTable => "桌面共枪",
+            };
+            self.banner_text = format!("{} 扣动{} ({}/{})", victim_name, gun_label, shot_no, chambers);
             self.push_log(
                 LogKind::System,
-                format!("{} 拿起左轮 (第 {}/{} 发)", victim_name, shot_no, chambers),
+                format!("{} 拿起{} (第 {}/{} 发)", victim_name, gun_label, shot_no, chambers),
             );
             self.bump_event(LiarsEventKind::TriggerReady);
         }
@@ -469,11 +486,25 @@ impl LiarsDeckEngine {
         }
 
         let chambers = self.revolver_mode.chambers();
-        let victim = &mut self.players[victim_idx];
-        let shot_number = victim.shots_fired + 1;
-        let was_lethal = victim.shots_fired == victim.bullet_slot || shot_number >= chambers;
-        victim.shots_fired = shot_number;
+        let (shot_number, was_lethal) = match self.gun_rule {
+            GunRule::Individual => {
+                let victim = &mut self.players[victim_idx];
+                let n = victim.shots_fired + 1;
+                let lethal = victim.shots_fired == victim.bullet_slot || n >= chambers;
+                victim.shots_fired = n;
+                (n, lethal)
+            }
+            GunRule::SharedTable => {
+                let n = self.table_shots_fired + 1;
+                let lethal = self.table_shots_fired == self.table_bullet_slot || n >= chambers;
+                self.table_shots_fired = n;
+                // Also record how many trigger pulls this player personally survived/took
+                self.players[victim_idx].shots_fired = self.players[victim_idx].shots_fired.saturating_add(1);
+                (n, lethal)
+            }
+        };
 
+        let victim = &mut self.players[victim_idx];
         let victim_id = victim.device_id.clone();
         let victim_name = victim.name.clone();
 
@@ -530,6 +561,16 @@ impl LiarsDeckEngine {
                 outcome.match_finished = true;
                 self.bump_event(LiarsEventKind::MatchWon);
             } else {
+                // In SharedTable mode, reload the single table revolver for the remaining survivors!
+                if self.gun_rule == GunRule::SharedTable {
+                    let mut rng = rand::thread_rng();
+                    self.table_shots_fired = 0;
+                    self.table_bullet_slot = rng.gen_range(0..chambers);
+                    self.push_log(
+                        LogKind::System,
+                        format!("桌面共枪已重新装填 1 发实弹 (0/{})", chambers),
+                    );
+                }
                 // Next hand starts from the next alive player after the eliminated player.
                 self.next_starter_idx = self.find_next_alive_after(victim_idx);
                 self.banner_text = format!("砰! {} 淘汰 ({}/{})", victim_name, shot_number, chambers);
@@ -554,10 +595,15 @@ impl LiarsDeckEngine {
             });
             // Survivor starts the next hand!
             self.next_starter_idx = victim_idx;
-            self.banner_text = format!("咔哒 空枪! {} 存活 ({}/{})", victim_name, shot_number, chambers);
+            let extra = if self.gun_rule == GunRule::SharedTable {
+                format!(" • 共枪压力 {}/{}", shot_number, chambers)
+            } else {
+                String::new()
+            };
+            self.banner_text = format!("咔哒 空枪! {} 存活 ({}/{}){}", victim_name, shot_number, chambers, extra);
             self.push_log(
                 LogKind::ShotSafe,
-                format!("咔哒! 空枪，{} 逃过一劫 ({}/{})", victim_name, shot_number, chambers),
+                format!("咔哒! 空枪，{} 存活 ({}/{}){}", victim_name, shot_number, chambers, extra),
             );
             self.stage = LiarsStage::ShotResult;
             self.bump_event(LiarsEventKind::ShotClick);
@@ -738,6 +784,9 @@ impl GameEngine for LiarsDeckEngine {
             deck_size: self.deck_size,
             target_rank: self.target_rank,
             stage: self.stage,
+            gun_rule: self.gun_rule,
+            table_shots_fired: self.table_shots_fired,
+            table_max_chambers: chambers,
             players,
             turn_player_id,
             must_challenge: self.is_must_challenge(),
@@ -777,24 +826,23 @@ mod tests {
 
     #[test]
     fn dynamic_deck_scaling_for_2_to_6_players() {
-        let e3 = LiarsDeckEngine::new(mk_players(3), RevolverMode::Fast4);
+        let e3 = LiarsDeckEngine::new(mk_players(3), RevolverMode::Fast4, GunRule::Individual);
         assert_eq!(e3.deck_size, 20);
         assert!(e3.players.iter().all(|p| p.hand.len() == 5));
 
-        let e5 = LiarsDeckEngine::new(mk_players(5), RevolverMode::Fast4);
+        let e5 = LiarsDeckEngine::new(mk_players(5), RevolverMode::Fast4, GunRule::Individual);
         assert_eq!(e5.deck_size, 30);
         assert!(e5.players.iter().all(|p| p.hand.len() == 5));
 
-        let e6 = LiarsDeckEngine::new(mk_players(6), RevolverMode::Classic6);
+        let e6 = LiarsDeckEngine::new(mk_players(6), RevolverMode::Classic6, GunRule::SharedTable);
         assert_eq!(e6.deck_size, 30);
         assert!(e6.players.iter().all(|p| p.hand.len() == 5));
     }
 
     #[test]
     fn two_player_empty_hand_forces_challenge() {
-        let mut engine = LiarsDeckEngine::new(mk_players(2), RevolverMode::Fast4);
+        let mut engine = LiarsDeckEngine::new(mk_players(2), RevolverMode::Fast4, GunRule::Individual);
         let first_id = engine.players[engine.turn_idx].device_id.clone();
-        // Empty first player's hand in two steps: play 3, next plays 1, first plays 2.
         engine
             .handle_action(&first_id, GameAction::LiarsPlayCards { card_indices: vec![0, 1, 2] })
             .unwrap();
@@ -817,31 +865,36 @@ mod tests {
 
     #[test]
     fn full_match_completes_within_revolver_chambers() {
-        let mut engine = LiarsDeckEngine::new(mk_players(2), RevolverMode::Fast4);
-        let mut loops = 0;
-        while !engine.is_finished() && loops < 20 {
-            loops += 1;
-            let cur = engine.players[engine.turn_idx].device_id.clone();
-            engine
-                .handle_action(&cur, GameAction::LiarsPlayCards { card_indices: vec![0] })
-                .unwrap();
-            let challenger = engine.players[engine.turn_idx].device_id.clone();
-            engine
-                .handle_action(&challenger, GameAction::LiarsChallenge)
-                .unwrap();
-            let seq = engine.event_seq();
-            assert!(engine.auto_advance_if_seq(seq));
-            assert_eq!(engine.stage(), LiarsStage::Revolver);
-            let victim = engine.players[engine.turn_idx].device_id.clone();
-            engine
-                .handle_action(&victim, GameAction::LiarsPullTrigger)
-                .unwrap();
-            if engine.stage() == LiarsStage::ShotResult {
-                let seq2 = engine.event_seq();
-                assert!(engine.auto_advance_if_seq(seq2));
+        for rule in [GunRule::Individual, GunRule::SharedTable] {
+            let mut engine = LiarsDeckEngine::new(mk_players(3), RevolverMode::Fast4, rule);
+            let mut loops = 0;
+            while !engine.is_finished() && loops < 30 {
+                loops += 1;
+                let cur = engine.players[engine.turn_idx].device_id.clone();
+                engine
+                    .handle_action(&cur, GameAction::LiarsPlayCards { card_indices: vec![0] })
+                    .unwrap();
+                let challenger = engine.players[engine.turn_idx].device_id.clone();
+                engine
+                    .handle_action(&challenger, GameAction::LiarsChallenge)
+                    .unwrap();
+                let seq = engine.event_seq();
+                assert!(engine.auto_advance_if_seq(seq));
+                assert_eq!(engine.stage(), LiarsStage::Revolver);
+                let victim = engine.players[engine.turn_idx].device_id.clone();
+                engine
+                    .handle_action(&victim, GameAction::LiarsPullTrigger)
+                    .unwrap();
+                if engine.stage() == LiarsStage::ShotResult {
+                    let seq2 = engine.event_seq();
+                    assert!(engine.auto_advance_if_seq(seq2));
+                }
+            }
+            assert!(engine.is_finished());
+            if rule == GunRule::SharedTable {
+                // With 3 players & 4-chamber shared gun, 2 eliminations take at most 8 trigger pulls.
+                assert!(loops <= 8);
             }
         }
-        assert!(engine.is_finished());
-        assert!(loops <= 8);
     }
 }

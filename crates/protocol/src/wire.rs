@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::model::{EmoteKind, GameMode, RevolverMode, RoomSnapshot};
+use crate::model::{EmoteKind, GameMode, GunRule, RevolverMode, RoomSnapshot};
 
 /// Actions specific to a game mode (extensible enum for future games).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -27,10 +27,12 @@ pub enum ClientMsg {
         name: String,
         avatar: u8,
     },
-    /// Change lobby game mode or revolver chamber count.
+    /// Change lobby game mode, revolver chamber count, or shared/individual gun rule.
     ConfigureLobby {
         game_mode: GameMode,
         revolver_mode: RevolverMode,
+        #[serde(default)]
+        gun_rule: GunRule,
     },
     /// Toggle whether a spectator wants to join the next match.
     SetJoinNext {
