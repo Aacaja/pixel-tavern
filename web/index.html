@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0B090C">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -81,11 +81,15 @@
   }
 
   html, body {
+    position: fixed;
+    inset: 0;
     margin: 0;
     padding: 0;
     width: 100%;
     height: 100%;
     overflow: hidden;
+    touch-action: manipulation;
+    overscroll-behavior: none;
     background: var(--void);
     color: var(--text);
     font-family: var(--px-16);
@@ -119,9 +123,9 @@
     pointer-events: none;
   }
 
-  /* Full-screen impact VFX overlay (gunshot muzzle flash, crimson vignette, flying cards) */
+  /* Full-screen impact VFX overlay inside the locked 16:9 stage */
   #vfx-layer {
-    position: fixed;
+    position: absolute;
     inset: 0;
     z-index: 60;
     pointer-events: none;
@@ -129,7 +133,7 @@
   }
 
   #flash-overlay {
-    position: fixed;
+    position: absolute;
     inset: 0;
     z-index: 65;
     pointer-events: none;
@@ -137,22 +141,32 @@
     transition: opacity 220ms ease-out;
   }
 
-  /* Main centered 16:9 adaptive stage */
+  /* Locked 16:9 viewport wrapper (zero scroll; auto-rotates 90deg to landscape on portrait phones!) */
   #stage-wrap {
-    position: relative;
+    position: fixed;
+    inset: 0;
     z-index: 10;
-    width: 100vw;
-    height: 100vh;
+    width: 100dvw;
+    height: 100dvh;
+    overflow: hidden;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 12px;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+
+  #stage-scaler {
+    position: relative;
+    width: 1160px;
+    height: 652px;
+    flex-shrink: 0;
+    transform-origin: center center;
   }
 
   #app-shell {
     position: relative;
-    width: min(1160px, 100%);
-    height: min(652px, 100%);
+    width: 1160px;
+    height: 652px;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -1322,7 +1336,7 @@
 
   /* ================= MODALS (RULES & LEADERBOARD) ================= */
   .modal-backdrop {
-    position: fixed;
+    position: absolute;
     inset: 0;
     z-index: 50;
     background: rgba(6, 4, 8, 0.86);
@@ -1338,7 +1352,7 @@
 
   .modal-box {
     width: min(860px, 100%);
-    max-height: 88vh;
+    max-height: 590px;
     padding: 22px 26px;
     display: flex;
     flex-direction: column;
@@ -1442,8 +1456,8 @@
 
   /* Toast notification */
   .toast {
-    position: fixed;
-    top: 64px;
+    position: absolute;
+    top: 58px;
     left: 50%;
     transform: translateX(-50%);
     z-index: 80;
@@ -1540,36 +1554,20 @@
     0% { transform: translateX(-50%) scale(2.1) rotate(-10deg); opacity: 0; }
     100% { transform: translateX(-50%) scale(1) rotate(-3deg); opacity: 1; }
   }
-  /* Mobile & compact viewport responsive polish (so mobile friends play smoothly!) */
-  @media (max-width: 880px) {
-    html, body { overflow-y: auto; height: auto; min-height: 100%; }
-    #stage-wrap { height: auto; min-height: 100vh; padding: 8px; align-items: flex-start; }
-    #app-shell { height: auto; gap: 10px; }
-    .topbar { flex-wrap: wrap; height: auto; gap: 8px; }
-    .island { order: 3; width: 100%; justify-content: center; }
-    .main-view { flex-direction: column; }
-    .profile-screen { grid-template-columns: 1fr; padding: 8px 4px; gap: 16px; }
-    .hero-cards { height: 140px; transform: scale(0.84); }
-    .sidebar { width: 100%; }
-    .seats-grid { grid-template-columns: 1fr; grid-template-rows: auto; }
-    .arena-grid { grid-template-columns: 1fr; gap: 12px; padding: 14px 12px; }
-    .bottom-deck { height: auto; flex-direction: column; align-items: stretch; }
-    .my-crest { width: 100%; height: auto; flex-direction: row; padding: 10px 14px; }
-    .hand-fan { height: 152px; }
-    .rules-cols { grid-template-columns: 1fr; }
-    .lb-header, .lb-row { grid-template-columns: 44px 1.2fr 1fr 40px 40px 40px 40px; gap: 4px; padding: 8px; }
-  }
+  /* Locked 16:9 stage handles all desktop, tablet, and mobile viewports cleanly without vertical scroll! */
 /* DOUDIZHU_CSS */
 /* DUEL_CSS */
 </style>
 </head>
 <body>
 <canvas id="bg-fx" class="px"></canvas>
-<div id="vfx-layer"></div>
-<div id="flash-overlay"></div>
 
 <div id="stage-wrap">
-  <div id="app-shell"></div>
+  <div id="stage-scaler">
+    <div id="vfx-layer"></div>
+    <div id="flash-overlay"></div>
+    <div id="app-shell"></div>
+  </div>
 </div>
 
 <script>
@@ -3111,6 +3109,7 @@ function renderTopbar(islandText, islandClass, showRestart) {
         <button class="px-btn ${State.showRules ? 'gold-active' : ''}" data-act="rules">${PixelArt.iconImg('scroll', 14)}规则</button>
         <button class="px-btn ${State.showLeaderboard ? 'gold-active' : ''}" data-act="leaderboard">${PixelArt.iconImg('trophy', 14)}${State.snapshot?.game_mode === 'Duel' ? '牌局榜' : '排行'}</button>
         <button class="px-btn" data-act="mute">${PixelArt.iconImg(Sound.isMuted() ? 'soundOff' : 'soundOn', 14)}${Sound.isMuted() ? '静音' : '音效'}</button>
+        ${document.fullscreenEnabled && matchMedia('(pointer: coarse)').matches ? `<button class="px-btn" data-act="toggle-fullscreen">全屏</button>` : ''}
         ${showSave ? `<button class="px-btn" data-act="save-local" title="下载单文件到本地桌面或安装为应用">${PixelArt.iconImg('download', 14)}${saveLabel}</button>` : ''}
       </div>
     </header>
@@ -3250,8 +3249,8 @@ function renderLobbyScreen() {
             <div class="tabletop-track"></div>
             <div class="lobby-table-inner">
               <div class="lobby-table-head">
-                <h3>牌桌席位 · ${isDz ? '斗地主' : '骗子酒馆'}</h3>
-                <span style="font-family:var(--px-12);font-size:12px;color:var(--text-sub);">${isDz ? '3 人同房 · 54 张牌 · 叫分抢地主' : (onlineCnt >= 5 ? '5-6人自动扩容 30 张牌' : '2-4人标准 20 张牌')}</span>
+                <h3>牌桌席位 · ${isDz ? '欢乐斗地主' : '骗子酒馆'}</h3>
+                <span style="font-family:var(--px-12);font-size:12px;color:var(--text-sub);">${isDz ? '3 人同房 · 叫/抢地主 · 底牌翻倍 · 记牌器' : (onlineCnt >= 5 ? '5-6人自动扩容 30 张牌' : '2-4人标准 20 张牌')}</span>
               </div>
               <div class="seats-grid ${isDz ? 'dz-seats' : ''}">${seatsHtml}</div>
             </div>
@@ -3268,7 +3267,7 @@ function renderLobbyScreen() {
             ${PokerArt.cardImg({ rank: 15, suit: 0 }, 54, 76)}
           </div>
           <div class="mode-desc dz">
-            54 张牌 · 各 17 张 · 底牌 3 张归地主。叫分最高者当地主，先出完者胜；炸弹/王炸/春天翻倍，掉线自动托管。
+            欢乐斗地主规则：叫地主/抢地主 ×2、底牌彩蛋翻倍、顶部实时记牌器、支持划牌选牌与一键托管。
           </div>
           ${onlineCnt > 3 || (me && !me.join_next_round) ? `<button class="px-btn" data-act="toggle-join-next">${me?.join_next_round ? '让出席位 · 观战' : '申请入座'}</button>` : ''}` : `
           <div class="config-revolver-wrap">
@@ -3920,20 +3919,33 @@ document.getElementById('app-shell').addEventListener('click', (e) => {
       break;
     }
 
+    case 'toggle-fullscreen': {
+      Sound.click();
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().then(() => {
+          screen.orientation?.lock?.('landscape').catch(() => {});
+        }).catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+      break;
+    }
+
     case 'dz-bid':
       Sound.bid();
       dzSend({ DoudizhuBid: { score: parseInt(val, 10) } });
       break;
 
-    case 'dz-toggle-card': {
-      const id = parseInt(val, 10);
-      const i = State.dzSelected.indexOf(id);
-      if (i >= 0) State.dzSelected.splice(i, 1); else State.dzSelected.push(id);
-      State.dzHintList = [];
-      Sound.cardSelect();
+    case 'dz-clear':
+      State.dzSelected = [];
+      Sound.click();
       render();
       break;
-    }
+
+    case 'dz-toggle-auto':
+      Sound.click();
+      dzSend('DoudizhuToggleAuto');
+      break;
 
     case 'dz-play': {
       const ids = State.dzSelected.slice();
@@ -4121,7 +4133,13 @@ document.addEventListener('keydown', (e) => {
   if (State.snapshot?.game_view?.Doudizhu) {
     if (e.key >= '1' && e.key <= '9') {
       const el = document.querySelectorAll('.dz-hand-card')[parseInt(e.key, 10) - 1];
-      if (el) el.click();
+      if (el) {
+        const id = parseInt(el.dataset.dzCard, 10);
+        const i = State.dzSelected.indexOf(id);
+        if (i >= 0) State.dzSelected.splice(i, 1); else State.dzSelected.push(id);
+        Sound.cardSelect();
+        render();
+      }
     } else if (e.key === ' ' || e.key === 'Enter') {
       e.preventDefault();
       document.querySelector('[data-act="dz-play"]')?.click();
@@ -4335,6 +4353,71 @@ function handleDemoAction(msg) {
     loadDemo(Math.random() < 0.5 ? 'bang' : 'safe');
   }
 }
+
+/* ============================================================================
+   LOCKED 16:9 STAGE SCALER (Desktop 16:9 + Mobile Landscape & Auto-90deg Portrait Lock!)
+   ============================================================================ */
+function fitStage16x9() {
+  const scaler = document.getElementById('stage-scaler');
+  if (!scaler) return;
+  const vv = window.visualViewport;
+  const vw = vv ? vv.width : window.innerWidth;
+  const vh = vv ? vv.height : window.innerHeight;
+  const isPortraitPhone = vh > vw && vw < 900;
+  const padX = vw < 900 ? 6 : 16;
+  const padY = vh < 680 ? 6 : 16;
+
+  if (isPortraitPhone) {
+    const scale = Math.min((vh - padY * 2) / 1160, (vw - padX * 2) / 652);
+    scaler.style.transform = `rotate(90deg) scale(${scale.toFixed(4)})`;
+    document.body.dataset.stageRotated = '1';
+  } else {
+    const scale = Math.min(1, (vw - padX * 2) / 1160, (vh - padY * 2) / 652);
+    scaler.style.transform = scale < 0.999 ? `scale(${scale.toFixed(4)})` : '';
+    document.body.dataset.stageRotated = '0';
+  }
+}
+window.addEventListener('resize', fitStage16x9);
+window.addEventListener('orientationchange', () => setTimeout(fitStage16x9, 120));
+window.visualViewport?.addEventListener('resize', fitStage16x9);
+fitStage16x9();
+
+/* Smooth Drag-to-Select (划牌选牌) for Happy Doudizhu cards (works in 0deg & 90deg!) */
+const dzDrag = { active: false, visited: new Set(), addMode: true };
+function dzToggleCardEl(el, forceAdd) {
+  if (!el || !el.dataset.dzCard) return;
+  const id = parseInt(el.dataset.dzCard, 10);
+  if (dzDrag.visited.has(id)) return;
+  dzDrag.visited.add(id);
+  const idx = State.dzSelected.indexOf(id);
+  if (forceAdd && idx < 0) State.dzSelected.push(id);
+  else if (!forceAdd && idx >= 0) State.dzSelected.splice(idx, 1);
+  el.classList.toggle('selected', State.dzSelected.includes(id));
+  Sound.cardSelect();
+}
+document.getElementById('app-shell').addEventListener('pointerdown', (e) => {
+  const card = e.target.closest('.dz-hand-card');
+  if (!card) return;
+  e.preventDefault();
+  const id = parseInt(card.dataset.dzCard, 10);
+  dzDrag.active = true;
+  dzDrag.visited.clear();
+  dzDrag.addMode = !State.dzSelected.includes(id);
+  dzToggleCardEl(card, dzDrag.addMode);
+});
+document.addEventListener('pointermove', (e) => {
+  if (!dzDrag.active) return;
+  const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.dz-hand-card');
+  if (hit) dzToggleCardEl(hit, dzDrag.addMode);
+});
+document.addEventListener('pointerup', () => {
+  if (!dzDrag.active) return;
+  dzDrag.active = false;
+  dzDrag.visited.clear();
+  State.dzHintList = [];
+  render();
+});
+document.addEventListener('pointercancel', () => { dzDrag.active = false; dzDrag.visited.clear(); });
 
 /* Boot! */
 if (DEMO_MODE) {

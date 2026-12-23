@@ -175,3 +175,41 @@ fn adjudicate_only_after_last_moves() {
         }));
     }
 }
+
+#[test]
+fn practice_bot_uses_varied_legal_moves_and_never_wastes_full_cap_charge() {
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..8 {
+        let mut d = Duel::new(vec![EnginePlayer {
+            device_id: "H".into(),
+            name: "H".into(),
+            avatar: 0,
+            title: String::new(),
+            online: true,
+        }]);
+        pick(&mut d, "H", Knight);
+        for _ in 0..10 {
+            if d.is_finished() {
+                break;
+            }
+            let bot_en = d.state.players[1].energy;
+            let bot_cap = d.state.players[1].hero.unwrap().cap();
+            let round = d.state.round;
+            d.handle_action(
+                "H",
+                GameAction::DuelMove {
+                    match_id: d.state.match_id,
+                    round,
+                    choice: Guard,
+                },
+            )
+            .unwrap();
+            let bot_move = d.state.last.as_ref().unwrap().moves[1];
+            seen.insert(bot_move as u8);
+            if bot_en >= bot_cap {
+                assert_ne!(bot_move, Charge, "bot should not waste Charge at full energy cap");
+            }
+        }
+    }
+    assert!(seen.len() >= 3, "practice bot should mix at least 3 distinct moves");
+}

@@ -12,12 +12,14 @@ pub enum GameAction {
     LiarsProceedToRevolver,
     LiarsPullTrigger,
     LiarsNextHand,
-    // Doudizhu
-    /// Bid 0 = pass, 1..=3 = score (must exceed current highest bid).
+    // Doudizhu (Happy Doudizhu)
+    /// Call/Rob landlord: 0 = pass (不叫/不抢), >= 1 = call/rob (叫地主/抢地主).
     DoudizhuBid { score: u8 },
     /// Play cards by their server-issued stable ids.
     DoudizhuPlay { card_ids: Vec<u8> },
     DoudizhuPass,
+    /// Toggle manual AI auto-play (托管/取消托管).
+    DoudizhuToggleAuto,
     /// Start the next Doudizhu round after MatchOver.
     DoudizhuNextGame,
     // Energy Duel

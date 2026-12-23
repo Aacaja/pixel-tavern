@@ -1,6 +1,6 @@
 use protocol::{
-    combo_beats, identify_combo, DoudizhuCard, DoudizhuStage, DoudizhuView, EmoteKind, GameMode,
-    RoomSnapshot,
+    combo_beats, identify_combo, DoudizhuCard, DoudizhuPlayerView, DoudizhuStage, DoudizhuView,
+    EmoteKind, GameMode, RoomSnapshot,
 };
 
 use super::{
@@ -10,8 +10,12 @@ use super::{
 use crate::net::NetStatus;
 use crate::ui::canvas::{pal, Canvas, Rect};
 use crate::ui::font::UiFont;
-use crate::ui::sprites::{draw_avatar_medallion, draw_mini_cards};
+use crate::ui::sprites::draw_avatar_medallion;
 use crate::ui::{AppState, HitBox, UiAction};
+
+const COUNTER_LABELS: [&str; 15] = [
+    "大", "小", "2", "A", "K", "Q", "J", "10", "9", "8", "7", "6", "5", "4", "3",
+];
 
 const SUIT_SPADE: [&str; 9] = [
     "....1....",
@@ -19,10 +23,10 @@ const SUIT_SPADE: [&str; 9] = [
     "..11111..",
     ".1111111.",
     "111111111",
-    "...111...",
+    "111111111",
     "...111...",
     "..11111..",
-    "..11111..",
+    ".........",
 ];
 const SUIT_HEART: [&str; 9] = [
     ".11...11.",
@@ -41,8 +45,8 @@ const SUIT_CLUB: [&str; 9] = [
     "...111...",
     "111111111",
     "111111111",
+    ".1111111.",
     "...111...",
-    "..11111..",
     "..11111..",
     ".........",
 ];
@@ -51,11 +55,11 @@ const SUIT_DIAMOND: [&str; 9] = [
     "...111...",
     "..11111..",
     ".1111111.",
+    "111111111",
+    ".1111111.",
     "..11111..",
     "...111...",
     "....1....",
-    ".........",
-    ".........",
 ];
 
 fn draw_pixel_suit(canvas: &mut Canvas, suit: i8, x: i32, y: i32, color: u32, scale: i32) {
@@ -80,8 +84,7 @@ fn draw_pixel_suit(canvas: &mut Canvas, suit: i8, x: i32, y: i32, color: u32, sc
     }
 }
 
-/// Crisp Hi-Bit procedural pixel poker card (works cleanly at mini, played, and hand sizes!).
-#[allow(clippy::too_many_arguments)]
+/// Ultra-legible Happy Doudizhu pixel poker card with crisp top-left index strip!
 fn draw_poker_card(
     canvas: &mut Canvas,
     font: &UiFont,
@@ -90,11 +93,9 @@ fn draw_poker_card(
     selected: bool,
     hovered: bool,
 ) {
-    // Stepped shadow
     canvas.fill_rect_alpha(r.x + 2, r.y + r.h, r.w, 4, pal::INK, 220);
 
     let Some(c) = card else {
-        // Velvet card back matching Liar's Deck craft
         canvas.fill_rect(r.x, r.y, r.w, r.h, pal::INK);
         canvas.fill_rect(r.x + 2, r.y + 2, r.w - 4, r.h - 4, 0x3D1724);
         canvas.stroke_rect(
@@ -108,20 +109,15 @@ fn draw_poker_card(
     };
 
     if selected {
-        canvas.fill_rect_alpha(r.x - 3, r.y - 3, r.w + 6, r.h + 6, pal::GOLD, 95);
+        canvas.fill_rect_alpha(r.x - 3, r.y - 3, r.w + 6, r.h + 6, pal::GOLD, 110);
     }
 
-    // Parchment body + top specular + bottom shade + dark ink rim
     canvas.fill_rect(r.x, r.y, r.w, r.h, pal::INK);
-    canvas.fill_rect(r.x + 2, r.y + 2, r.w - 4, r.h - 4, 0xF5EAD4);
-    canvas.fill_rect(r.x + 2, r.y + 2, r.w - 4, 2, 0xFFF8EB);
-    canvas.fill_rect(r.x + 2, r.y + r.h - 7, r.w - 4, 5, 0xD8C098);
-    canvas.stroke_rect(
-        Rect::new(r.x + 4, r.y + 4, r.w - 8, r.h - 8),
-        1,
-        0xC9B18A,
-        255,
-    );
+    canvas.fill_rect(r.x + 2, r.y + 2, r.w - 4, r.h - 4, 0xFBF4E4);
+    canvas.fill_rect(r.x + 2, r.y + 2, r.w - 4, 2, pal::WHITE);
+    canvas.fill_rect(r.x + 2, r.y + r.h - 6, r.w - 4, 4, 0xE2CFAF);
+    // Crisp left separator line so overlapped cards stay razor sharp!
+    canvas.fill_rect(r.x + 2, r.y + 2, 1, r.h - 4, 0xD8C29E);
 
     if selected || hovered {
         canvas.stroke_rect(
@@ -132,67 +128,46 @@ fn draw_poker_card(
         );
     }
 
-    let is_joker = c.is_joker();
-    let is_red = c.suit == 1 || c.suit == 3;
-    let ink = if is_joker {
-        if c.rank == 17 {
-            0xA67B2E
-        } else {
-            0xB82534
+    if c.is_joker() {
+        let is_big = c.rank == 17;
+        let ink = if is_big { 0xC81D32 } else { 0x1E6B52 };
+        let med = if is_big { pal::GOLD } else { pal::JADE };
+        let hi = if is_big { 0xFCE29C } else { 0xB8F2D6 };
+        font.draw_clean(canvas, r.x + 5, r.y + 6, if is_big { "大" } else { "小" }, 12, ink);
+        if r.h >= 60 {
+            font.draw_clean(canvas, r.x + 5, r.y + 20, "王", 12, ink);
         }
-    } else if is_red {
-        0xB82534
-    } else {
-        pal::INK
-    };
-
-    if is_joker {
-        let short = if c.rank == 17 { "王" } else { "王" };
-        let badge_col = if c.rank == 17 {
-            pal::GOLD
-        } else {
-            pal::CRIMSON_HI
-        };
-        font.draw_clean(
-            canvas,
-            r.x + 5,
-            r.y + 6,
-            if c.rank == 17 { "大" } else { "小" },
-            12,
-            ink,
-        );
-        if r.h >= 66 {
-            font.draw_clean(canvas, r.x + 5, r.y + 20, short, 12, ink);
-        }
-        let cx = r.x + r.w / 2;
-        let cy = r.y + r.h / 2 + 6;
-        let rad = (r.w / 4).clamp(6, 13);
-        canvas.draw_pixel_diamond(cx, cy, rad, badge_col, 255);
-        canvas.draw_pixel_diamond(cx, cy, (rad - 3).max(3), 0xFCE29C, 255);
+        let cx = r.x + r.w / 2 + 4;
+        let cy = r.y + r.h / 2 + 8;
+        let rad = (r.w / 4).clamp(6, 14);
+        canvas.draw_pixel_diamond(cx, cy, rad, med, 255);
+        canvas.draw_pixel_diamond(cx, cy, (rad - 3).max(3), hi, 255);
         if r.w >= 54 {
             font.draw_centered(
                 canvas,
                 cx,
                 cy - 6,
-                if c.rank == 17 { "大" } else { "小" },
+                if is_big { "大" } else { "小" },
                 12,
                 false,
-                pal::INK,
+                ink,
                 false,
             );
         }
     } else {
+        let is_red = c.suit == 1 || c.suit == 3;
+        let ink = if is_red { 0xD12438 } else { pal::INK };
         let rstr = c.rank_str();
         font.draw_clean(canvas, r.x + 5, r.y + 6, rstr, 12, ink);
         draw_pixel_suit(canvas, c.suit, r.x + 6, r.y + 21, ink, 1);
         if r.w >= 52 && r.h >= 72 {
-            let sc = if r.w >= 60 { 2 } else { 1 };
+            let sc = if r.w >= 62 { 2 } else { 1 };
             let sw = 9 * sc;
             draw_pixel_suit(
                 canvas,
                 c.suit,
-                r.x + (r.w - sw) / 2 + 2,
-                r.y + r.h / 2 - sw / 2 + 8,
+                r.x + (r.w - sw) / 2 + 5,
+                r.y + r.h / 2 - sw / 2 + 10,
                 ink,
                 sc,
             );
@@ -215,7 +190,7 @@ pub(super) fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &UiFon
         .find(|s| s.device_id == app.config.device_id);
 
     let island = match &app.net_status {
-        NetStatus::Connected => format!("#{} · {} / 3 就座 · 斗地主", app.config.room_id, seated_cnt),
+        NetStatus::Connected => format!("#{} · {} / 3 就座 · 欢乐斗地主", app.config.room_id, seated_cnt),
         NetStatus::Connecting => format!(
             "正在连接 {}...",
             truncate_chars(&app.config.server_addr, 24)
@@ -223,16 +198,13 @@ pub(super) fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &UiFon
         NetStatus::Disconnected | NetStatus::Error(_) => "连接断开，自动重连中...".to_string(),
     };
     render_floating_header(app, canvas, font, &island, pal::RIM, pal::JADE_HI, false);
-
-    // Unified 3-cartridge switcher bar (y: 58..=102)
     render_cartridge_bar(app, canvas, font, GameMode::Doudizhu);
 
-    // Left 3-Seat Recessed Pixel Tabletop (y: 110..=518)
     let table_r = Rect::new(20, 110, 656, 408);
     canvas.draw_pixel_tabletop(table_r, None);
 
-    font.draw(canvas, 50, 136, "牌桌席位 · 斗地主", 12, true, pal::IVORY_HI);
-    let sub_hint = "3 人同房 · 54 张牌 · 叫分抢地主";
+    font.draw(canvas, 50, 136, "牌桌席位 · 欢乐斗地主", 12, true, pal::IVORY_HI);
+    let sub_hint = "叫/抢地主 · 底牌翻倍 · 实时记牌器";
     let dw = font.measure(sub_hint, 12, false);
     font.draw_clean(
         canvas,
@@ -318,27 +290,13 @@ pub(super) fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &UiFon
         }
     }
 
-    // Right Config / Showcase Panel (x: 694..=940, y: 58..=306)
     let cfg_r = Rect::new(694, 58, 246, 248);
     canvas.draw_pixel_panel(cfg_r, pal::SURFACE, pal::RIM, None);
 
-    // 3 showcase pixel poker cards (大王 / 小王 / 2♠)
     let showcase = [
-        DoudizhuCard {
-            id: 53,
-            rank: 17,
-            suit: -1,
-        },
-        DoudizhuCard {
-            id: 52,
-            rank: 16,
-            suit: -1,
-        },
-        DoudizhuCard {
-            id: 48,
-            rank: 15,
-            suit: 0,
-        },
+        DoudizhuCard { id: 53, rank: 17, suit: -1 },
+        DoudizhuCard { id: 52, rank: 16, suit: -1 },
+        DoudizhuCard { id: 48, rank: 15, suit: 0 },
     ];
     for (i, card) in showcase.into_iter().enumerate() {
         draw_poker_card(
@@ -352,9 +310,9 @@ pub(super) fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &UiFon
     }
 
     let desc_lines = [
-        "54 张牌 · 各 17 张 + 3 张底牌",
-        "叫分抢地主 · 炸弹王炸春天翻倍",
-        "掉线回合 6 秒后自动托管不卡局",
+        "叫地主 / 抢地主 ×2 · 底牌翻倍",
+        "顶部记牌器 · 报单报双红灯警报",
+        "支持一键托管 · 掉线自动托管",
     ];
     for (i, line) in desc_lines.iter().enumerate() {
         font.draw_centered(
@@ -378,11 +336,7 @@ pub(super) fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &UiFon
             font,
             Rect::new(710, 250, 214, 36),
             None,
-            if joined {
-                "让出席位 · 观战"
-            } else {
-                "申请入座"
-            },
+            if joined { "让出席位 · 观战" } else { "申请入座" },
             12,
             BtnStyle::PixelGlass,
             false,
@@ -403,7 +357,7 @@ pub(super) fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &UiFon
 
     let can_start = seated_cnt >= 3;
     let start_label = if can_start {
-        "开始斗地主 (3人)".to_string()
+        "开始欢乐斗地主 (3人)".to_string()
     } else {
         format!("等待 3 人就座 ({}/3)", seated_cnt)
     };
@@ -425,6 +379,67 @@ pub(super) fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &UiFon
     render_floating_chronicle(app, canvas, font, log_r, "房间动态", &room_logs);
 }
 
+fn render_seat_played(
+    canvas: &mut Canvas,
+    font: &UiFont,
+    p: &DoudizhuPlayerView,
+    anchor_x: i32,
+    y: i32,
+    align_right: bool,
+) {
+    if !p.last_cards.is_empty() {
+        let n = p.last_cards.len() as i32;
+        let cw = 44;
+        let ch = 64;
+        let step = if n <= 5 { 24 } else { 18 };
+        let total_w = cw + (n - 1).max(0) * step;
+        let sx = if align_right {
+            anchor_x - total_w
+        } else {
+            anchor_x
+        };
+        for (i, &c) in p.last_cards.iter().enumerate() {
+            draw_poker_card(
+                canvas,
+                font,
+                Some(c),
+                Rect::new(sx + i as i32 * step, y, cw, ch),
+                false,
+                false,
+            );
+        }
+    } else if let Some(act) = &p.last_action {
+        let w = font.measure(act, 12, false) + 24;
+        let x = if align_right { anchor_x - w } else { anchor_x };
+        let r = Rect::new(x, y + 16, w, 28);
+        let is_rob = act.contains('抢');
+        let is_pass = act.contains('不');
+        canvas.draw_pixel_panel(
+            r,
+            if is_rob { pal::CRIMSON_DARK } else { 0x140F12 },
+            if is_rob {
+                pal::CRIMSON_HI
+            } else if is_pass {
+                pal::RIM_HI
+            } else {
+                pal::GOLD_DIM
+            },
+            None,
+        );
+        font.draw_centered(
+            canvas,
+            r.x + r.w / 2,
+            r.y + 8,
+            act,
+            12,
+            is_rob,
+            if is_pass { pal::TEXT_SUB } else { pal::GOLD_HI },
+            false,
+        );
+    }
+}
+
+/// Full-Width 960x540 Happy Doudizhu Table (zero cramped sidebar, crisp readable 20-card hand!)
 pub(super) fn render_game(
     app: &mut AppState,
     canvas: &mut Canvas,
@@ -435,14 +450,17 @@ pub(super) fn render_game(
     let is_my_turn = view.stage == DoudizhuStage::Playing && view.turn_idx == 0 && !view.is_spectator;
     let is_my_bid = view.stage == DoudizhuStage::Bidding && view.bid_turn == 0 && !view.is_spectator;
     let stage_lbl = match view.stage {
-        DoudizhuStage::Bidding => "叫分阶段",
-        DoudizhuStage::Playing => "出牌阶段",
+        DoudizhuStage::Bidding => {
+            if view.has_caller {
+                "抢地主"
+            } else {
+                "叫地主"
+            }
+        }
+        DoudizhuStage::Playing => "出牌中",
         DoudizhuStage::MatchOver => "本局结束",
     };
-    let island = format!(
-        "斗地主 · 底分 {} · 倍数 ×{} · {}",
-        view.base, view.mult, stage_lbl
-    );
+    let island = format!("欢乐斗地主 · 倍数 ×{} · {}", view.mult, stage_lbl);
     let (island_bd, island_dot) = if is_my_turn || is_my_bid {
         (pal::GOLD, pal::GOLD)
     } else {
@@ -450,105 +468,8 @@ pub(super) fn render_game(
     };
     render_floating_header(app, canvas, font, &island, island_bd, island_dot, true);
 
-    // 1. Top Opponents Bar (2 opponents side by side)
-    if view.players.len() >= 3 {
-        for (slot, opp) in view.players[1..3].iter().enumerate() {
-            let r = Rect::new(20 + slot as i32 * 334, 58, 322, 72);
-            let border = if opp.is_turn { pal::GOLD } else { pal::RIM };
-            canvas.draw_pixel_panel(
-                r,
-                if opp.is_turn { 0x221A16 } else { pal::SURFACE },
-                border,
-                if opp.is_turn { Some(pal::GOLD) } else { None },
-            );
-            draw_avatar_medallion(
-                canvas,
-                r.x + 34,
-                r.y + r.h / 2,
-                44,
-                opp.avatar,
-                if opp.is_landlord {
-                    Some(pal::GOLD_HI)
-                } else if opp.is_turn {
-                    Some(pal::GOLD)
-                } else {
-                    None
-                },
-                !opp.online,
-            );
-            let tx = r.x + 64;
-            font.draw(
-                canvas,
-                tx,
-                r.y + 11,
-                &truncate_chars(&opp.name, 7),
-                12,
-                true,
-                if opp.is_turn { pal::GOLD_HI } else { pal::TEXT },
-            );
-
-            // Role or bid tag
-            let role_txt = if opp.is_landlord {
-                Some(("地主", pal::GOLD_DARK, pal::GOLD, pal::GOLD_HI))
-            } else if view.landlord_idx >= 0 {
-                Some(("农民", pal::JADE_DARK, pal::JADE, pal::JADE_HI))
-            } else if view.stage == DoudizhuStage::Bidding && opp.bid >= 0 {
-                let lbl = match opp.bid {
-                    0 => "不叫",
-                    1 => "叫1分",
-                    2 => "叫2分",
-                    _ => "叫3分",
-                };
-                Some((lbl, pal::SURFACE_3, pal::GOLD_DIM, pal::GOLD_HI))
-            } else {
-                None
-            };
-            if let Some((lbl, bg, bd, col)) = role_txt {
-                let bw = font.measure(lbl, 12, false) + 12;
-                let b = Rect::new(r.x + r.w - bw - 10, r.y + 9, bw, 18);
-                canvas.fill_rect(b.x, b.y, b.w, b.h, bg);
-                canvas.stroke_rect(b, 1, bd, 255);
-                font.draw_centered(canvas, b.x + b.w / 2, b.y + 3, lbl, 12, false, col, false);
-            }
-
-            if !opp.online {
-                font.draw_clean(canvas, tx, r.y + 34, "离线 · 自动托管", 12, pal::CRIMSON_HI);
-            } else {
-                draw_mini_cards(canvas, tx, r.y + 32, opp.card_count.min(6));
-                let nx = tx + (opp.card_count.min(6) as i32) * 11 + 6;
-                font.draw_clean(
-                    canvas,
-                    nx,
-                    r.y + 32,
-                    &format!("{} 张", opp.card_count),
-                    12,
-                    pal::JADE_HI,
-                );
-            }
-
-            if opp.is_turn {
-                font.draw_clean(
-                    canvas,
-                    tx,
-                    r.y + 52,
-                    if view.stage == DoudizhuStage::Bidding {
-                        "叫分中…"
-                    } else {
-                        "思考出牌…"
-                    },
-                    12,
-                    pal::GOLD_HI,
-                );
-            }
-
-            if let Some(em) = app.emotes.iter().find(|e| e.device_id == opp.device_id) {
-                draw_emote_pill(canvas, font, r.x + r.w - 30, r.y - 6, &em.text);
-            }
-        }
-    }
-
-    // 2. Center Tabletop Arena (y: 138..=360)
-    let table = Rect::new(20, 138, 656, 222);
+    // 1. Full-Width Recessed Velvet Felt Tabletop (x: 20..=940, y: 56..=386)
+    let table = Rect::new(20, 56, 920, 330);
     let accent = if is_my_turn || is_my_bid {
         Some(pal::GOLD)
     } else if view.stage == DoudizhuStage::MatchOver {
@@ -558,8 +479,9 @@ pub(super) fn render_game(
     };
     canvas.draw_pixel_tabletop(table, accent);
 
-    // Left Wing: 3 bottom cards + multiplier
-    font.draw_centered(canvas, 98, 160, "底 牌", 12, false, pal::TEXT_SUB, false);
+    // 1a. Top Strip inside Felt: Bottom 3 cards + Bonus + 15-rank 记牌器 + 托管 toggle
+    let b_box = Rect::new(40, 72, 224, 54);
+    canvas.draw_pixel_panel(b_box, 0x0E1512, pal::BRASS, None);
     for i in 0..3 {
         let card = if view.bottom_revealed {
             view.bottom.get(i).copied()
@@ -570,253 +492,444 @@ pub(super) fn render_game(
             canvas,
             font,
             card,
-            Rect::new(46 + i as i32 * 36, 180, 38, 56),
+            Rect::new(48 + i as i32 * 34, 76, 32, 46),
             false,
             false,
         );
     }
-    let mult_box = Rect::new(48, 250, 102, 56);
-    canvas.draw_pixel_panel(mult_box, pal::SURFACE, pal::GOLD_DIM, None);
-    font.draw_centered(canvas, 99, 258, "本局倍数", 12, false, pal::TEXT_SUB, false);
-    font.draw_centered(
+    font.draw(
         canvas,
-        99,
-        276,
+        156,
+        80,
         &format!("×{}", view.mult),
-        24,
+        12,
         true,
         pal::GOLD_HI,
-        false,
+    );
+    let bonus_txt = view
+        .bottom_bonus
+        .as_deref()
+        .unwrap_or("底牌 3 张");
+    font.draw_clean(
+        canvas,
+        156,
+        102,
+        &truncate_chars(bonus_txt, 8),
+        12,
+        if view.bottom_bonus.is_some() {
+            pal::CRIMSON_HI
+        } else {
+            pal::TEXT_DIM
+        },
     );
 
-    // Center Stage inside Tabletop (cx = 408)
-    let cx = 408;
-    match view.stage {
-        DoudizhuStage::Bidding => {
-            font.draw_centered(canvas, cx, 166, "叫 分 抢 地 主", 24, true, pal::GOLD_HI, true);
+    // Live 15-cell Happy Doudizhu Card Counter (x: 274..=770)
+    let cc_box = Rect::new(274, 72, 496, 54);
+    canvas.draw_pixel_panel(cc_box, 0x100D14, pal::RIM_HI, None);
+    let cell_w = 32;
+    for (i, lbl) in COUNTER_LABELS.iter().enumerate() {
+        let cx = cc_box.x + 8 + i as i32 * cell_w + cell_w / 2;
+        let cnt = view.remaining_counts[i];
+        let r_col = if i < 2 {
+            pal::CRIMSON_HI
+        } else if i == 2 {
+            pal::GOLD_HI
+        } else {
+            pal::TEXT_SUB
+        };
+        font.draw_centered(canvas, cx, cc_box.y + 9, lbl, 12, false, r_col, false);
+        font.draw_centered(
+            canvas,
+            cx,
+            cc_box.y + 30,
+            &cnt.to_string(),
+            12,
+            cnt > 0,
+            if cnt == 0 { pal::TEXT_DIM } else { pal::IVORY_HI },
+            false,
+        );
+        if i + 1 < 15 {
+            canvas.fill_rect_alpha(cc_box.x + 8 + (i as i32 + 1) * cell_w, cc_box.y + 8, 1, 38, pal::RIM, 150);
+        }
+    }
+
+    // 托管 toggle button at top-right of felt
+    if !view.is_spectator && view.stage != DoudizhuStage::MatchOver {
+        let is_auto = view.players.first().is_some_and(|p| p.is_auto);
+        push_btn(
+            app,
+            canvas,
+            font,
+            Rect::new(828, 82, 92, 34),
+            None,
+            if is_auto { "取消托管" } else { "托管" },
+            12,
+            if is_auto {
+                BtnStyle::GoldActive
+            } else {
+                BtnStyle::PixelGlass
+            },
+            false,
+            UiAction::DzToggleAuto,
+        );
+    }
+
+    // 1b. Classic 3-player side seats: Left = players[2] (上家), Right = players[1] (下家)
+    if view.players.len() >= 3 {
+        let sides = [(&view.players[2], 40, false), (&view.players[1], 812, true)];
+        for (opp, sx, is_right) in sides {
+            let sr = Rect::new(sx, 146, 108, 122);
+            canvas.draw_pixel_panel(
+                sr,
+                if opp.is_turn { 0x221A16 } else { pal::SURFACE },
+                if opp.is_turn { pal::GOLD } else { pal::RIM },
+                if opp.is_turn { Some(pal::GOLD) } else { None },
+            );
+            draw_avatar_medallion(
+                canvas,
+                sr.x + sr.w / 2,
+                sr.y + 30,
+                42,
+                opp.avatar,
+                if opp.is_landlord { Some(pal::GOLD_HI) } else { None },
+                !opp.online,
+            );
+            font.draw_centered(
+                canvas,
+                sr.x + sr.w / 2,
+                sr.y + 56,
+                &truncate_chars(&opp.name, 6),
+                12,
+                true,
+                if opp.is_turn { pal::GOLD_HI } else { pal::TEXT },
+                false,
+            );
+            let role = if !opp.online {
+                ("离线", pal::CRIMSON_DARK, pal::CRIMSON_HI)
+            } else if opp.is_auto {
+                ("托管", pal::GOLD_DARK, pal::GOLD_HI)
+            } else if opp.is_landlord {
+                ("地主", pal::GOLD_DARK, pal::GOLD_HI)
+            } else if view.landlord_idx >= 0 {
+                ("农民", pal::JADE_DARK, pal::JADE_HI)
+            } else {
+                ("准备", pal::SURFACE_3, pal::TEXT_SUB)
+            };
+            let rb = Rect::new(sr.x + 24, sr.y + 74, 60, 18);
+            canvas.fill_rect(rb.x, rb.y, rb.w, rb.h, role.1);
+            canvas.stroke_rect(rb, 1, role.2, 255);
+            font.draw_centered(canvas, rb.x + rb.w / 2, rb.y + 3, role.0, 12, false, role.2, false);
+
+            let alarm = view.stage == DoudizhuStage::Playing && opp.card_count > 0 && opp.card_count <= 2;
+            let rem_txt = if alarm {
+                format!("仅剩 {}!", opp.card_count)
+            } else {
+                format!("剩 {} 张", opp.card_count)
+            };
+            let cb = Rect::new(sr.x + 14, sr.y + 98, 80, 18);
+            canvas.fill_rect(
+                cb.x,
+                cb.y,
+                cb.w,
+                cb.h,
+                if alarm { pal::CRIMSON_DARK } else { 0x16241E },
+            );
+            canvas.stroke_rect(cb, 1, if alarm { pal::CRIMSON_HI } else { pal::JADE }, 255);
+            font.draw_centered(
+                canvas,
+                cb.x + cb.w / 2,
+                cb.y + 3,
+                &rem_txt,
+                12,
+                alarm,
+                if alarm { pal::GOLD_HI } else { pal::JADE_HI },
+                false,
+            );
+
+            if let Some(em) = app.emotes.iter().find(|e| e.device_id == opp.device_id) {
+                draw_emote_pill(canvas, font, sr.x + sr.w / 2, sr.y - 8, &em.text);
+            }
+
+            // Per-seat played cards / status bubble right beside this opponent!
+            let play_x = if is_right { sr.x - 14 } else { sr.x + sr.w + 14 };
+            render_seat_played(canvas, font, opp, play_x, 174, is_right);
+        }
+    }
+
+    // 1c. Center Stage: Combo banner + My just-played cards OR MatchOver box
+    let cx = 480;
+    if view.stage == DoudizhuStage::MatchOver {
+        if let Some(res) = &view.result {
+            let box_r = Rect::new(cx - 170, 146, 340, 174);
+            canvas.draw_pixel_panel(box_r, pal::SURFACE, pal::GOLD, Some(pal::GOLD));
+            let win = res.your_delta > 0;
+            let headline = if view.is_spectator {
+                "对 局 结 束"
+            } else if win {
+                "胜  利"
+            } else {
+                "惜  败"
+            };
             font.draw_centered(
                 canvas,
                 cx,
-                204,
-                &format!("当前最高 {} 分 · 叫分最高者拿走 3 张底牌", view.highest_bid),
-                12,
-                false,
-                pal::TEXT_SUB,
-                false,
-            );
-            if is_my_bid {
-                let labels = ["不叫", "1 分", "2 分", "3 分"];
-                for score in 0u8..=3 {
-                    let ok = score == 0 || score > view.highest_bid;
-                    let style = if score == 3 {
-                        BtnStyle::CrimsonDanger
-                    } else if score > 0 {
-                        BtnStyle::CeramicPrimary
-                    } else {
-                        BtnStyle::PixelGlass
-                    };
-                    push_btn(
-                        app,
-                        canvas,
-                        font,
-                        Rect::new(224 + score as i32 * 94, 246, 86, 40),
-                        None,
-                        labels[score as usize],
-                        12,
-                        style,
-                        !ok,
-                        UiAction::DzBid(score),
-                    );
-                }
-            } else {
-                let bidder = view
-                    .players
-                    .get(view.bid_turn)
-                    .map(|p| p.name.as_str())
-                    .unwrap_or("");
-                let msg = format!("等待 {} 叫分…", truncate_chars(bidder, 10));
-                let pw = (font.measure(&msg, 12, false) + 34).min(360);
-                let pr = Rect::new(cx - pw / 2, 250, pw, 34);
-                canvas.draw_pixel_panel(pr, 0x100D13, pal::GOLD_DIM, None);
-                font.draw_centered(canvas, cx, pr.y + 11, &msg, 12, true, pal::GOLD_HI, false);
-            }
-        }
-        DoudizhuStage::Playing => {
-            if let Some(lp) = &view.last_play {
-                let caption = format!("{} 打出 · 请应牌", truncate_chars(&lp.player_name, 8));
-                font.draw_centered(canvas, cx, 158, &caption, 12, true, pal::GOLD_HI, false);
-
-                let cards = &lp.combo.cards;
-                let n = cards.len() as i32;
-                let cw = 48;
-                let ch = 68;
-                let step = if n <= 6 {
-                    38
+                160,
+                headline,
+                24,
+                true,
+                if win || view.is_spectator {
+                    pal::GOLD_HI
                 } else {
-                    ((360 - cw) / (n - 1).max(1)).clamp(18, 36)
-                };
-                let total_w = cw + (n - 1).max(0) * step;
-                let sx = cx - total_w / 2;
-                for (i, &c) in cards.iter().enumerate() {
+                    pal::CRIMSON_HI
+                },
+                true,
+            );
+            let sub = format!(
+                "{} 获胜 · 倍数 ×{}{}",
+                truncate_chars(&res.winner_name, 8),
+                res.mult,
+                if res.spring.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", res.spring)
+                }
+            );
+            font.draw_centered(canvas, cx, 196, &sub, 12, false, pal::TEXT_SUB, false);
+            if !view.is_spectator {
+                let dtxt = format!(
+                    "{}{} 分",
+                    if res.your_delta > 0 { "+" } else { "" },
+                    res.your_delta
+                );
+                font.draw_centered(
+                    canvas,
+                    cx,
+                    220,
+                    &dtxt,
+                    24,
+                    true,
+                    if win { pal::GOLD_HI } else { pal::CRIMSON_HI },
+                    false,
+                );
+            }
+            push_btn(
+                app,
+                canvas,
+                font,
+                Rect::new(cx - 134, 266, 124, 38),
+                None,
+                "再来一局",
+                12,
+                BtnStyle::CeramicPrimary,
+                false,
+                UiAction::DzNextGame,
+            );
+            push_btn(
+                app,
+                canvas,
+                font,
+                Rect::new(cx + 10, 266, 124, 38),
+                None,
+                "返回大厅",
+                12,
+                BtnStyle::PixelGlass,
+                false,
+                UiAction::RestartToLobby,
+            );
+        }
+    } else {
+        let banner = if let Some(lp) = &view.last_play {
+            format!("{} · {}", truncate_chars(&lp.player_name, 7), lp.combo.combo_type.label())
+        } else {
+            truncate_chars(&view.banner_text, 24)
+        };
+        let bw = (font.measure(&banner, 12, false) + 28).clamp(150, 320);
+        let br = Rect::new(cx - bw / 2, 146, bw, 26);
+        let boom = view
+            .last_play
+            .as_ref()
+            .is_some_and(|lp| lp.combo.combo_type.is_bomb());
+        canvas.draw_pixel_panel(
+            br,
+            if boom { pal::CRIMSON_DARK } else { 0x120E14 },
+            if boom { pal::CRIMSON_HI } else { pal::BRASS },
+            None,
+        );
+        font.draw_centered(
+            canvas,
+            cx,
+            br.y + 7,
+            &banner,
+            12,
+            boom,
+            if boom { pal::GOLD_HI } else { pal::IVORY_HI },
+            false,
+        );
+
+        // My played cards centered in lower half of felt
+        if let Some(me) = view.players.first() {
+            if !me.last_cards.is_empty() {
+                let n = me.last_cards.len() as i32;
+                let cw = 46;
+                let ch = 66;
+                let step = if n <= 6 { 26 } else { 20 };
+                let tw = cw + (n - 1).max(0) * step;
+                let sx = cx - tw / 2;
+                for (i, &c) in me.last_cards.iter().enumerate() {
                     draw_poker_card(
                         canvas,
                         font,
                         Some(c),
-                        Rect::new(sx + i as i32 * step, 186, cw, ch),
+                        Rect::new(sx + i as i32 * step, 224, cw, ch),
                         false,
                         false,
                     );
                 }
-
-                let is_boom = lp.combo.combo_type.is_bomb();
-                let badge_txt = format!(
-                    "{} · {} 张",
-                    lp.combo.combo_type.label(),
-                    lp.combo.cards.len()
-                );
-                let bw = (font.measure(&badge_txt, 12, false) + 28).min(300);
-                let br = Rect::new(cx - bw / 2, 272, bw, 26);
-                canvas.draw_pixel_panel(
-                    br,
-                    if is_boom { 0x4A1119 } else { 0x140F12 },
-                    if is_boom { pal::CRIMSON_HI } else { pal::BRASS },
-                    if is_boom { Some(pal::CRIMSON_HI) } else { None },
-                );
-                font.draw_centered(
-                    canvas,
-                    cx,
-                    br.y + 7,
-                    &badge_txt,
-                    12,
-                    is_boom,
-                    if is_boom { pal::CRIMSON_HI } else { pal::IVORY_HI },
-                    false,
-                );
-            } else {
-                let turn_name = view
-                    .players
-                    .get(view.turn_idx)
-                    .map(|p| p.name.as_str())
-                    .unwrap_or("");
-                font.draw_centered(
-                    canvas,
-                    cx,
-                    206,
-                    &format!("{} 自由领出", truncate_chars(turn_name, 9)),
-                    24,
-                    true,
-                    pal::GOLD_HI,
-                    true,
-                );
-                font.draw_centered(
-                    canvas,
-                    cx,
-                    244,
-                    "本轮无人压牌，可出任意合法牌型",
-                    12,
-                    false,
-                    pal::TEXT_SUB,
-                    false,
-                );
-            }
-
-            if !view.banner_text.is_empty() {
-                font.draw_centered(
-                    canvas,
-                    cx,
-                    322,
-                    &truncate_chars(&view.banner_text, 28),
-                    12,
-                    false,
-                    pal::TEXT_DIM,
-                    false,
-                );
-            }
-        }
-        DoudizhuStage::MatchOver => {
-            if let Some(res) = &view.result {
-                let win = res.your_delta > 0;
-                let headline = if view.is_spectator {
-                    "对 局 结 束"
-                } else if win {
-                    "胜  利"
-                } else {
-                    "惜  败"
-                };
-                font.draw_centered(
-                    canvas,
-                    cx,
-                    162,
-                    headline,
-                    24,
-                    true,
-                    if win || view.is_spectator {
-                        pal::GOLD_HI
-                    } else {
-                        pal::CRIMSON_HI
-                    },
-                    true,
-                );
-                let sub = format!(
-                    "{} 率先出完 · 底分 {} × 倍数 {}{}",
-                    truncate_chars(&res.winner_name, 8),
-                    res.base,
-                    res.mult,
-                    if res.spring.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" · {}", res.spring)
-                    }
-                );
-                font.draw_centered(canvas, cx, 200, &sub, 12, false, pal::TEXT_SUB, false);
-                if !view.is_spectator {
-                    let delta_txt = format!(
-                        "{}{} 分",
-                        if res.your_delta > 0 { "+" } else { "" },
-                        res.your_delta
-                    );
-                    font.draw_centered(
-                        canvas,
-                        cx,
-                        228,
-                        &delta_txt,
-                        24,
-                        true,
-                        if win { pal::GOLD_HI } else { pal::CRIMSON_HI },
-                        false,
-                    );
-                }
-                push_btn(
-                    app,
-                    canvas,
-                    font,
-                    Rect::new(cx - 134, 288, 126, 38),
-                    None,
-                    "再来一局",
-                    12,
-                    BtnStyle::CeramicPrimary,
-                    false,
-                    UiAction::DzNextGame,
-                );
-                push_btn(
-                    app,
-                    canvas,
-                    font,
-                    Rect::new(cx + 8, 288, 126, 38),
-                    None,
-                    "返回大厅",
-                    12,
-                    BtnStyle::PixelGlass,
-                    false,
-                    UiAction::RestartToLobby,
-                );
+            } else if let Some(act) = &me.last_action {
+                let w = font.measure(act, 12, false) + 26;
+                let r = Rect::new(cx - w / 2, 240, w, 28);
+                canvas.draw_pixel_panel(r, 0x140F12, pal::GOLD_DIM, None);
+                font.draw_centered(canvas, cx, r.y + 8, act, 12, false, pal::GOLD_HI, false);
             }
         }
     }
 
-    // 3. Bottom Player Crest + Interactive Overlapped Poker Hand (y: 368..=518)
+    // 1d. Floating Action Controls Bar right at bottom of Felt (y: 334..=374)
+    let sel_cards: Vec<DoudizhuCard> = view
+        .your_hand
+        .iter()
+        .copied()
+        .filter(|c| app.dz_selected.contains(&c.id))
+        .collect();
+    let cb_opt = identify_combo(&sel_cards);
+    let last_ref = view.last_play.as_ref().map(|lp| &lp.combo);
+    let can_play_sel = cb_opt
+        .as_ref()
+        .is_some_and(|cb| combo_beats(cb, last_ref));
+
+    let (sel_txt, sel_col) = if sel_cards.is_empty() {
+        ("点选/1-9选 · H提示".to_string(), pal::TEXT_SUB)
+    } else if let Some(cb) = &cb_opt {
+        (
+            format!(
+                "已选{}张 · {} · {}",
+                sel_cards.len(),
+                cb.combo_type.label(),
+                if can_play_sel { "可出" } else { "压不过" }
+            ),
+            if can_play_sel { pal::JADE_HI } else { pal::CRIMSON_HI },
+        )
+    } else {
+        (format!("已选{}张 · 不合法", sel_cards.len()), pal::CRIMSON_HI)
+    };
+    let s_box = Rect::new(40, 342, 196, 28);
+    canvas.draw_pixel_panel(s_box, 0x120E15, pal::RIM, None);
+    font.draw_clean(canvas, s_box.x + 8, s_box.y + 8, &sel_txt, 12, sel_col);
+
+    if view.stage == DoudizhuStage::Bidding && is_my_bid {
+        let want_lbl = if view.has_caller { "抢地主 ×2" } else { "叫地主" };
+        let pass_lbl = if view.has_caller { "不 抢" } else { "不 叫" };
+        push_btn(
+            app,
+            canvas,
+            font,
+            Rect::new(cx - 118, 336, 108, 36),
+            None,
+            pass_lbl,
+            12,
+            BtnStyle::PixelGlass,
+            false,
+            UiAction::DzBid(0),
+        );
+        push_btn(
+            app,
+            canvas,
+            font,
+            Rect::new(cx + 10, 336, 118, 36),
+            None,
+            want_lbl,
+            12,
+            BtnStyle::CeramicPrimary,
+            false,
+            UiAction::DzBid(1),
+        );
+    } else if view.stage == DoudizhuStage::Playing && is_my_turn {
+        let can_pass = view.last_play.as_ref().is_some_and(|lp| lp.player_idx != 0);
+        push_btn(
+            app,
+            canvas,
+            font,
+            Rect::new(280, 336, 86, 36),
+            None,
+            "不出 Q",
+            12,
+            BtnStyle::PixelGlass,
+            !can_pass,
+            UiAction::DzPass,
+        );
+        push_btn(
+            app,
+            canvas,
+            font,
+            Rect::new(374, 336, 74, 36),
+            None,
+            "重选",
+            12,
+            BtnStyle::PixelGlass,
+            sel_cards.is_empty(),
+            UiAction::DzClear,
+        );
+        push_btn(
+            app,
+            canvas,
+            font,
+            Rect::new(456, 336, 86, 36),
+            None,
+            "提示 H",
+            12,
+            BtnStyle::GoldActive,
+            false,
+            UiAction::DzHint,
+        );
+        push_btn(
+            app,
+            canvas,
+            font,
+            Rect::new(550, 336, 110, 36),
+            None,
+            "出 牌",
+            12,
+            BtnStyle::CeramicPrimary,
+            !can_play_sel,
+            UiAction::DzPlay,
+        );
+    }
+
+    // Compact quick emotes on bottom-right of felt
+    let emotes = [
+        (EmoteKind::Sus, "在演"),
+        (EmoteKind::Smug, "稳了"),
+        (EmoteKind::Gg, "寄了"),
+        (EmoteKind::Fire, "快点"),
+    ];
+    for (i, (em, lbl)) in emotes.iter().enumerate() {
+        push_btn(
+            app,
+            canvas,
+            font,
+            Rect::new(712 + i as i32 * 53, 342, 49, 26),
+            None,
+            lbl,
+            12,
+            BtnStyle::PixelGlass,
+            false,
+            UiAction::SendEmote(*em),
+        );
+    }
+
+    // 2. Bottom Full-Width Player Badge + Wide Crisp Horizontal Hand (y: 396..=528)
     if let Some(me) = view.players.first() {
-        let crest = Rect::new(20, 372, 128, 144);
+        let crest = Rect::new(20, 404, 108, 122);
         let active = is_my_turn || is_my_bid;
         canvas.draw_pixel_panel(
             crest,
@@ -827,8 +940,8 @@ pub(super) fn render_game(
         draw_avatar_medallion(
             canvas,
             crest.x + crest.w / 2,
-            crest.y + 38,
-            48,
+            crest.y + 34,
+            46,
             me.avatar,
             if view.landlord_idx == 0 {
                 Some(pal::GOLD_HI)
@@ -840,8 +953,8 @@ pub(super) fn render_game(
         font.draw_centered(
             canvas,
             crest.x + crest.w / 2,
-            crest.y + 72,
-            &truncate_chars(&me.name, 7),
+            crest.y + 66,
+            &truncate_chars(&me.name, 6),
             12,
             true,
             if active { pal::GOLD_HI } else { pal::TEXT },
@@ -852,9 +965,9 @@ pub(super) fn render_game(
         } else if view.landlord_idx >= 0 {
             "农民"
         } else {
-            "等待叫分"
+            "叫地主"
         };
-        let pill = Rect::new(crest.x + 24, crest.y + 96, 80, 22);
+        let pill = Rect::new(crest.x + 18, crest.y + 90, 72, 20);
         canvas.fill_rect(
             pill.x,
             pill.y,
@@ -879,7 +992,7 @@ pub(super) fn render_game(
         font.draw_centered(
             canvas,
             pill.x + pill.w / 2,
-            pill.y + 5,
+            pill.y + 4,
             my_role,
             12,
             false,
@@ -892,47 +1005,47 @@ pub(super) fn render_game(
         );
 
         if let Some(em) = app.emotes.iter().find(|e| e.device_id == me.device_id) {
-            draw_emote_pill(canvas, font, crest.x + crest.w / 2, crest.y - 6, &em.text);
+            draw_emote_pill(canvas, font, crest.x + crest.w / 2, crest.y - 8, &em.text);
         }
     }
 
     if view.is_spectator {
-        let box_r = Rect::new(158, 372, 518, 144);
+        let box_r = Rect::new(138, 404, 802, 122);
         canvas.draw_pixel_panel(box_r, pal::SURFACE, pal::RIM, None);
         font.draw_centered(
             canvas,
             box_r.x + box_r.w / 2,
-            box_r.y + 64,
-            "观 战 中 · 不 可 操 作",
+            box_r.y + 54,
+            "观 战 视 角 · 等 待 下 局 入 座",
             12,
             true,
             pal::GOLD_HI,
             false,
         );
     } else {
+        // Full 802px width for 1..=20 cards -> even 20 cards get 38px visible strip per card!
         let hand = &view.your_hand;
         let n = hand.len() as i32;
-        let area_x = 158;
-        let area_w = 518;
-        let cw = 64;
-        let ch = 96;
+        let area_x = 138;
+        let area_w = 802;
+        let cw = 72;
+        let ch = 104;
         let step = if n <= 1 {
             0
         } else {
-            ((area_w - cw) / (n - 1)).clamp(20, 46)
+            ((area_w - cw) / (n - 1)).clamp(32, 48)
         };
         let total_w = cw + (n - 1).max(0) * step;
         let start_x = area_x + (area_w - total_w) / 2;
-        let base_y = 416;
+        let base_y = 422;
 
-        // Topmost hit-testing for hover feedback
         let mut hovered_idx: Option<usize> = None;
         if view.stage == DoudizhuStage::Playing {
             for (idx, c) in hand.iter().enumerate().rev() {
                 let sel = app.dz_selected.contains(&c.id);
                 let x = start_x + idx as i32 * step;
                 let y = base_y - if sel { 20 } else { 0 };
-                let hit_w = if idx + 1 == hand.len() { cw } else { step.max(20) };
+                let hit_w = if idx + 1 == hand.len() { cw } else { step.max(24) };
                 if Rect::new(x, y, hit_w, ch).contains(app.mouse_x, app.mouse_y) {
                     hovered_idx = Some(idx);
                     break;
@@ -949,7 +1062,7 @@ pub(super) fn render_game(
             draw_poker_card(canvas, font, Some(c), r, sel, hov);
 
             if view.stage == DoudizhuStage::Playing {
-                let hit_w = if idx + 1 == hand.len() { cw } else { step.max(20) };
+                let hit_w = if idx + 1 == hand.len() { cw } else { step.max(24) };
                 app.hitboxes.push(HitBox {
                     rect: Rect::new(x, r.y, hit_w, ch),
                     action: UiAction::DzToggleCard(c.id),
@@ -957,142 +1070,4 @@ pub(super) fn render_game(
             }
         }
     }
-
-    // 4. Right Sidebar (Chronicle + Emotes + Combo Inspector + Play/Pass/Hint)
-    render_floating_chronicle(
-        app,
-        canvas,
-        font,
-        Rect::new(694, 58, 246, 200),
-        "牌局记录",
-        &view.event_log,
-    );
-
-    let emotes = [
-        (EmoteKind::Sus, "在演!"),
-        (EmoteKind::Smug, "稳了"),
-        (EmoteKind::Gg, "寄了"),
-        (EmoteKind::Fire, "搞快点"),
-    ];
-    for (i, (em, lbl)) in emotes.iter().enumerate() {
-        let col = (i % 2) as i32;
-        let row = (i / 2) as i32;
-        push_btn(
-            app,
-            canvas,
-            font,
-            Rect::new(694 + col * 126, 266 + row * 32, 120, 26),
-            None,
-            lbl,
-            12,
-            BtnStyle::PixelGlass,
-            false,
-            UiAction::SendEmote(*em),
-        );
-    }
-
-    // Selected combo preview & turn indicator
-    let info_r = Rect::new(694, 336, 246, 56);
-    canvas.draw_pixel_panel(info_r, pal::SURFACE, pal::RIM, None);
-    let sel_cards: Vec<DoudizhuCard> = view
-        .your_hand
-        .iter()
-        .copied()
-        .filter(|c| app.dz_selected.contains(&c.id))
-        .collect();
-    let (line1, col1) = if sel_cards.is_empty() {
-        ("点选牌型 · 1-9选 · H提示".to_string(), pal::TEXT_SUB)
-    } else if let Some(cb) = identify_combo(&sel_cards) {
-        let last_ref = view.last_play.as_ref().map(|lp| &lp.combo);
-        let ok = combo_beats(&cb, last_ref);
-        (
-            format!(
-                "已选{}张 · {} · {}",
-                sel_cards.len(),
-                cb.combo_type.label(),
-                if last_ref.is_none() || ok {
-                    "可出"
-                } else {
-                    "压不过"
-                }
-            ),
-            if last_ref.is_none() || ok {
-                pal::JADE_HI
-            } else {
-                pal::CRIMSON_HI
-            },
-        )
-    } else {
-        (
-            format!("已选 {} 张 · 牌型不合法", sel_cards.len()),
-            pal::CRIMSON_HI,
-        )
-    };
-    let line2 = if view.is_spectator {
-        "观战视角".to_string()
-    } else if view.stage == DoudizhuStage::Bidding {
-        if is_my_bid {
-            "轮到你叫分！".to_string()
-        } else {
-            "等待叫分中…".to_string()
-        }
-    } else if view.stage == DoudizhuStage::MatchOver {
-        "本局结束".to_string()
-    } else if is_my_turn {
-        "轮到你出牌！".to_string()
-    } else {
-        let tn = view
-            .players
-            .get(view.turn_idx)
-            .map(|p| p.name.as_str())
-            .unwrap_or("");
-        format!("{} 出牌中…", truncate_chars(tn, 8))
-    };
-    font.draw_clean(canvas, info_r.x + 12, info_r.y + 11, &line1, 12, col1);
-    font.draw_clean(
-        canvas,
-        info_r.x + 12,
-        info_r.y + 33,
-        &line2,
-        12,
-        pal::GOLD_HI,
-    );
-
-    let can_pass = is_my_turn && view.last_play.as_ref().is_some_and(|lp| lp.player_idx != 0);
-    push_btn(
-        app,
-        canvas,
-        font,
-        Rect::new(694, 404, 246, 50),
-        None,
-        "出 牌   Space",
-        12,
-        BtnStyle::CeramicPrimary,
-        !is_my_turn,
-        UiAction::DzPlay,
-    );
-    push_btn(
-        app,
-        canvas,
-        font,
-        Rect::new(694, 464, 118, 50),
-        None,
-        "不 出  Q",
-        12,
-        BtnStyle::PixelGlass,
-        !can_pass,
-        UiAction::DzPass,
-    );
-    push_btn(
-        app,
-        canvas,
-        font,
-        Rect::new(822, 464, 118, 50),
-        None,
-        "提 示  H",
-        12,
-        BtnStyle::GoldActive,
-        !is_my_turn,
-        UiAction::DzHint,
-    );
 }

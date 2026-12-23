@@ -574,15 +574,17 @@ mod visual_tests {
 
         dz_app.screen = Screen::Game;
         dz_snap.phase = RoomPhase::InGame;
-        let sample_hand: Vec<DoudizhuCard> = [17u8, 16, 15, 15, 14, 13, 12, 11, 10, 10, 9, 8, 7, 6, 5, 4, 3]
-            .into_iter()
-            .enumerate()
-            .map(|(i, r)| DoudizhuCard {
-                id: i as u8,
-                rank: r,
-                suit: if r >= 16 { -1 } else { (i % 4) as i8 },
-            })
-            .collect();
+        let sample_hand: Vec<DoudizhuCard> = [
+            17u8, 16, 15, 15, 14, 14, 13, 12, 11, 10, 10, 9, 8, 7, 6, 5, 5, 4, 3, 3,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, r)| DoudizhuCard {
+            id: i as u8,
+            rank: r,
+            suit: if r >= 16 { -1 } else { (i % 4) as i8 },
+        })
+        .collect();
         dz_app.dz_selected = vec![2, 3];
         dz_snap.game_view = Some(GameView::Doudizhu(DoudizhuView {
             stage: DoudizhuStage::Playing,
@@ -593,10 +595,13 @@ mod visual_tests {
                     avatar: 0,
                     title: "老影帝".into(),
                     online: true,
-                    card_count: 17,
+                    card_count: 20,
                     is_landlord: true,
-                    bid: 3,
+                    bid: 2,
                     is_turn: true,
+                    is_auto: false,
+                    last_action: None,
+                    last_cards: vec![],
                 },
                 DoudizhuPlayerView {
                     device_id: "dev-2".into(),
@@ -608,6 +613,12 @@ mod visual_tests {
                     is_landlord: false,
                     bid: 1,
                     is_turn: false,
+                    is_auto: false,
+                    last_action: None,
+                    last_cards: vec![
+                        DoudizhuCard { id: 40, rank: 13, suit: 0 },
+                        DoudizhuCard { id: 41, rank: 13, suit: 1 },
+                    ],
                 },
                 DoudizhuPlayerView {
                     device_id: "dev-3".into(),
@@ -615,22 +626,27 @@ mod visual_tests {
                     avatar: 1,
                     title: "防弹衣".into(),
                     online: true,
-                    card_count: 17,
+                    card_count: 2,
                     is_landlord: false,
                     bid: 0,
                     is_turn: false,
+                    is_auto: false,
+                    last_action: Some("不出".into()),
+                    last_cards: vec![],
                 },
             ],
             your_hand: sample_hand,
             bottom: vec![
-                DoudizhuCard { id: 51, rank: 14, suit: 0 },
-                DoudizhuCard { id: 52, rank: 9, suit: 1 },
-                DoudizhuCard { id: 53, rank: 5, suit: 2 },
+                DoudizhuCard { id: 51, rank: 17, suit: -1 },
+                DoudizhuCard { id: 52, rank: 14, suit: 1 },
+                DoudizhuCard { id: 53, rank: 14, suit: 0 },
             ],
             bottom_revealed: true,
+            bottom_bonus: Some("大王底牌 ×2".into()),
             landlord_idx: 0,
             bid_turn: 0,
-            highest_bid: 3,
+            has_caller: true,
+            highest_bid: 1,
             turn_idx: 0,
             last_play: Some(LastPlayView {
                 player_idx: 1,
@@ -645,17 +661,18 @@ mod visual_tests {
                     ],
                 },
             }),
-            base: 3,
-            mult: 2,
+            base: 1,
+            mult: 4,
             result: None,
-            banner_text: "阿强 打出对K，轮到 老王".into(),
+            banner_text: "轮到 老王 应牌".into(),
             event_log: vec![
-                LogEntry { seq: 1, kind: LogKind::Bid, text: "老王 叫 3 分成为地主".into() },
+                LogEntry { seq: 1, kind: LogKind::Bid, text: "老王 叫地主 · 阿强 抢地主 ×2".into() },
                 LogEntry { seq: 2, kind: LogKind::Play, text: "阿强 出 对子 [K♠ K♥]".into() },
             ],
             event_seq: 3,
             last_event: Some(DoudizhuEventKind::Play),
             is_spectator: false,
+            remaining_counts: [0, 0, 2, 2, 1, 3, 3, 2, 3, 3, 3, 3, 2, 3, 2],
         }));
         dz_app.snapshot = Some(dz_snap);
         render_frame(&mut dz_app, &mut canvas, &font, &atlas);

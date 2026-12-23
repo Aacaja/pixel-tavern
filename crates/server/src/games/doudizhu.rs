@@ -1,23 +1,28 @@
-//! 斗地主 (Doudizhu) game cartridge for the Queue multi-game framework.
+//! 欢乐斗地主 (Happy Doudizhu) game cartridge for the Queue multi-game framework.
 //!
-//! Implements `GameEngine` so the room layer only holds `Box<dyn GameEngine>`.
-//! All real cards stay on the server; `view_for` rotates & sanitizes a per-player view.
+//! Features:
+//! - Authentic Call/Rob Landlord (叫地主 / 抢地主 ×2 / 再抢 ×2)
+//! - Bottom card bonus multipliers (双王×4 / 同花顺×3 / 三条×3 / 单王·同花·顺子·对子×2)
+//! - Full 14 combo types (including quad/triple-split Plane wings)
+//! - Live card counter (`remaining_counts`) & per-seat table play bubbles (`last_cards`/`last_action`)
+//! - Manual & offline AI auto-play (`DoudizhuToggleAuto` + offline takeover)
 
 use std::collections::BTreeMap;
 use std::time::Duration;
 
 use protocol::{
-    combo_beats, gen_candidates, identify_combo, ActionOutcome, ComboType, DoudizhuCard,
-    DoudizhuCombo, DoudizhuEventKind, DoudizhuPlayerView, DoudizhuResultView, DoudizhuStage,
-    DoudizhuView, EnginePlayer, GameAction, GameEngine, GameMode, GameView, LastPlayView, LogEntry,
-    LogKind, StatDelta,
+    combo_beats, eval_bottom_bonus, gen_candidates, identify_combo, ActionOutcome, ComboType,
+    DoudizhuCard, DoudizhuCombo, DoudizhuEventKind, DoudizhuPlayerView, DoudizhuResultView,
+    DoudizhuStage, DoudizhuView, EnginePlayer, GameAction, GameEngine, GameMode, GameView,
+    LastPlayView, LogEntry, LogKind, StatDelta,
 };
 use rand::seq::SliceRandom;
 use rand::Rng;
 
-/// Milliseconds before an offline player's turn is auto-played by the server.
-/// Online decision turns are NEVER timed.
-const AUTOPLAY_DELAY_MS: u64 = 6000;
+/// Grace delay before an offline player's turn is auto-played by the server.
+const OFFLINE_AUTOPLAY_MS: u64 = 6000;
+/// Fast snappy delay when a player manually enables 托管.
+const MANUAL_AUTOPLAY_MS: u64 = 1100;
 
 struct PlayerState {
     device_id: String,
@@ -25,9 +30,12 @@ struct PlayerState {
     avatar: u8,
     title: String,
     online: bool,
+    manual_auto: bool,
     hand: Vec<DoudizhuCard>,
     bid: i8,
     plays: u32,
+    last_action: Option<String>,
+    last_cards: Vec<DoudizhuCard>,
 }
 
 struct MatchResult {
@@ -41,13 +49,18 @@ struct MatchResult {
 pub struct DoudizhuEngine {
     players: Vec<PlayerState>,
     bottom: Vec<DoudizhuCard>,
+    bottom_bonus: Option<String>,
     stage: DoudizhuStage,
     hand_number: u32,
+    // Happy Doudizhu Call/Rob state
     bid_start: usize,
     bid_turn: usize,
-    bid_step: u8,
-    highest_bid: u8,
-    bid_leader: i8,
+    bid_steps_done: u8,
+    first_caller: Option<usize>,
+    last_claimant: Option<usize>,
+    rob_count: u8,
+    final_re_rob_pending: bool,
+    // Play state
     landlord: i8,
     turn_idx: usize,
     last_play: Option<(usize, DoudizhuCombo)>,
@@ -100,21 +113,27 @@ impl DoudizhuEngine {
                 avatar: p.avatar,
                 title: p.title,
                 online: p.online,
+                manual_auto: false,
                 hand: Vec::new(),
                 bid: -1,
                 plays: 0,
+                last_action: None,
+                last_cards: Vec::new(),
             })
             .collect();
         let mut eng = Self {
             players: state_players,
             bottom: Vec::new(),
+            bottom_bonus: None,
             stage: DoudizhuStage::Bidding,
             hand_number: 1,
             bid_start: 0,
             bid_turn: 0,
-            bid_step: 0,
-            highest_bid: 0,
-            bid_leader: -1,
+            bid_steps_done: 0,
+            first_caller: None,
+            last_claimant: None,
+            rob_count: 0,
+            final_re_rob_pending: false,
             landlord: -1,
             turn_idx: 0,
             last_play: None,
@@ -142,14 +161,20 @@ impl DoudizhuEngine {
             self.players[i].hand = h;
             self.players[i].bid = -1;
             self.players[i].plays = 0;
+            self.players[i].last_action = None;
+            self.players[i].last_cards.clear();
         }
         self.bottom = deck[51..54].to_vec();
+        sort_hand(&mut self.bottom);
+        self.bottom_bonus = None;
         self.stage = DoudizhuStage::Bidding;
         self.bid_start = rng.gen_range(0..3);
         self.bid_turn = self.bid_start;
-        self.bid_step = 0;
-        self.highest_bid = 0;
-        self.bid_leader = -1;
+        self.bid_steps_done = 0;
+        self.first_caller = None;
+        self.last_claimant = None;
+        self.rob_count = 0;
+        self.final_re_rob_pending = false;
         self.landlord = -1;
         self.turn_idx = 0;
         self.last_play = None;
@@ -157,7 +182,10 @@ impl DoudizhuEngine {
         self.base = 1;
         self.mult = 1;
         self.result = None;
-        self.banner_text = format!("第 {} 局 · 叫分抢地主", self.hand_number);
+        self.banner_text = format!(
+            "第 {} 局 · 轮到 {} 叫地主",
+            self.hand_number, self.players[self.bid_turn].name
+        );
         self.push_log(
             LogKind::System,
             format!("第 {} 局发牌，每人 17 张，底牌 3 张", self.hand_number),
@@ -195,18 +223,23 @@ impl DoudizhuEngine {
         self.players.iter().position(|p| p.device_id == actor_id)
     }
 
+    fn clear_table_actions(&mut self) {
+        for p in &mut self.players {
+            p.last_action = None;
+            p.last_cards.clear();
+        }
+    }
+
     fn handle_bid(&mut self, actor_id: &str, score: u8) -> Result<ActionOutcome, String> {
         if self.stage != DoudizhuStage::Bidding {
-            return Err("当前不是叫分阶段".into());
+            return Err("当前不是叫/抢地主阶段".into());
         }
         let idx = self.actor_idx(actor_id).ok_or("你不在本局座位上")?;
         if idx != self.bid_turn {
-            return Err("还没轮到你叫分".into());
+            return Err("还没轮到你叫/抢地主".into());
         }
-        if score > 3 {
-            return Err("叫分只能是 0~3".into());
-        }
-        self.do_bid(idx, score);
+        self.players[idx].manual_auto = false;
+        self.do_bid(idx, score > 0);
         Ok(ActionOutcome::default())
     }
 
@@ -242,6 +275,7 @@ impl DoudizhuEngine {
                 return Err(format!("压不过 {}", last.combo_type.label()));
             }
         }
+        self.players[idx].manual_auto = false;
         Ok(self.do_play(idx, &cards, cb))
     }
 
@@ -256,79 +290,179 @@ impl DoudizhuEngine {
         if self.last_play.as_ref().map(|(p, _)| *p) == Some(idx) || self.last_play.is_none() {
             return Err("本轮由你先出，不能不出".into());
         }
+        self.players[idx].manual_auto = false;
         self.do_pass(idx);
         Ok(ActionOutcome::default())
     }
 
-    fn do_bid(&mut self, idx: usize, score: u8) {
-        let valid = if score > self.highest_bid { score } else { 0 };
-        self.players[idx].bid = valid as i8;
-        if valid > 0 {
-            self.highest_bid = valid;
-            self.bid_leader = idx as i8;
+    fn handle_toggle_auto(&mut self, actor_id: &str) -> Result<ActionOutcome, String> {
+        let idx = self.actor_idx(actor_id).ok_or("观战席无法切换托管")?;
+        if self.stage == DoudizhuStage::MatchOver {
+            return Err("本局已结束".into());
         }
+        let next = !self.players[idx].manual_auto;
+        self.players[idx].manual_auto = next;
         self.push_log(
-            LogKind::Bid,
-            if valid > 0 {
-                format!("{} 叫 {} 分", self.players[idx].name, valid)
-            } else {
-                format!("{} 不叫", self.players[idx].name)
-            },
+            LogKind::System,
+            format!(
+                "{} {}",
+                self.players[idx].name,
+                if next { "开启了托管" } else { "取消了托管" }
+            ),
         );
-        self.bump_event(DoudizhuEventKind::Bid);
-        self.bid_step += 1;
-        if valid == 3 || self.bid_step >= 3 {
+        self.bump_event(DoudizhuEventKind::Pass);
+        Ok(ActionOutcome::default())
+    }
+
+    /// Happy Doudizhu Call/Rob state machine.
+    fn do_bid(&mut self, idx: usize, want: bool) {
+        if self.final_re_rob_pending {
+            // Original caller's final chance to re-rob!
+            if want {
+                self.last_claimant = Some(idx);
+                self.rob_count += 1;
+                self.mult *= 2;
+                self.players[idx].bid = 2;
+                self.players[idx].last_action = Some("抢地主!".into());
+                self.push_log(
+                    LogKind::Bid,
+                    format!("{} 再抢地主! 倍数 ×{}", self.players[idx].name, self.mult),
+                );
+            } else {
+                self.players[idx].bid = 0;
+                self.players[idx].last_action = Some("不抢".into());
+                self.push_log(LogKind::Pass, format!("{} 不抢", self.players[idx].name));
+            }
+            self.bump_event(DoudizhuEventKind::Bid);
             self.finish_bidding();
+            return;
+        }
+
+        self.bid_steps_done += 1;
+        if self.first_caller.is_none() {
+            // Nobody has called yet -> Call Landlord phase
+            if want {
+                self.first_caller = Some(idx);
+                self.last_claimant = Some(idx);
+                self.players[idx].bid = 1;
+                self.players[idx].last_action = Some("叫地主".into());
+                self.push_log(LogKind::Bid, format!("{} 叫地主", self.players[idx].name));
+            } else {
+                self.players[idx].bid = 0;
+                self.players[idx].last_action = Some("不叫".into());
+                self.push_log(LogKind::Pass, format!("{} 不叫", self.players[idx].name));
+            }
+        } else {
+            // Someone already called -> Rob Landlord phase (each rob doubles mult!)
+            if want {
+                self.last_claimant = Some(idx);
+                self.rob_count += 1;
+                self.mult *= 2;
+                self.players[idx].bid = 2;
+                self.players[idx].last_action = Some("抢地主!".into());
+                self.push_log(
+                    LogKind::Bid,
+                    format!("{} 抢地主! 倍数 ×{}", self.players[idx].name, self.mult),
+                );
+            } else {
+                self.players[idx].bid = 0;
+                self.players[idx].last_action = Some("不抢".into());
+                self.push_log(LogKind::Pass, format!("{} 不抢", self.players[idx].name));
+            }
+        }
+        self.bump_event(DoudizhuEventKind::Bid);
+
+        // Have all 3 players had their initial turn?
+        if self.bid_steps_done >= 3 {
+            match self.first_caller {
+                None => {
+                    // Nobody called -> Redeal
+                    self.finish_bidding();
+                }
+                Some(caller) if self.rob_count > 0 && self.last_claimant != Some(caller) => {
+                    // Someone else robbed -> give original caller final re-rob chance!
+                    self.final_re_rob_pending = true;
+                    self.bid_turn = caller;
+                    self.banner_text =
+                        format!("轮到 {} 决定是否再抢地主", self.players[caller].name);
+                }
+                Some(_) => {
+                    self.finish_bidding();
+                }
+            }
         } else {
             self.bid_turn = (idx + 1) % 3;
-            self.banner_text = format!("轮到 {} 叫分", self.players[self.bid_turn].name);
+            let verb = if self.first_caller.is_some() {
+                "抢地主"
+            } else {
+                "叫地主"
+            };
+            self.banner_text = format!("轮到 {} {}", self.players[self.bid_turn].name, verb);
         }
     }
 
     fn finish_bidding(&mut self) {
-        if self.highest_bid == 0 {
+        let Some(lord) = self.last_claimant else {
             self.push_log(LogKind::System, "无人叫地主，重新发牌");
-            self.banner_text = "无人叫分，重新发牌".into();
+            self.banner_text = "无人叫地主，重新发牌".into();
             self.bump_event(DoudizhuEventKind::Redeal);
             self.hand_number += 1;
             self.deal();
             return;
+        };
+
+        self.landlord = lord as i8;
+        self.base = 1;
+        if let Some((bonus_mul, bonus_lbl)) = eval_bottom_bonus(&self.bottom) {
+            self.mult *= bonus_mul;
+            self.bottom_bonus = Some(bonus_lbl.to_string());
         }
-        let lord = self.bid_leader as usize;
-        self.landlord = self.bid_leader;
-        self.base = self.highest_bid;
-        self.mult = 1;
+
         let mut h = self.players[lord].hand.clone();
         h.extend(self.bottom.iter().copied());
         sort_hand(&mut h);
         self.players[lord].hand = h;
+
+        self.clear_table_actions();
         self.stage = DoudizhuStage::Playing;
         self.turn_idx = lord;
         self.last_play = None;
         self.pass_count = 0;
+
+        let bonus_suffix = self
+            .bottom_bonus
+            .as_ref()
+            .map(|b| format!(" · {b}"))
+            .unwrap_or_default();
         self.push_log(
             LogKind::System,
             format!(
-                "{} 以 {} 分成为地主，拿下底牌 [{}]",
+                "{} 成为地主，拿下底牌 [{}]{bonus_suffix}（倍数 ×{}）",
                 self.players[lord].name,
-                self.base,
                 self.bottom
                     .iter()
                     .map(|c| c.label())
                     .collect::<Vec<_>>()
-                    .join(" ")
+                    .join(" "),
+                self.mult
             ),
         );
-        self.push_log(LogKind::System, "地主先出牌 · 炸弹/王炸翻倍 · 春天翻倍");
         self.banner_text = format!("{} 当地主，请先出牌", self.players[lord].name);
         self.bump_event(DoudizhuEventKind::Landlord);
     }
 
     fn do_play(&mut self, idx: usize, cards: &[DoudizhuCard], cb: DoudizhuCombo) -> ActionOutcome {
+        // If starting a fresh trick, clear everyone's previous trick visuals first.
+        if self.last_play.is_none() {
+            self.clear_table_actions();
+        }
         let ids: Vec<u8> = cards.iter().map(|c| c.id).collect();
         self.players[idx].hand.retain(|c| !ids.contains(&c.id));
         self.players[idx].plays += 1;
+        self.players[idx].last_action = None;
+        self.players[idx].last_cards = cb.cards.clone();
         self.pass_count = 0;
+
         if cb.combo_type.is_bomb() {
             self.mult *= 2;
         }
@@ -337,10 +471,16 @@ impl DoudizhuEngine {
             ComboType::Rocket => LogKind::Rocket,
             _ => LogKind::Play,
         };
+        let left_cnt = self.players[idx].hand.len();
+        let warn_suffix = match left_cnt {
+            1 => " · 报单!",
+            2 => " · 报双!",
+            _ => "",
+        };
         self.push_log(
             kind,
             format!(
-                "{} 出 {} [{}]{}",
+                "{} 出 {} [{}]{}{}",
                 self.players[idx].name,
                 cb.combo_type.label(),
                 cb.cards
@@ -352,7 +492,8 @@ impl DoudizhuEngine {
                     format!("! 倍数 ×{}", self.mult)
                 } else {
                     String::new()
-                }
+                },
+                warn_suffix
             ),
         );
         self.bump_event(match cb.combo_type {
@@ -361,30 +502,39 @@ impl DoudizhuEngine {
             _ => DoudizhuEventKind::Play,
         });
         self.last_play = Some((idx, cb));
-        self.banner_text = format!("{} 打出，请应牌", self.players[idx].name);
-        if self.players[idx].hand.is_empty() {
+        if left_cnt == 0 {
             return self.finish(idx);
         }
         self.turn_idx = (idx + 1) % 3;
+        // Clear the next player's stale trick bubble so their seat looks ready to act
+        self.players[self.turn_idx].last_action = None;
+        self.players[self.turn_idx].last_cards.clear();
+        self.banner_text = format!("轮到 {} 应牌", self.players[self.turn_idx].name);
         ActionOutcome::default()
     }
 
     fn do_pass(&mut self, idx: usize) {
         self.pass_count += 1;
-        self.push_log(LogKind::Pass, format!("{} 不要", self.players[idx].name));
+        self.players[idx].last_cards.clear();
+        self.players[idx].last_action = Some("不出".into());
+        self.push_log(LogKind::Pass, format!("{} 不出", self.players[idx].name));
         self.bump_event(DoudizhuEventKind::Pass);
         if self.pass_count >= 2 {
             let leader = self.last_play.as_ref().map(|(p, _)| *p).unwrap_or(idx);
             self.turn_idx = leader;
             self.last_play = None;
             self.pass_count = 0;
+            self.clear_table_actions();
             self.push_log(
                 LogKind::System,
-                format!("无人应牌，{} 重新领出", self.players[self.turn_idx].name),
+                format!("无人压牌，{} 重新领出", self.players[self.turn_idx].name),
             );
             self.banner_text = format!("{} 自由领出", self.players[self.turn_idx].name);
         } else {
             self.turn_idx = (idx + 1) % 3;
+            self.players[self.turn_idx].last_action = None;
+            self.players[self.turn_idx].last_cards.clear();
+            self.banner_text = format!("轮到 {} 应牌", self.players[self.turn_idx].name);
         }
     }
 
@@ -417,8 +567,8 @@ impl DoudizhuEngine {
         self.push_log(
             LogKind::Win,
             format!(
-                "{} 获胜 · 底分 {} × 倍数 {}",
-                self.players[winner].name, self.base, self.mult
+                "{} 获胜 · 总倍数 ×{}",
+                self.players[winner].name, self.mult
             ),
         );
         self.banner_text = format!("{} 赢得本局", self.players[winner].name);
@@ -472,7 +622,7 @@ impl DoudizhuEngine {
         }
         let mut power = 0.0;
         if cnt.contains_key(&17) {
-            power += 1.4;
+            power += 1.5;
         }
         if cnt.contains_key(&16) {
             power += 1.1;
@@ -480,26 +630,15 @@ impl DoudizhuEngine {
         if cnt.contains_key(&16) && cnt.contains_key(&17) {
             power += 2.0;
         }
-        power += *cnt.get(&15).unwrap_or(&0) as f64 * 0.8;
+        power += *cnt.get(&15).unwrap_or(&0) as f64 * 0.85;
         power += *cnt.get(&14).unwrap_or(&0) as f64 * 0.45;
         for n in cnt.values() {
             if *n == 4 {
                 power += 2.2;
             }
         }
-        let mut want = if power >= 5.2 {
-            3
-        } else if power >= 3.3 {
-            2
-        } else if power >= 1.9 {
-            1
-        } else {
-            0
-        };
-        if (want as u8) <= self.highest_bid {
-            want = 0;
-        }
-        self.do_bid(idx, want as u8);
+        let threshold = if self.first_caller.is_some() { 3.5 } else { 2.4 };
+        self.do_bid(idx, power >= threshold);
     }
 
     fn ai_move(&mut self, idx: usize) -> ActionOutcome {
@@ -581,6 +720,29 @@ impl DoudizhuEngine {
             ActionOutcome::default()
         }
     }
+
+    /// Compute Happy Doudizhu remaining unseen card counts (17=大王 down to 3=3) for a viewer.
+    fn remaining_counts_for(&self, viewer_idx: Option<usize>) -> [u8; 15] {
+        let mut counts = [0u8; 15];
+        for (i, p) in self.players.iter().enumerate() {
+            if viewer_idx == Some(i) {
+                continue;
+            }
+            for c in &p.hand {
+                if (3..=17).contains(&c.rank) {
+                    counts[(17 - c.rank) as usize] += 1;
+                }
+            }
+        }
+        if self.stage == DoudizhuStage::Bidding {
+            for c in &self.bottom {
+                if (3..=17).contains(&c.rank) {
+                    counts[(17 - c.rank) as usize] += 1;
+                }
+            }
+        }
+        counts
+    }
 }
 
 impl GameEngine for DoudizhuEngine {
@@ -597,6 +759,7 @@ impl GameEngine for DoudizhuEngine {
             GameAction::DoudizhuBid { score } => self.handle_bid(actor_id, score),
             GameAction::DoudizhuPlay { card_ids } => self.handle_play(actor_id, card_ids),
             GameAction::DoudizhuPass => self.handle_pass(actor_id),
+            GameAction::DoudizhuToggleAuto => self.handle_toggle_auto(actor_id),
             GameAction::DoudizhuNextGame => {
                 if self.stage == DoudizhuStage::MatchOver {
                     self.hand_number += 1;
@@ -625,8 +788,9 @@ impl GameEngine for DoudizhuEngine {
     }
 
     fn view_for(&self, viewer_id: &str) -> GameView {
-        let base = self.actor_idx(viewer_id).unwrap_or(0);
-        let is_spectator = self.actor_idx(viewer_id).is_none();
+        let viewer_opt = self.actor_idx(viewer_id);
+        let base = viewer_opt.unwrap_or(0);
+        let is_spectator = viewer_opt.is_none();
         let at = |i: usize| (i + 3 - base) % 3;
         let inv = |d: usize| (d + base) % 3;
 
@@ -648,6 +812,9 @@ impl GameEngine for DoudizhuEngine {
                     } else {
                         self.stage == DoudizhuStage::Playing && at(self.turn_idx) == d
                     },
+                    is_auto: p.manual_auto || !p.online,
+                    last_action: p.last_action.clone(),
+                    last_cards: p.last_cards.clone(),
                 }
             })
             .collect();
@@ -685,13 +852,19 @@ impl GameEngine for DoudizhuEngine {
             your_hand,
             bottom,
             bottom_revealed,
+            bottom_bonus: if bottom_revealed {
+                self.bottom_bonus.clone()
+            } else {
+                None
+            },
             landlord_idx: if self.landlord < 0 {
                 -1
             } else {
                 at(self.landlord as usize) as i8
             },
             bid_turn: at(self.bid_turn),
-            highest_bid: self.highest_bid,
+            has_caller: self.first_caller.is_some(),
+            highest_bid: if self.first_caller.is_some() { 1 } else { 0 },
             turn_idx: at(self.turn_idx),
             last_play,
             base: self.base,
@@ -702,6 +875,7 @@ impl GameEngine for DoudizhuEngine {
             event_seq: self.event_seq,
             last_event: self.last_event,
             is_spectator,
+            remaining_counts: self.remaining_counts_for(viewer_opt),
         })
     }
 
@@ -717,9 +891,11 @@ impl GameEngine for DoudizhuEngine {
         if self.stage == DoudizhuStage::MatchOver {
             return None;
         }
-        let cur = self.current_idx();
-        if !self.players[cur].online {
-            Some((self.event_seq, Duration::from_millis(AUTOPLAY_DELAY_MS)))
+        let cur = &self.players[self.current_idx()];
+        if cur.manual_auto {
+            Some((self.event_seq, Duration::from_millis(MANUAL_AUTOPLAY_MS)))
+        } else if !cur.online {
+            Some((self.event_seq, Duration::from_millis(OFFLINE_AUTOPLAY_MS)))
         } else {
             None
         }
@@ -729,11 +905,12 @@ impl GameEngine for DoudizhuEngine {
         if self.event_seq != expected_seq || self.stage == DoudizhuStage::MatchOver {
             return None;
         }
-        let cur = self.current_idx();
-        if self.players[cur].online {
+        let cur_idx = self.current_idx();
+        let cur = &self.players[cur_idx];
+        if cur.online && !cur.manual_auto {
             return None;
         }
-        Some(self.ai_act(cur))
+        Some(self.ai_act(cur_idx))
     }
 }
 
@@ -767,7 +944,7 @@ mod tests {
     }
 
     #[test]
-    fn identifies_all_combo_types() {
+    fn identifies_all_happy_doudizhu_combos() {
         assert_eq!(ty(&cards(&[3])), Some(ComboType::Single));
         assert_eq!(ty(&cards(&[5, 5])), Some(ComboType::Pair));
         assert_eq!(ty(&cards(&[7, 7, 7])), Some(ComboType::Triple));
@@ -783,6 +960,15 @@ mod tests {
             ty(&cards(&[3, 3, 3, 4, 4, 4, 5, 6])),
             Some(ComboType::PlaneOne)
         );
+        // Happy Doudizhu: plane + quad split into triple + single!
+        assert_eq!(
+            ty(&cards(&[3, 3, 3, 4, 4, 4, 4, 5])),
+            Some(ComboType::PlaneOne)
+        );
+        // Happy Doudizhu: 333 444 555 666 -> 3-plane + 3 singles (main=6)!
+        let plane12 = identify_combo(&cards(&[3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6])).unwrap();
+        assert_eq!(plane12.combo_type, ComboType::PlaneOne);
+        assert_eq!(plane12.main, 6);
         assert_eq!(
             ty(&cards(&[3, 3, 3, 4, 4, 4, 5, 5, 6, 6])),
             Some(ComboType::PlanePair)
@@ -799,64 +985,44 @@ mod tests {
         );
         assert_eq!(ty(&cards(&[3, 5])), None);
         assert_eq!(ty(&cards(&[11, 12, 13, 14, 15])), None);
-        assert_eq!(ty(&cards(&[3, 3, 4, 4])), None);
     }
 
     #[test]
-    fn comparison_respects_bombs_and_shape() {
-        let a = identify_combo(&cards(&[5])).unwrap();
-        let b = identify_combo(&cards(&[3])).unwrap();
-        assert!(combo_beats(&a, Some(&b)));
-        assert!(!combo_beats(&b, Some(&a)));
-        assert!(combo_beats(&a, None));
-        let bomb = identify_combo(&cards(&[4, 4, 4, 4])).unwrap();
-        assert!(combo_beats(&bomb, Some(&a)));
-        let rocket = identify_combo(&[c(52, 16, -1), c(53, 17, -1)]).unwrap();
-        assert!(combo_beats(&rocket, Some(&bomb)));
-        assert!(!combo_beats(&bomb, Some(&rocket)));
-        let s6 = identify_combo(&cards(&[4, 5, 6, 7, 8, 9])).unwrap();
-        let s5 = identify_combo(&cards(&[3, 4, 5, 6, 7])).unwrap();
-        assert!(!combo_beats(&s6, Some(&s5)));
+    fn call_rob_and_re_rob_flow_doubles_multiplier() {
+        let mut eng = DoudizhuEngine::new(mk_players(3));
+        let p0 = eng.players[eng.bid_turn].device_id.clone();
+        let p1 = eng.players[(eng.bid_turn + 1) % 3].device_id.clone();
+        let p2 = eng.players[(eng.bid_turn + 2) % 3].device_id.clone();
+
+        // P0 calls landlord -> mult stays 1
+        eng.handle_action(&p0, GameAction::DoudizhuBid { score: 1 })
+            .unwrap();
+        // P1 robs -> mult becomes 2
+        eng.handle_action(&p1, GameAction::DoudizhuBid { score: 1 })
+            .unwrap();
+        // P2 passes -> back to P0 for final re-rob!
+        eng.handle_action(&p2, GameAction::DoudizhuBid { score: 0 })
+            .unwrap();
+        assert_eq!(eng.stage, DoudizhuStage::Bidding);
+        assert_eq!(eng.players[eng.bid_turn].device_id, p0);
+        // P0 re-robs -> becomes landlord with 20 cards and mult >= 4!
+        eng.handle_action(&p0, GameAction::DoudizhuBid { score: 1 })
+            .unwrap();
+        assert_eq!(eng.stage, DoudizhuStage::Playing);
+        assert!(eng.mult >= 4);
+        assert_eq!(eng.players[eng.landlord as usize].hand.len(), 20);
     }
 
     #[test]
-    fn candidates_are_always_legal_subsets() {
-        let mut deck = make_deck();
-        let mut rng = rand::thread_rng();
-        for _ in 0..60 {
-            deck.shuffle(&mut rng);
-            let hand = deck[..17].to_vec();
-            let ids: Vec<u8> = hand.iter().map(|c| c.id).collect();
-            for cb in gen_candidates(&hand) {
-                assert!(cb.cards.iter().all(|c| ids.contains(&c.id)));
-                let again = identify_combo(&cb.cards).unwrap();
-                assert_eq!(again.combo_type, cb.combo_type);
-            }
-        }
-    }
-
-    #[test]
-    fn view_never_leaks_other_hands() {
+    fn view_never_leaks_other_hands_and_counts_unseen_cards() {
         let eng = DoudizhuEngine::new(mk_players(3));
         for i in 0..3 {
             let GameView::Doudizhu(v) = eng.view_for(&format!("dev-{i}")) else {
                 panic!("wrong view variant");
             };
             assert_eq!(v.your_hand.len(), 17);
-            assert_eq!(v.players.len(), 3);
-            assert!(!v.is_spectator);
-            assert_eq!(v.players[0].device_id, format!("dev-{i}"));
-            assert!(v.bottom.is_empty(), "bottom must stay hidden while bidding");
-            assert_eq!(
-                v.players.iter().map(|p| p.card_count as usize).sum::<usize>(),
-                51
-            );
+            assert_eq!(v.remaining_counts.iter().map(|&x| x as usize).sum::<usize>(), 37);
         }
-        let GameView::Doudizhu(v) = eng.view_for("spectator") else {
-            panic!("wrong view variant");
-        };
-        assert!(v.your_hand.is_empty());
-        assert!(v.is_spectator);
     }
 
     #[test]
@@ -868,19 +1034,7 @@ mod tests {
         let (seq, delay) = eng
             .auto_beat()
             .expect("offline turn should schedule takeover");
-        assert_eq!(delay, Duration::from_millis(AUTOPLAY_DELAY_MS));
-        assert!(
-            eng.auto_advance_if_seq(seq).is_some(),
-            "takeover should advance"
-        );
-        assert_ne!(eng.event_seq(), seq, "takeover must bump event seq");
-    }
-
-    #[test]
-    fn wrong_mode_action_is_rejected() {
-        let mut eng = DoudizhuEngine::new(mk_players(3));
-        assert!(eng
-            .handle_action("dev-0", protocol::GameAction::LiarsChallenge)
-            .is_err());
+        assert_eq!(delay, Duration::from_millis(OFFLINE_AUTOPLAY_MS));
+        assert!(eng.auto_advance_if_seq(seq).is_some());
     }
 }

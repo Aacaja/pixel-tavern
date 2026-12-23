@@ -54,12 +54,14 @@ pub enum UiAction {
     PlaySelectedCards,
     Challenge,
     PullTrigger,
-    // Doudizhu
+    // Doudizhu (Happy Doudizhu)
     DzBid(u8),
     DzToggleCard(u8),
+    DzClear,
     DzPlay,
     DzPass,
     DzHint,
+    DzToggleAuto,
     DzNextGame,
     // Energy Duel
     DuelAction(GameAction),
@@ -894,6 +896,17 @@ impl AppState {
                 }
                 sound.play(Sfx::Select);
                 None
+            }
+            UiAction::DzClear => {
+                self.dz_selected.clear();
+                sound.play(Sfx::Select);
+                None
+            }
+            UiAction::DzToggleAuto => {
+                sound.play(Sfx::Select);
+                Some(ClientActionRequest::Send(ClientMsg::Action(
+                    GameAction::DoudizhuToggleAuto,
+                )))
             }
             UiAction::DzPlay => {
                 if self.dz_selected.is_empty() {

@@ -82,20 +82,79 @@ impl Duel {
             use Move::*;
             let [human, bot] = &self.state.players;
             let e = bot.energy;
-            let mut choices = vec![Charge, Charge];
-            if human.energy > 0 && human.energy < 3 {
-                choices.extend([Guard, Guard]);
+            let cap = bot.hero.map(Hero::cap).unwrap_or(3);
+            let hero = bot.hero.unwrap_or(Hero::Sword);
+            let last_bot_move = self.state.last.as_ref().map(|c| c.moves[1]);
+
+            let mut weighted: Vec<(Move, u32)> = Vec::new();
+            // Charge only makes sense below energy cap (avoid wasting full-energy turns).
+            if e < cap {
+                let w = if e == 0 {
+                    5
+                } else if e == 2 && human.hp > 2 {
+                    3
+                } else {
+                    2
+                };
+                weighted.push((Charge, w));
             }
-            if e > 0 {
-                choices.extend([Strike, Strike]);
+            // Guard blocks human Strike (especially valuable for Knight or when human can Strike).
+            if human.energy > 0 {
+                let mut w = if human.energy < 3 { 3 } else { 1 };
+                if hero == Hero::Knight && human.energy < 3 {
+                    w += 2;
+                }
+                weighted.push((Guard, w));
+            } else if e == 0 {
+                // Tiny mixup when both are at 0 energy so bot isn't 100% deterministic.
+                weighted.push((Guard, 1));
+            }
+            // Strike threatens Charge & finishes low-HP opponents.
+            if e >= 1 {
+                let mut w = 3;
                 if human.energy == 0 || human.hp <= 2 {
-                    choices.extend([Strike, Strike]);
+                    w += 3;
+                }
+                if hero == Hero::Sword {
+                    w += 1;
+                }
+                weighted.push((Strike, w));
+            }
+            // Heavy is strong at 3+ energy, but shouldn't drown out all mind-games.
+            if e >= 3 {
+                let mut w = 4;
+                if hero == Hero::Assassin && human.energy > 0 && human.energy < 3 {
+                    w += 2;
+                }
+                if human.hp <= 4 {
+                    w += 2;
+                }
+                weighted.push((Heavy, w));
+            }
+
+            // Soft anti-repetition: halve weight of repeating the exact same move back-to-back
+            // when multiple tactical options exist (keeps mind-games lively and unpredictable!).
+            if let Some(prev) = last_bot_move {
+                if weighted.len() > 1 {
+                    for (mv, w) in &mut weighted {
+                        if *mv == prev {
+                            *w = (*w / 2).max(1);
+                        }
+                    }
                 }
             }
-            if e >= 3 {
-                choices.extend([Heavy; 10]);
+
+            let total: u32 = weighted.iter().map(|(_, w)| *w).sum();
+            let mut roll = rand::thread_rng().gen_range(0..total);
+            let mut chosen = weighted[0].0;
+            for (mv, w) in weighted {
+                if roll < w {
+                    chosen = mv;
+                    break;
+                }
+                roll -= w;
             }
-            self.pending[1] = Some(choices[rand::thread_rng().gen_range(0..choices.len())]);
+            self.pending[1] = Some(chosen);
             self.state.players[1].locked = true;
         }
     }
