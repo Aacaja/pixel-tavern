@@ -4,7 +4,7 @@ use protocol::{
 };
 
 use crate::net::NetStatus;
-use crate::ui::canvas::{lighten, mix_color, pal, Canvas, Rect, LOGICAL_H, LOGICAL_W};
+use crate::ui::canvas::{pal, Canvas, Rect, LOGICAL_H, LOGICAL_W};
 use crate::ui::font::UiFont;
 use crate::ui::sprites::{
     draw_avatar_medallion, draw_fanned_card, draw_mini_cards, draw_sculpted_revolver,
@@ -154,7 +154,7 @@ fn push_btn(
     font.draw_centered(
         canvas,
         rr.x + rr.w / 2,
-        rr.y + (rr.h - font_px as i32) / 2 - 1,
+        rr.y + (rr.h - font_px as i32) / 2,
         label,
         font_px,
         bold,
@@ -281,31 +281,35 @@ fn render_floating_header(
 /// Screen 1: Modern Noir × Inscryption Cinematic Title & Profile Card (960x540).
 fn render_title_profile(app: &mut AppState, canvas: &mut Canvas, font: &UiFont, atlas: &CardAtlas) {
     // Left Atmospheric Stage — warm candle spotlight, tracked QUEUE title, tilted card fan, revolver!
-    canvas.draw_radial_glow(248, 250, 220, 0x3D2618, 80);
-    canvas.draw_radial_glow(248, 395, 110, pal::CRIMSON_DARK, 60);
+    canvas.draw_radial_glow(248, 244, 240, 0x3D2618, 92);
+    canvas.draw_radial_glow(248, 405, 118, pal::CRIMSON_DARK, 72);
 
     let title = "QUEUE";
     let tw = font.measure_tracked(title, 38, true, 12);
-    font.draw_tracked(canvas, 248 - tw / 2, 56, title, 38, true, pal::IVORY_HI, 12);
-    // Subtle hairline gold rule under title
-    canvas.fill_rect_alpha(178, 108, 140, 1, pal::GOLD, 110);
+    font.draw_tracked(canvas, 248 - tw / 2, 46, title, 38, true, pal::IVORY_HI, 12);
+    // Subtle hairline gold rule + tracked editorial subtitle
+    canvas.fill_rect_alpha(168, 98, 160, 1, pal::GOLD, 120);
+    canvas.draw_aa_diamond(248.0, 98.5, 3.0, 3.0, pal::AMBER, 200);
+    let sub = "LIAR'S DECK  ·  2-6 PLAYERS";
+    let sw = font.measure_tracked(sub, 11, false, 2);
+    font.draw_tracked(canvas, 248 - sw / 2, 108, sub, 11, false, pal::TEXT_DIM, 2);
 
-    // Graceful tilted 3-card fan
-    draw_fanned_card(canvas, atlas, Some(CardRank::Queen), 174.0, 232.0, -0.22, 0.92, 0.92, 4.0, false, false, None, None);
-    draw_fanned_card(canvas, atlas, Some(CardRank::King), 322.0, 232.0, 0.22, 0.92, 0.92, 4.0, false, false, None, None);
-    draw_fanned_card(canvas, atlas, Some(CardRank::Joker), 248.0, 214.0, 0.0, 1.0, 1.0, 14.0, true, false, None, None);
+    // Graceful tilted 3-card fan with sculptural shadows
+    draw_fanned_card(canvas, atlas, Some(CardRank::Queen), 166.0, 238.0, -0.23, 0.96, 0.96, 5.0, false, false, None, None);
+    draw_fanned_card(canvas, atlas, Some(CardRank::King), 330.0, 238.0, 0.23, 0.96, 0.96, 5.0, false, false, None, None);
+    draw_fanned_card(canvas, atlas, Some(CardRank::Joker), 248.0, 218.0, 0.0, 1.04, 1.04, 15.0, true, false, None, None);
 
     // Brushed-metal Revolver Cylinder below the cards
     draw_sculpted_revolver(
         canvas,
         248.0,
-        408.0,
-        44.0,
+        414.0,
+        46.0,
         6,
         1,
         (app.ambient_phase as f32) * 0.22,
         false,
-        0.35,
+        0.42,
     );
 
     // Right Floating Smoked-Glass Registration Card
@@ -413,13 +417,23 @@ fn draw_glass_input(
     placeholder: &str,
 ) {
     let focused = app.active_field == field;
+    if focused {
+        canvas.draw_rounded_rect(
+            Rect::new(r.x - 2, r.y - 2, r.w + 4, r.h + 4),
+            12.0,
+            pal::GOLD,
+            26,
+            Some((pal::GOLD, 65)),
+            None,
+        );
+    }
     let border = if focused { pal::GOLD } else { pal::GLASS_RIM };
     canvas.draw_rounded_rect(
         r,
         10.0,
         0x0C0B0F,
-        235,
-        Some((border, if focused { 240 } else { 175 })),
+        238,
+        Some((border, if focused { 245 } else { 175 })),
         Some((pal::WHITE, 28)),
     );
 
@@ -526,22 +540,40 @@ fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
             let tr = Rect::new(sr.x + 86, sr.y + 58, tw, 24);
             canvas.draw_rounded_rect(tr, 12.0, pal::GLASS_HI, 180, Some((pal::GLASS_RIM, 150)), None);
             font.draw(canvas, tr.x + 9, tr.y + 5, tag, 12, false, tag_col);
+
+            // Crisp "你" / seat index badge in top-right corner
+            if is_me {
+                let badge = Rect::new(sr.x + sr.w - 46, sr.y + 14, 32, 20);
+                canvas.draw_rounded_rect(badge, 10.0, 0x3A2E1B, 235, Some((pal::GOLD, 210)), None);
+                font.draw_centered(canvas, badge.x + badge.w / 2, badge.y + 4, "你", 11, true, pal::AMBER, false);
+            } else {
+                font.draw(canvas, sr.x + sr.w - 32, sr.y + 16, &format!("0{}", slot + 1), 11, false, pal::TEXT_DIM);
+            }
         } else {
-            canvas.draw_rounded_rect(sr, 16.0, 0x0F1312, 110, Some((pal::TABLE_LINE, 110)), None);
-            font.draw_centered(canvas, sr.x + sr.w / 2, sr.y + sr.h / 2 - 8, "空位", 14, false, pal::TEXT_DIM, false);
+            canvas.draw_rounded_rect(sr, 16.0, 0x0B120F, 125, Some((pal::TABLE_LINE, 100)), None);
+            font.draw_centered(
+                canvas,
+                sr.x + sr.w / 2,
+                sr.y + sr.h / 2 - 7,
+                &format!("0{} · 等待入座", slot + 1),
+                13,
+                false,
+                pal::TEXT_DIM,
+                false,
+            );
         }
     }
 
     // Right Floating Sidebar (x: 696..=938)
-    let cfg_r = Rect::new(696, 66, 242, 224);
-    canvas.draw_glass_panel(cfg_r, 18.0, pal::GLASS_DARK, 220, None);
+    let cfg_r = Rect::new(696, 66, 242, 236);
+    canvas.draw_glass_panel(cfg_r, 18.0, pal::GLASS_DARK, 224, None);
 
     // Live Sculpted Revolver Preview inside Config Card
     draw_sculpted_revolver(
         canvas,
         817.0,
-        122.0,
-        34.0,
+        118.0,
+        32.0,
         rev_mode.chambers(),
         if gun_rule == GunRule::SharedTable { 1 } else { 0 },
         app.revolver_angle,
@@ -550,13 +582,13 @@ fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
     );
 
     // Segmented Gun Rule Selector (桌面共枪 vs 各自持枪)
-    font.draw(canvas, 714, 170, "持枪方式", 12, false, pal::TEXT_DIM);
+    font.draw(canvas, 714, 162, "持枪方式", 12, false, pal::TEXT_DIM);
     let is_shared = gun_rule == GunRule::SharedTable;
     push_btn(
         app,
         canvas,
         font,
-        Rect::new(714, 190, 100, 32),
+        Rect::new(714, 181, 100, 30),
         10.0,
         "桌面共枪",
         13,
@@ -568,7 +600,7 @@ fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
         app,
         canvas,
         font,
-        Rect::new(820, 190, 100, 32),
+        Rect::new(820, 181, 100, 30),
         10.0,
         "各自持枪",
         13,
@@ -578,13 +610,13 @@ fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
     );
 
     // Segmented Chamber Selector (6发 vs 4发)
-    font.draw(canvas, 714, 232, "弹仓规格", 12, false, pal::TEXT_DIM);
+    font.draw(canvas, 714, 219, "弹仓规格", 12, false, pal::TEXT_DIM);
     let is_6 = rev_mode == RevolverMode::Classic6;
     push_btn(
         app,
         canvas,
         font,
-        Rect::new(714, 250, 100, 30),
+        Rect::new(714, 237, 100, 30),
         10.0,
         "6 发经典",
         13,
@@ -596,7 +628,7 @@ fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
         app,
         canvas,
         font,
-        Rect::new(820, 250, 100, 30),
+        Rect::new(820, 237, 100, 30),
         10.0,
         "4 发极速",
         13,
@@ -604,6 +636,13 @@ fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
         false,
         UiAction::SetRevolverMode(RevolverMode::Fast4),
     );
+
+    let mode_hint = if is_shared {
+        "全场共用同一把左轮，打响才重新装填"
+    } else {
+        "每名玩家独立持枪，各自累计开枪次数"
+    };
+    font.draw_centered(canvas, 817, 277, mode_hint, 11, false, pal::TEXT_DIM, false);
 
     // Primary Start Button
     let can_start = online_cnt >= 2;
@@ -616,7 +655,7 @@ fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
         app,
         canvas,
         font,
-        Rect::new(696, 304, 242, 46),
+        Rect::new(696, 314, 242, 46),
         14.0,
         &start_label,
         15,
@@ -626,7 +665,7 @@ fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
     );
 
     // Room Chronicle Feed
-    let log_r = Rect::new(696, 364, 242, 152);
+    let log_r = Rect::new(696, 372, 242, 144);
     let room_logs = snap_opt.map(|s| s.room_log).unwrap_or_default();
     render_floating_chronicle(app, canvas, font, log_r, "房间动态", &room_logs);
 }
@@ -686,30 +725,7 @@ fn render_game(app: &mut AppState, canvas: &mut Canvas, font: &UiFont, atlas: &C
 }
 
 fn draw_modern_tabletop(canvas: &mut Canvas, r: Rect, accent_glow: Option<u32>) {
-    canvas.draw_soft_shadow(r, 24.0, 14, 8, 145);
-    if let Some(g) = accent_glow {
-        canvas.draw_radial_glow(r.x + r.w / 2, r.y + r.h / 2, r.w / 2, g, 28);
-    }
-    // Deep muted obsidian-moss tabletop base
-    canvas.draw_rounded_rect(
-        r,
-        24.0,
-        pal::TABLE_EDGE,
-        245,
-        Some((accent_glow.unwrap_or(pal::TABLE_RIM), 195)),
-        Some((pal::AMBER, 55)),
-    );
-    // Warm inner spotlight pool
-    canvas.draw_radial_glow(r.x + r.w / 2, r.y + r.h / 2, (r.w as f32 * 0.44) as i32, pal::TABLE_CENTER, 165);
-    // Delicate inset hairline ritual frame
-    canvas.draw_rounded_rect(
-        Rect::new(r.x + 12, r.y + 12, r.w - 24, r.h - 24),
-        16.0,
-        0,
-        0,
-        Some((pal::TABLE_LINE, 120)),
-        None,
-    );
+    canvas.draw_recessed_tabletop(r, accent_glow);
 }
 
 fn render_opponents_bar(
@@ -773,6 +789,12 @@ fn render_opponents_bar(
             if is_turn { pal::AMBER } else if opp.alive { pal::TEXT } else { pal::TEXT_DIM },
         );
 
+        if is_turn && opp.alive && !compact {
+            let badge = Rect::new(r.x + r.w - 58, r.y + 10, 46, 18);
+            canvas.draw_rounded_rect(badge, 9.0, 0x3A2E1B, 235, Some((pal::GOLD, 210)), None);
+            font.draw_centered(canvas, badge.x + badge.w / 2, badge.y + 3, "出牌中", 10, true, pal::AMBER, false);
+        }
+
         if !opp.alive {
             font.draw(canvas, tx, r.y + 34, "已淘汰", 12, false, pal::CRIMSON_HI);
         } else if !opp.online {
@@ -780,8 +802,8 @@ fn render_opponents_bar(
         } else if compact {
             font.draw(canvas, tx, r.y + 34, &format!("{} 张牌", opp.card_count), 12, false, pal::SAGE_HI);
         } else {
-            draw_mini_cards(canvas, tx, r.y + 35, opp.card_count);
-            let nx = tx + (opp.card_count.min(5) as i32) * 9 + 6;
+            draw_mini_cards(canvas, tx, r.y + 34, opp.card_count);
+            let nx = tx + (opp.card_count.min(5) as i32) * 10 + 6;
             font.draw(canvas, nx, r.y + 33, &format!("×{}", opp.card_count), 12, true, pal::SAGE_HI);
         }
 
@@ -828,9 +850,9 @@ fn render_center_arena(
     atlas: &CardAtlas,
     view: &LiarsDeckView,
 ) {
-    let table = Rect::new(20, 144, 662, 218);
+    let table = Rect::new(20, 138, 662, 212);
     let glow = match view.stage {
-        LiarsStage::Reveal => Some(pal::COBALT),
+        LiarsStage::Reveal => Some(pal::GOLD),
         LiarsStage::Revolver => Some(pal::CRIMSON_HI),
         LiarsStage::MatchOver => Some(pal::GOLD),
         _ => if app.is_my_turn() { Some(pal::GOLD_DIM) } else { None },
@@ -838,8 +860,8 @@ fn render_center_arena(
     draw_modern_tabletop(canvas, table, glow);
 
     // Left Wing: Sculpted Crimson Wax Seal displaying the Target Card!
-    draw_wax_seal_badge(canvas, font, 108.0, 246.0, 34.0, view.target_rank);
-    font.draw_centered(canvas, 108, 294, "本轮真牌", 12, false, pal::TEXT_SUB, false);
+    draw_wax_seal_badge(canvas, font, 108.0, 236.0, 33.0, view.target_rank);
+    font.draw_centered(canvas, 108, 282, "本轮真牌", 12, false, pal::TEXT_SUB, false);
 
     // Right Wing (during Playing/Reveal): Live Shared Table Revolver OR Deck counter!
     if matches!(view.stage, LiarsStage::Playing | LiarsStage::Reveal) {
@@ -848,8 +870,8 @@ fn render_center_arena(
             draw_sculpted_revolver(
                 canvas,
                 594.0,
-                244.0,
-                34.0,
+                234.0,
+                33.0,
                 view.table_max_chambers,
                 view.table_shots_fired,
                 app.revolver_angle,
@@ -858,17 +880,17 @@ fn render_center_arena(
             );
             let lbl = format!("桌面共枪 {}/{}", view.table_shots_fired, view.table_max_chambers);
             let col = if tension >= 0.65 { pal::CRIMSON_HI } else { pal::TEXT_SUB };
-            font.draw_centered(canvas, 594, 294, &lbl, 12, tension >= 0.65, col, false);
+            font.draw_centered(canvas, 594, 282, &lbl, 12, tension >= 0.65, col, false);
         } else {
-            let box_r = Rect::new(548, 214, 92, 68);
+            let box_r = Rect::new(548, 206, 92, 66);
             canvas.draw_glass_panel(box_r, 14.0, pal::GLASS_DARK, 185, None);
-            font.draw_centered(canvas, 594, 226, &format!("{}", view.table_pile_count), 22, true, pal::AMBER, false);
-            font.draw_centered(canvas, 594, 256, "桌面牌数", 12, false, pal::TEXT_DIM, false);
+            font.draw_centered(canvas, 594, 218, &format!("{}", view.table_pile_count), 22, true, pal::AMBER, false);
+            font.draw_centered(canvas, 594, 248, "桌面牌数", 12, false, pal::TEXT_DIM, false);
         }
     }
 
     let cx = 352.0f32;
-    let cy = 236.0f32;
+    let cy = 224.0f32;
 
     match view.stage {
         LiarsStage::Playing => {
@@ -913,8 +935,8 @@ fn render_center_arena(
                     view.table_pile_count
                 );
                 let pw = (font.measure(&txt, 14, false) + 34).min(380);
-                let pr = Rect::new(cx as i32 - pw / 2, 314, pw, 32);
-                canvas.draw_glass_panel(pr, 16.0, pal::GLASS_DARK, 225, Some(pal::GOLD_DIM));
+                let pr = Rect::new(cx as i32 - pw / 2, 304, pw, 30);
+                canvas.draw_glass_panel(pr, 15.0, pal::GLASS_DARK, 228, Some(pal::GOLD_DIM));
                 font.draw_centered(canvas, cx as i32, pr.y + 8, &txt, 14, false, pal::TEXT, false);
             } else if let Some(tid) = &view.turn_player_id {
                 let nm = view
@@ -926,7 +948,7 @@ fn render_center_arena(
                 font.draw_centered(
                     canvas,
                     cx as i32,
-                    322,
+                    312,
                     &format!("轮到 {} 先手出牌", truncate_chars(nm, 9)),
                     14,
                     true,
@@ -945,10 +967,10 @@ fn render_center_arena(
                     let card_t = ((app.reveal_t * 1.5) - i as f32 * 0.22).clamp(0.0, 1.0);
                     let x = start_x + i as f32 * step;
                     if card_t < 0.48 {
-                        let sx = (1.0 - card_t / 0.48).max(0.06) * 0.86;
-                        draw_fanned_card(canvas, atlas, None, x, cy, 0.0, sx, 0.86, 8.0, false, false, None, None);
+                        let sx = (1.0 - card_t / 0.48).max(0.06) * 0.84;
+                        draw_fanned_card(canvas, atlas, None, x, cy - 6.0, 0.0, sx, 0.84, 8.0, false, false, None, None);
                     } else {
-                        let sx = (((card_t - 0.48) / 0.52).min(1.0) * 0.86).max(0.08);
+                        let sx = (((card_t - 0.48) / 0.52).min(1.0) * 0.84).max(0.08);
                         let valid = card.is_valid_for(view.target_rank);
                         let glint = if card_t < 0.72 { Some((card_t - 0.48) / 0.24) } else { None };
                         draw_fanned_card(
@@ -956,16 +978,27 @@ fn render_center_arena(
                             atlas,
                             Some(card),
                             x,
-                            cy,
+                            cy - 6.0,
                             0.0,
                             sx,
-                            0.86,
+                            0.84,
                             10.0,
                             false,
                             false,
                             Some(valid),
                             glint,
                         );
+                        // Instant truth / lie tag below each revealed card
+                        if card_t >= 0.78 {
+                            let tag_r = Rect::new(x as i32 - 22, (cy + 58.0) as i32, 44, 18);
+                            let (t_bg, t_bd, t_col, t_lbl) = if valid {
+                                (pal::SAGE_DARK, pal::SAGE_HI, pal::SAGE_HI, "真牌")
+                            } else {
+                                (pal::CRIMSON_DARK, pal::CRIMSON_HI, pal::CRIMSON_HI, "假牌")
+                            };
+                            canvas.draw_rounded_rect(tag_r, 9.0, t_bg, 240, Some((t_bd, 210)), None);
+                            font.draw_centered(canvas, tag_r.x + tag_r.w / 2, tag_r.y + 3, t_lbl, 11, true, t_col, false);
+                        }
                     }
                 }
 
@@ -974,10 +1007,10 @@ fn render_center_arena(
                 } else {
                     (format!("全为真牌 · {} 质疑失败", truncate_chars(&rev.victim_name, 8)), pal::SAGE_DARK, pal::SAGE_HI)
                 };
-                let pw = (font.measure(&verdict, 14, true) + 38).min(380);
-                let pr = Rect::new(cx as i32 - pw / 2, 314, pw, 32);
-                canvas.draw_glass_panel(pr, 16.0, bg, 235, Some(bd));
-                font.draw_centered(canvas, cx as i32, pr.y + 8, &verdict, 14, true, pal::WHITE, false);
+                let pw = (font.measure(&verdict, 13, true) + 36).min(380);
+                let pr = Rect::new(cx as i32 - pw / 2, 308, pw, 28);
+                canvas.draw_glass_panel(pr, 14.0, bg, 238, Some(bd));
+                font.draw_centered(canvas, cx as i32, pr.y + 7, &verdict, 13, true, pal::WHITE, false);
             }
         }
         LiarsStage::Revolver | LiarsStage::ShotResult => {
@@ -1010,14 +1043,39 @@ fn render_center_arena(
             draw_sculpted_revolver(
                 canvas,
                 cx,
-                cy - 4.0,
-                54.0,
+                cy - 8.0,
+                48.0,
                 max_ch,
                 fired,
                 app.revolver_angle,
                 lethal_flash,
-                tension.max(0.35),
+                tension.max(0.38),
             );
+
+            // Show live Russian roulette odds directly on the right wing during Revolver stage!
+            let remaining = max_ch.saturating_sub(fired).max(1);
+            let lethal_pct = (100u32 + (remaining as u32 / 2)) / remaining as u32;
+            let gun_mode_str = if view.gun_rule == GunRule::SharedTable { "桌面共枪" } else { "个人左轮" };
+            let odds_r = Rect::new(530, 200, 128, 74);
+            canvas.draw_glass_panel(
+                odds_r,
+                14.0,
+                pal::GLASS_DARK,
+                195,
+                Some(if lethal_pct >= 50 { pal::CRIMSON_HI } else { pal::GOLD_DIM }),
+            );
+            font.draw_centered(canvas, 594, 210, gun_mode_str, 11, false, pal::TEXT_DIM, false);
+            font.draw_centered(
+                canvas,
+                594,
+                228,
+                &format!("{}%", lethal_pct),
+                22,
+                true,
+                if lethal_pct >= 50 { pal::CRIMSON_HI } else { pal::AMBER },
+                false,
+            );
+            font.draw_centered(canvas, 594, 255, "本发致命率", 11, false, pal::TEXT_SUB, false);
 
             if view.stage == LiarsStage::Revolver {
                 let is_me = victim_id == app.config.device_id;
@@ -1026,7 +1084,7 @@ fn render_center_arena(
                         app,
                         canvas,
                         font,
-                        Rect::new(cx as i32 - 104, 304, 208, 42),
+                        Rect::new(cx as i32 - 108, 294, 216, 40),
                         14.0,
                         &format!("扣动扳机 ({}/{})", fired + 1, max_ch),
                         15,
@@ -1041,7 +1099,7 @@ fn render_center_arena(
                         fired + 1,
                         max_ch
                     );
-                    font.draw_centered(canvas, cx as i32, 316, &msg, 15, true, pal::AMBER, false);
+                    font.draw_centered(canvas, cx as i32, 306, &msg, 15, true, pal::AMBER, false);
                 }
             } else if let Some(shot) = &view.shot_outcome {
                 let (msg, col) = if shot.was_lethal {
@@ -1049,7 +1107,7 @@ fn render_center_arena(
                 } else {
                     (format!("咔哒… 空枪，{} 逃过一劫", truncate_chars(&shot.victim_name, 8)), pal::SAGE_HI)
                 };
-                font.draw_centered(canvas, cx as i32, 316, &msg, 16, true, col, false);
+                font.draw_centered(canvas, cx as i32, 306, &msg, 16, true, col, false);
             }
         }
         LiarsStage::MatchOver => {
@@ -1114,21 +1172,24 @@ fn render_my_fanned_hand(
     me: &LiarsPlayerView,
     view: &LiarsDeckView,
 ) {
-    // Left Sleek Obsidian Player Crest (x: 20..=154, y: 382..=520)
-    let crest = Rect::new(20, 382, 134, 138);
+    // Left Sleek Obsidian Player Crest (x: 20..=154, y: 374..=520)
+    let crest = Rect::new(20, 374, 134, 146);
     let my_turn = app.is_my_turn();
+    if my_turn {
+        canvas.draw_radial_glow(crest.x + crest.w / 2, crest.y + crest.h / 2, 92, pal::GOLD, 30);
+    }
     canvas.draw_glass_panel(
         crest,
         18.0,
-        if my_turn { 0x221E24 } else { pal::GLASS_DARK },
-        220,
+        if my_turn { 0x241F26 } else { pal::GLASS_DARK },
+        226,
         if my_turn { Some(pal::GOLD) } else { None },
     );
     draw_avatar_medallion(
         canvas,
         crest.x + crest.w / 2,
-        crest.y + 42,
-        52,
+        crest.y + 38,
+        50,
         me.avatar,
         if my_turn { Some(pal::AMBER) } else { None },
         !me.alive,
@@ -1136,7 +1197,7 @@ fn render_my_fanned_hand(
     font.draw_centered(
         canvas,
         crest.x + crest.w / 2,
-        crest.y + 78,
+        crest.y + 72,
         &truncate_chars(&me.name, 7),
         15,
         true,
@@ -1149,7 +1210,7 @@ fn render_my_fanned_hand(
         draw_chamber_dots(
             canvas,
             crest.x + (crest.w - pips_w) / 2,
-            crest.y + 114,
+            crest.y + 102,
             me.shots_fired,
             me.max_chambers,
             !me.alive,
@@ -1158,16 +1219,22 @@ fn render_my_fanned_hand(
         let sub = if me.shots_fired > 0 {
             format!("已躲 {} 枪", me.shots_fired)
         } else {
-            "桌面共枪模式".to_string()
+            "共枪待命".to_string()
         };
-        font.draw_centered(canvas, crest.x + crest.w / 2, crest.y + 106, &sub, 12, false, pal::TEXT_DIM, false);
+        font.draw_centered(canvas, crest.x + crest.w / 2, crest.y + 96, &sub, 12, false, pal::TEXT_SUB, false);
+    }
+
+    if my_turn && me.alive {
+        let pill = Rect::new(crest.x + 26, crest.y + 118, 82, 20);
+        canvas.draw_rounded_rect(pill, 10.0, 0x3A2E1B, 235, Some((pal::GOLD, 215)), None);
+        font.draw_centered(canvas, pill.x + pill.w / 2, pill.y + 4, "你的回合", 11, true, pal::AMBER, false);
     }
 
     if let Some(em) = app.emotes.iter().find(|e| e.device_id == me.device_id) {
         draw_emote_pill(canvas, font, crest.x + crest.w / 2, crest.y + 12, &em.text);
     }
 
-    // Fanned 3D Playing Cards (x: 168..=680, y: 374..=528)
+    // Fanned 3D Playing Cards (x: 168..=680, y: 360..=526 — ZERO bottom clipping!)
     let is_my_play_turn = view.stage == LiarsStage::Playing
         && view.turn_player_id.as_deref() == Some(me.device_id.as_str())
         && me.alive;
@@ -1184,8 +1251,8 @@ fn render_my_fanned_hand(
 
     let n = hand.len();
     let fan_cx = 424.0f32;
-    let base_y = 456.0f32;
-    let spacing = if n >= 5 { 92.0 } else { 102.0 };
+    let base_y = 446.0f32;
+    let spacing = if n >= 5 { 88.0 } else { 98.0 };
     let mid = (n as f32 - 1.0) * 0.5;
 
     // First pass: detect hovered card from right-to-left (topmost in fan overlap!)
@@ -1193,7 +1260,7 @@ fn render_my_fanned_hand(
         for idx in (0..n).rev() {
             let rel = idx as f32 - mid;
             let cx = fan_cx + rel * spacing + app.card_spread[idx];
-            let cy = base_y + rel.abs() * 5.0 - app.card_lift[idx];
+            let cy = base_y + rel.abs() * 4.0 - app.card_lift[idx];
             let hit = Rect::new((cx - CARD_W as f32 * 0.48) as i32, (cy - CARD_H as f32 * 0.5) as i32, (CARD_W as f32 * 0.96) as i32, CARD_H as i32);
             if hit.contains(app.mouse_x, app.mouse_y) {
                 app.hovered_card = Some(idx);
@@ -1220,10 +1287,10 @@ fn render_my_fanned_hand(
         let spread = app.card_spread[idx];
 
         let cx = fan_cx + rel * spacing + spread;
-        let cy = base_y + rel.abs() * 5.0 - lift;
+        let cy = base_y + rel.abs() * 4.0 - lift;
         // Cards straighten toward 0° smoothly as they lift!
         let lift_ratio = (lift / 24.0).clamp(0.0, 1.0);
-        let angle = rel * 0.068 * (1.0 - lift_ratio * 0.85);
+        let angle = rel * 0.056 * (1.0 - lift_ratio * 0.85);
         let scale = 0.94 + if hovered { 0.08 } else if selected { 0.05 } else { 0.0 };
         let glint = if selected && app.glint_t > 0.0 {
             Some(1.0 - app.glint_t)
@@ -1366,7 +1433,8 @@ fn render_right_action_deck(
     );
 }
 
-/// Translucent Smoked-Glass Chronicle Feed with auto-wrap & graceful top fade!
+/// Translucent Smoked-Glass Chronicle Feed with geometric status markers, hanging indent & top fade!
+/// Zero missing-glyph tofu boxes: uses anti-aliased SDF dots/diamonds instead of fragile Unicode symbols.
 fn render_floating_chronicle(
     app: &mut AppState,
     canvas: &mut Canvas,
@@ -1375,26 +1443,26 @@ fn render_floating_chronicle(
     title: &str,
     entries: &[LogEntry],
 ) {
-    canvas.draw_glass_panel(r, 18.0, pal::GLASS_DARK, 210, None);
+    canvas.draw_glass_panel(r, 18.0, pal::GLASS_DARK, 214, None);
     font.draw(canvas, r.x + 16, r.y + 12, title, 13, true, pal::TEXT_SUB);
     canvas.fill_rect_alpha(r.x + 14, r.y + 34, r.w - 28, 1, pal::GLASS_RIM, 120);
 
-    let inner_w = r.w - 34;
-    let mut wrapped: Vec<(u32, String)> = Vec::new();
+    // (dot_color, text_color, is_first_line, is_diamond_marker, line_text)
+    let inner_w = r.w - 40;
+    let mut wrapped: Vec<(u32, u32, bool, bool, String)> = Vec::new();
     for entry in entries {
-        let (prefix, col) = match entry.kind {
-            LogKind::System => ("· ", pal::COBALT),
-            LogKind::Play => ("▸ ", pal::TEXT),
-            LogKind::Challenge => ("! ", pal::AMBER),
-            LogKind::VerdictGood => ("✓ ", pal::SAGE_HI),
-            LogKind::VerdictBad => ("× ", pal::CRIMSON_HI),
-            LogKind::ShotSafe => ("· ", pal::SAGE_HI),
-            LogKind::ShotLethal => ("× ", pal::CRIMSON_HI),
-            LogKind::Win => ("★ ", pal::AMBER),
+        let (dot_col, text_col, diamond) = match entry.kind {
+            LogKind::System => (pal::TEXT_DIM, pal::TEXT_SUB, false),
+            LogKind::Play => (pal::GOLD, pal::TEXT, true),
+            LogKind::Challenge => (pal::AMBER, pal::AMBER, true),
+            LogKind::VerdictGood => (pal::SAGE_HI, pal::SAGE_HI, false),
+            LogKind::VerdictBad => (pal::CRIMSON_HI, pal::CRIMSON_HI, true),
+            LogKind::ShotSafe => (pal::SAGE_HI, pal::SAGE_HI, false),
+            LogKind::ShotLethal => (pal::CRIMSON_HI, pal::CRIMSON_HI, true),
+            LogKind::Win => (pal::AMBER, pal::AMBER, true),
         };
-        let full = format!("{prefix}{}", entry.text);
-        for line in font.wrap_lines(&full, 12, false, inner_w) {
-            wrapped.push((col, line));
+        for (li, line) in font.wrap_lines(&entry.text, 12, false, inner_w).into_iter().enumerate() {
+            wrapped.push((dot_col, text_col, li == 0, diamond, line));
         }
     }
 
@@ -1412,15 +1480,24 @@ fn render_floating_chronicle(
         let end = wrapped.len().saturating_sub(app.log_scroll);
         let start = end.saturating_sub(visible_rows);
         let slice = &wrapped[start..end];
-        for (row_idx, (col, text)) in slice.iter().enumerate() {
+        for (row_idx, (dot_col, text_col, is_first, diamond, text)) in slice.iter().enumerate() {
             let is_recent = app.log_scroll == 0 && (start + row_idx + 2 >= wrapped.len());
-            // Soft top-edge atmospheric fade for oldest visible row when scrolling
-            let alpha = if row_idx == 0 && start > 0 { 135 } else if is_recent { 255 } else { 185 };
-            let draw_col = if is_recent { *col } else { pal::TEXT_SUB };
+            let alpha = if row_idx == 0 && start > 0 { 135 } else if is_recent { 255 } else { 195 };
+            let ly = content_top + row_idx as i32 * line_h;
+            if *is_first {
+                let dx = (r.x + 17) as f32;
+                let dy = (ly + 7) as f32;
+                if *diamond {
+                    canvas.draw_aa_diamond(dx, dy, 3.0, 3.0, *dot_col, alpha);
+                } else {
+                    canvas.draw_aa_circle(dx, dy, 2.4, *dot_col, alpha);
+                }
+            }
+            let draw_col = if is_recent { *text_col } else { pal::TEXT_SUB };
             font.draw_alpha(
                 canvas,
-                r.x + 14,
-                content_top + row_idx as i32 * line_h,
+                r.x + 27,
+                ly,
                 text,
                 12,
                 false,
@@ -1540,10 +1617,20 @@ fn render_leaderboard_modal(app: &mut AppState, canvas: &mut Canvas, font: &UiFo
         UiAction::ToggleLeaderboard,
     );
 
-    let hy = m.y + 68;
-    font.draw(canvas, m.x + 32, hy, "排名 / 玩家", 12, false, pal::TEXT_DIM);
-    font.draw(canvas, m.x + 360, hy, "胜场 / 胜率", 12, false, pal::TEXT_DIM);
-    font.draw(canvas, m.x + 540, hy, "骗人   抓谎   冤种   躲枪", 12, false, pal::TEXT_DIM);
+    // Exact optical column coordinates so headers & values align to the pixel!
+    let col_win = m.x + 336;
+    let col_bluff = m.x + 538;
+    let col_catch = m.x + 602;
+    let col_false = m.x + 666;
+    let col_dodge = m.x + 730;
+
+    let hy = m.y + 70;
+    font.draw(canvas, m.x + 34, hy, "排名 / 玩家", 12, false, pal::TEXT_DIM);
+    font.draw(canvas, col_win, hy, "胜场 / 胜率", 12, false, pal::TEXT_DIM);
+    font.draw_centered(canvas, col_bluff, hy, "骗人", 12, false, pal::TEXT_DIM, false);
+    font.draw_centered(canvas, col_catch, hy, "抓谎", 12, false, pal::TEXT_DIM, false);
+    font.draw_centered(canvas, col_false, hy, "冤种", 12, false, pal::TEXT_DIM, false);
+    font.draw_centered(canvas, col_dodge, hy, "躲枪", 12, false, pal::TEXT_DIM, false);
     canvas.fill_rect_alpha(m.x + 28, hy + 22, m.w - 56, 1, pal::GLASS_RIM, 140);
 
     let entries = app
@@ -1563,56 +1650,73 @@ fn render_leaderboard_modal(app: &mut AppState, canvas: &mut Canvas, font: &UiFo
         let is_me = entry.device_id == app.config.device_id;
         canvas.draw_rounded_rect(
             row,
-            12.0,
-            if is_me { 0x221E26 } else { pal::GLASS_MID },
-            210,
-            Some((if is_me { pal::GOLD } else { pal::GLASS_RIM }, 180)),
-            None,
+            13.0,
+            if is_me { 0x241F27 } else { pal::GLASS_MID },
+            218,
+            Some((if is_me { pal::GOLD } else { pal::GLASS_RIM }, 185)),
+            Some((pal::WHITE, if is_me { 55 } else { 22 })),
         );
+
+        // Metallic rank badge pill (#1 Gold / #2 Silver / #3 Bronze)
+        let (rk_bg, rk_col) = match i {
+            0 => (0x3F3118, pal::AMBER),
+            1 => (0x2A2D36, 0xD4DCE8),
+            2 => (0x33221A, 0xD69C72),
+            _ => (pal::GLASS_HI, pal::TEXT_SUB),
+        };
+        let rk_r = Rect::new(row.x + 12, row.y + 12, 34, 24);
+        canvas.draw_rounded_rect(rk_r, 8.0, rk_bg, 235, Some((rk_col, 130)), None);
+        font.draw_centered(canvas, rk_r.x + rk_r.w / 2, rk_r.y + 5, &format!("#{}", i + 1), 13, true, rk_col, false);
+
+        draw_avatar_medallion(canvas, row.x + 74, row.y + 24, 34, entry.avatar, None, false);
         font.draw(
             canvas,
-            row.x + 16,
-            row.y + 15,
-            &format!("#{}", i + 1),
+            row.x + 104,
+            row.y + 10,
+            &truncate_chars(&entry.name, 9),
             15,
-            true,
-            if i == 0 { pal::AMBER } else { pal::TEXT_SUB },
-        );
-        draw_avatar_medallion(canvas, row.x + 68, row.y + 24, 34, entry.avatar, None, false);
-        font.draw(
-            canvas,
-            row.x + 98,
-            row.y + 15,
-            &format!("{}  [{}]", truncate_chars(&entry.name, 8), entry.title),
-            14,
             true,
             if is_me { pal::AMBER } else { pal::TEXT },
         );
+        font.draw(canvas, row.x + 104, row.y + 29, &entry.title, 11, false, pal::TEXT_DIM);
+
+        // Win rate + sleek thin progress bar
+        let wr = entry.stats.win_rate_pct();
         font.draw(
             canvas,
-            m.x + 360,
-            row.y + 15,
-            &format!("{} 胜 / {} 局 ({}%)", entry.stats.wins, entry.stats.games_played, entry.stats.win_rate_pct()),
-            14,
+            col_win,
+            row.y + 10,
+            &format!("{} 胜 / {} 局 ({}%)", entry.stats.wins, entry.stats.games_played, wr),
+            13,
             true,
             pal::SAGE_HI,
         );
-        font.draw(
-            canvas,
-            m.x + 544,
-            row.y + 15,
-            &format!(
-                "{:<5} {:<5} {:<5} {}",
-                entry.stats.bluffs_survived,
-                entry.stats.liars_caught,
-                entry.stats.false_challenges,
-                entry.stats.shots_survived
-            ),
-            14,
-            false,
-            pal::TEXT_SUB,
-        );
+        let bar_bg = Rect::new(col_win, row.y + 32, 136, 5);
+        canvas.draw_rounded_rect(bar_bg, 2.5, 0x1A2120, 220, None, None);
+        let fill_w = ((136 * wr.min(100) as i32) / 100).max(if wr > 0 { 6 } else { 0 });
+        if fill_w > 0 {
+            canvas.draw_rounded_rect(Rect::new(bar_bg.x, bar_bg.y, fill_w, 5), 2.5, pal::SAGE, 240, None, None);
+        }
+
+        // Crisp centered numeric stat columns
+        font.draw_centered(canvas, col_bluff, row.y + 16, &entry.stats.bluffs_survived.to_string(), 14, true, pal::TEXT, false);
+        font.draw_centered(canvas, col_catch, row.y + 16, &entry.stats.liars_caught.to_string(), 14, true, pal::AMBER, false);
+        font.draw_centered(canvas, col_false, row.y + 16, &entry.stats.false_challenges.to_string(), 14, false, pal::CRIMSON_HI, false);
+        font.draw_centered(canvas, col_dodge, row.y + 16, &entry.stats.shots_survived.to_string(), 14, false, pal::SAGE_HI, false);
     }
+
+    // Subtle footer rule explaining persistence
+    canvas.fill_rect_alpha(m.x + 28, m.y + m.h - 42, m.w - 56, 1, pal::GLASS_RIM, 100);
+    font.draw_centered(
+        canvas,
+        LOGICAL_W as i32 / 2,
+        m.y + m.h - 28,
+        "战绩由服务端按设备长期累计 · 称号随胜率与风格实时解锁",
+        12,
+        false,
+        pal::TEXT_DIM,
+        false,
+    );
 }
 
 fn draw_emote_pill(canvas: &mut Canvas, font: &UiFont, cx: i32, y: i32, text: &str) {

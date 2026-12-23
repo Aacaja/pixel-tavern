@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 FROM rust:1.85-alpine AS builder
 RUN apk add --no-cache musl-dev
 WORKDIR /app

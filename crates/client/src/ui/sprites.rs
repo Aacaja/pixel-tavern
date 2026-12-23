@@ -3,8 +3,8 @@ use protocol::CardRank;
 use crate::ui::canvas::{mix_color, pal, Canvas, Rect};
 use crate::ui::font::UiFont;
 
-pub const CARD_W: usize = 104;
-pub const CARD_H: usize = 146;
+pub const CARD_W: usize = 100;
+pub const CARD_H: usize = 140;
 
 /// Pre-rendered high-craft 104x146 RGBA playing card textures (rendered once at startup!).
 /// Allows silky-smooth rotated poker fans, spring hover scaling, and 3D flip squish at ~0% CPU!
@@ -176,14 +176,25 @@ pub fn draw_sculpted_revolver(
     }
 
     // Outer metallic chamfered rings
-    canvas.draw_aa_ring(cx, cy, radius - 0.8, 1.5, 0x0C0E13, 230);
-    canvas.draw_aa_ring(cx - 0.5, cy - 0.5, radius - 2.6, 1.2, 0x8F9BB3, 95);
-    canvas.draw_aa_ring(cx, cy, radius * 0.84, 1.0, 0x161A22, 140);
+    canvas.draw_aa_ring(cx, cy, radius - 0.8, 1.5, 0x0A0C11, 240);
+    canvas.draw_aa_ring(cx - 0.5, cy - 0.5, radius - 2.6, 1.2, 0x99A6BF, 115);
+    canvas.draw_aa_ring(cx, cy, radius * 0.84, 1.0, 0x151921, 160);
+
+    // Machined revolver cylinder flutes (authentic concave scallops between chambers!)
+    let n = chambers.max(4) as usize;
+    let flute_r = radius * 0.145;
+    for i in 0..n {
+        let theta = angle_rad + (i as f32 + 0.5) * std::f32::consts::TAU / (n as f32)
+            - std::f32::consts::FRAC_PI_2;
+        let fx = cx + theta.cos() * (radius * 0.94);
+        let fy = cy + theta.sin() * (radius * 0.94);
+        canvas.draw_aa_circle(fx, fy, flute_r, 0x0E1016, 175);
+        canvas.draw_aa_ring(fx, fy, flute_r, 0.9, 0x5A657A, 75);
+    }
 
     // Individual rotating chambers
-    let n = chambers.max(4) as usize;
-    let ring_r = radius * 0.56;
-    let hole_r = (radius * 0.21).max(4.5);
+    let ring_r = radius * 0.55;
+    let hole_r = (radius * 0.215).max(4.5);
     for i in 0..n {
         let theta = angle_rad + (i as f32) * std::f32::consts::TAU / (n as f32)
             - std::f32::consts::FRAC_PI_2;
@@ -191,8 +202,8 @@ pub fn draw_sculpted_revolver(
         let hy = cy + theta.sin() * ring_r;
 
         // Chamfered steel recess
-        canvas.draw_aa_circle(hx + 0.8, hy + 0.8, hole_r + 1.4, 0x7A879E, 70);
-        canvas.draw_aa_circle(hx, hy, hole_r + 1.0, 0x0D1016, 245);
+        canvas.draw_aa_circle(hx + 0.8, hy + 0.8, hole_r + 1.4, 0x7A879E, 75);
+        canvas.draw_aa_circle(hx, hy, hole_r + 1.0, 0x0B0E14, 248);
 
         if (i as u8) < fired {
             if lethal_flash && i as u8 == fired - 1 {
@@ -201,31 +212,44 @@ pub fn draw_sculpted_revolver(
                 canvas.draw_aa_circle(hx, hy, hole_r * 0.55, pal::AMBER, 255);
                 canvas.draw_aa_circle(hx, hy, hole_r * 0.25, pal::WHITE, 255);
             } else {
-                // Hollow scorched empty chamber
-                canvas.draw_aa_circle(hx, hy, hole_r - 1.2, 0x171B24, 255);
-                canvas.draw_aa_ring(hx, hy, hole_r - 1.5, 1.0, 0x2F3645, 160);
+                // Hollow scorched empty chamber with subtle carbon soot rim
+                canvas.draw_aa_circle(hx, hy, hole_r - 0.8, 0x13161E, 255);
+                canvas.draw_aa_circle(hx + 0.6, hy + 0.6, hole_r * 0.58, 0x090B0F, 240);
+                canvas.draw_aa_ring(hx, hy, hole_r - 1.3, 1.0, 0x353D4F, 165);
             }
         } else {
             // Unfired brass cartridge base with machined primer & specular catch!
-            canvas.draw_aa_circle(hx, hy, hole_r - 0.8, pal::GOLD_DIM, 255);
-            canvas.draw_aa_circle(hx - 0.6, hy - 0.6, hole_r - 1.8, pal::GOLD, 255);
-            canvas.draw_aa_circle(hx, hy, hole_r * 0.42, 0x9C7534, 255);
-            canvas.draw_aa_circle(hx - 1.4, hy - 1.4, (hole_r * 0.22).max(1.2), pal::WHITE, 210);
+            canvas.draw_aa_circle(hx, hy, hole_r - 0.6, 0x8F6B2E, 255);
+            canvas.draw_aa_circle(hx - 0.5, hy - 0.5, hole_r - 1.6, pal::GOLD, 255);
+            canvas.draw_aa_ring(hx, hy, hole_r * 0.52, 0.9, 0x6E501F, 185);
+            canvas.draw_aa_circle(hx, hy, hole_r * 0.36, 0xC49B4E, 255);
+            canvas.draw_aa_circle(hx - 1.3, hy - 1.3, (hole_r * 0.20).max(1.2), pal::WHITE, 225);
         }
     }
 
-    // Center brushed steel axle bolt
-    let pin_r = (radius * 0.17).max(4.0);
-    canvas.draw_aa_circle(cx, cy, pin_r + 1.5, 0x0C0F14, 240);
-    canvas.draw_aa_circle(cx - 0.5, cy - 0.5, pin_r, 0x768299, 255);
-    canvas.draw_aa_circle(cx - 1.5, cy - 1.5, pin_r * 0.42, 0xC8D2E3, 210);
+    // Center brushed steel ratchet ejector star & axle bolt
+    let pin_r = (radius * 0.18).max(4.2);
+    canvas.draw_aa_circle(cx, cy, pin_r + 1.8, 0x0A0D12, 245);
+    for i in 0..n {
+        let theta = angle_rad + (i as f32) * std::f32::consts::TAU / (n as f32) - std::f32::consts::FRAC_PI_2;
+        canvas.draw_aa_line(
+            cx,
+            cy,
+            cx + theta.cos() * (pin_r + 1.2),
+            cy + theta.sin() * (pin_r + 1.2),
+            1.4,
+            0x9AA8BF,
+            150,
+        );
+    }
+    canvas.draw_aa_circle(cx - 0.4, cy - 0.4, pin_r * 0.85, 0x727E94, 255);
+    canvas.draw_aa_circle(cx - 1.3, cy - 1.3, pin_r * 0.36, 0xDCE4F2, 225);
 
-    // Top crimson firing hammer sight needle (at 12 o'clock)
+    // Top crimson & brass firing hammer sight pointer (at 12 o'clock)
     if radius >= 26.0 {
-        let ny = cy - radius - 10.0;
-        let r = Rect::new((cx - 5.0) as i32, ny as i32, 10, 8);
-        canvas.draw_rounded_rect(r, 3.0, pal::CRIMSON_HI, 255, Some((pal::AMBER, 170)), None);
-        canvas.draw_aa_circle(cx, cy - radius - 1.0, 2.5, pal::AMBER, 240);
+        let tip_y = cy - radius - 1.5;
+        canvas.draw_aa_triangle(cx, tip_y, cx - 5.5, tip_y - 8.5, cx + 5.5, tip_y - 8.5, pal::CRIMSON_HI, 255);
+        canvas.draw_aa_line(cx - 4.5, tip_y - 8.0, cx + 4.5, tip_y - 8.0, 1.3, pal::AMBER, 210);
     }
 }
 
@@ -450,13 +474,13 @@ pub fn draw_avatar_sprite(canvas: &mut Canvas, x: i32, y: i32, avatar_id: u8, sc
     }
 }
 
-/// Miniature translucent fanned card indicators for opponent seats.
+/// Miniature crisp parchment-and-oxblood fanned card indicators for opponent seats.
 pub fn draw_mini_cards(canvas: &mut Canvas, x: i32, y: i32, count: u8) {
     let n = count.min(5) as i32;
     for i in 0..n {
-        let r = Rect::new(x + i * 9, y, 8, 12);
-        canvas.draw_rounded_rect(r, 2.0, 0x36181F, 240, Some((pal::GOLD_DIM, 200)), None);
-        canvas.set_px(r.x + 4, r.y + 6, pal::GOLD);
+        let r = Rect::new(x + i * 10, y, 9, 13);
+        canvas.draw_rounded_rect(r, 2.2, 0x4A1D26, 250, Some((pal::GOLD, 215)), Some((pal::AMBER, 95)));
+        canvas.draw_aa_diamond((r.x + 4) as f32 + 0.5, (r.y + 6) as f32 + 0.5, 2.0, 2.4, pal::AMBER, 210);
     }
 }
 
@@ -535,9 +559,14 @@ fn render_card_face_tex(rank: CardRank, font: &UiFont) -> Vec<u32> {
     let bw = font.measure(label, 16, true);
     font.draw(&mut c, CARD_W as i32 - 12 - bw, CARD_H as i32 - 28, label, 16, true, accent);
 
-    // Subtle circular medallion halo behind center emblem
-    c.draw_aa_circle(cx, cy, 29.0, pal::IVORY_SHADE, 120);
-    c.draw_aa_ring(cx, cy, 29.0, 1.2, pal::IVORY_DARK, 180);
+    // Subtle double-ring tarot rosette halo behind center emblem
+    c.draw_aa_circle(cx, cy, 29.0, pal::IVORY_SHADE, 125);
+    c.draw_aa_ring(cx, cy, 29.5, 1.1, pal::GOLD_DIM, 165);
+    c.draw_aa_ring(cx, cy, 25.5, 0.9, pal::IVORY_DARK, 155);
+    for a_i in 0..4 {
+        let a = a_i as f32 * std::f32::consts::FRAC_PI_2;
+        c.draw_aa_diamond(cx + a.cos() * 29.5, cy + a.sin() * 29.5, 2.2, 2.2, pal::GOLD_DIM, 180);
+    }
 
     match rank {
         CardRank::Queen => draw_sculpted_queen_emblem(&mut c, cx, cy),
@@ -570,9 +599,9 @@ fn render_card_back_tex() -> Vec<u32> {
                 continue;
             }
             alpha_mask[py * CARD_W + px] = (cov * 255.0) as u8;
-            let base = mix_color(0x2B1318, 0x160A0E, t);
-            let weave = if (px + py) % 8 == 0 || (px as i32 - py as i32).rem_euclid(8) == 0 {
-                0x3D1B22
+            let base = mix_color(0x31141B, 0x16090D, t);
+            let weave = if (px + py) % 9 == 0 || (px as i32 - py as i32).rem_euclid(9) == 0 {
+                0x441E27
             } else {
                 base
             };
@@ -585,7 +614,7 @@ fn render_card_back_tex() -> Vec<u32> {
         6.0,
         0,
         0,
-        Some((pal::GOLD_DIM, 220)),
+        Some((pal::GOLD, 215)),
         None,
     );
     c.draw_rounded_rect(
@@ -593,7 +622,7 @@ fn render_card_back_tex() -> Vec<u32> {
         4.0,
         0,
         0,
-        Some((pal::GOLD, 120)),
+        Some((pal::GOLD_DIM, 165)),
         None,
     );
     c.draw_rounded_rect(
@@ -602,129 +631,154 @@ fn render_card_back_tex() -> Vec<u32> {
         0,
         0,
         Some((0x0B080B, 240)),
-        Some((pal::AMBER, 95)),
+        Some((pal::AMBER, 110)),
     );
 
-    // Geometric occult compass diamond at center
+    // Ornate golden tarot compass & all-seeing eye medallion
     let cx = hw;
     let cy = hh;
-    c.draw_aa_ring(cx, cy, 22.0, 1.4, pal::GOLD, 190);
-    c.draw_aa_ring(cx, cy, 15.0, 1.0, pal::GOLD_DIM, 180);
-    for d in -14..=14i32 {
-        let span = 14 - d.abs();
-        c.fill_rect(cx as i32 - span, cy as i32 + d, span * 2 + 1, 1, pal::CRIMSON_DARK);
+    c.draw_aa_ring(cx, cy, 23.0, 1.3, pal::GOLD, 200);
+    c.draw_aa_ring(cx, cy, 17.0, 0.9, pal::GOLD_DIM, 180);
+    c.draw_aa_line(cx, cy - 30.0, cx, cy + 30.0, 1.1, pal::GOLD_DIM, 175);
+    c.draw_aa_line(cx - 24.0, cy, cx + 24.0, cy, 1.1, pal::GOLD_DIM, 175);
+    c.draw_aa_diamond(cx, cy, 14.0, 19.0, pal::CRIMSON_DARK, 245);
+    c.draw_aa_diamond(cx, cy, 11.5, 15.5, pal::GOLD, 235);
+    c.draw_aa_diamond(cx, cy, 8.5, 11.5, 0x240D12, 250);
+    c.draw_aa_circle(cx, cy, 5.2, pal::CRIMSON_HI, 255);
+    c.draw_aa_circle(cx, cy, 2.4, pal::AMBER, 255);
+    c.draw_aa_circle(cx - 1.0, cy - 1.0, 1.0, pal::WHITE, 220);
+
+    // Corner filigree diamonds
+    for (kx, ky) in [(16.0, 16.0), (CARD_W as f32 - 16.0, 16.0), (16.0, CARD_H as f32 - 16.0), (CARD_W as f32 - 16.0, CARD_H as f32 - 16.0)] {
+        c.draw_aa_diamond(kx, ky, 2.5, 2.5, pal::GOLD, 195);
     }
-    for d in -9..=9i32 {
-        let span = 9 - d.abs();
-        c.fill_rect(cx as i32 - span, cy as i32 + d, span * 2 + 1, 1, pal::GOLD);
-    }
-    c.draw_aa_circle(cx, cy, 5.0, pal::CRIMSON, 255);
-    c.draw_aa_circle(cx, cy, 2.2, pal::AMBER, 255);
 
     pack_argb(&c.pixels, &alpha_mask)
 }
 
+/// True anti-aliased SDF Gothic Queen Diadem (amethyst spires, pearl tips, engraved gold band).
 fn draw_sculpted_queen_emblem(c: &mut Canvas, cx: f32, cy: f32) {
-    // Rich 3-spire royal crown with plum velvet & gold jewels
-    let bx = cx as i32;
-    let by = cy as i32;
-    // Crown base band
-    c.draw_rounded_rect(Rect::new(bx - 18, by + 6, 36, 9), 3.0, pal::GOLD, 255, Some((pal::INK, 230)), Some((pal::AMBER, 180)));
-    // 3 sculpted spires
-    for (sx, top_y, hw) in [(-14, -14, 6), (0, -20, 8), (14, -14, 6)] {
-        for dy in top_y..=6 {
-            let t = (dy - top_y) as f32 / (6 - top_y) as f32;
-            let span = (1.5 + t * hw as f32) as i32;
-            c.fill_rect(bx + sx - span, by + dy, span * 2 + 1, 1, pal::PLUM);
-            c.set_px(bx + sx - span, by + dy, pal::INK);
-            c.set_px(bx + sx + span, by + dy, pal::INK);
-        }
-        c.draw_aa_circle((bx + sx) as f32, (by + top_y) as f32, 3.2, pal::INK, 240);
-        c.draw_aa_circle((bx + sx) as f32, (by + top_y) as f32, 2.2, pal::AMBER, 255);
+    // 3 sleek anti-aliased Gothic spires with dark ink stroke + rich plum velvet fill
+    let spires = [
+        (cx - 18.0, cy + 7.0, cx - 15.0, cy - 14.0, cx - 5.0, cy + 5.0),
+        (cx - 9.0, cy + 6.0, cx, cy - 21.0, cx + 9.0, cy + 6.0),
+        (cx + 5.0, cy + 5.0, cx + 15.0, cy - 14.0, cx + 18.0, cy + 7.0),
+    ];
+    for &(ax, ay, bx, by, dx, dy) in &spires {
+        c.draw_aa_triangle(ax, ay, bx, by, dx, dy, pal::PLUM, 255);
+        c.draw_aa_line(ax, ay, bx, by, 1.6, pal::INK, 235);
+        c.draw_aa_line(bx, by, dx, dy, 1.6, pal::INK, 235);
     }
-    // Center crimson & gold brooch
-    c.draw_aa_circle(cx, cy + 1.0, 5.2, pal::INK, 230);
-    c.draw_aa_circle(cx, cy + 1.0, 3.8, pal::GOLD, 255);
-    c.draw_aa_circle(cx, cy + 1.0, 2.0, pal::PLUM, 255);
+    // Delicate inner golden accent ribs
+    c.draw_aa_line(cx, cy - 15.0, cx, cy + 5.0, 1.4, pal::AMBER, 215);
+    c.draw_aa_line(cx - 14.0, cy - 9.0, cx - 10.0, cy + 5.0, 1.1, pal::GOLD, 180);
+    c.draw_aa_line(cx + 14.0, cy - 9.0, cx + 10.0, cy + 5.0, 1.1, pal::GOLD, 180);
+
+    // Pearl & gold orb finials on spire tips
+    for &(px, py, r) in &[(cx - 15.0, cy - 15.0, 3.0), (cx, cy - 22.0, 3.6), (cx + 15.0, cy - 15.0, 3.0)] {
+        c.draw_aa_circle(px, py, r + 1.0, pal::INK, 240);
+        c.draw_aa_circle(px, py, r, pal::AMBER, 255);
+        c.draw_aa_circle(px - 0.8, py - 0.8, r * 0.4, pal::WHITE, 220);
+    }
+
+    // Engraved gold base circlet with jewel studs
+    let band = Rect::new((cx - 18.0) as i32, (cy + 5.0) as i32, 36, 9);
+    c.draw_rounded_rect(band, 3.5, pal::GOLD, 255, Some((pal::INK, 240)), Some((pal::WHITE, 145)));
+    c.draw_aa_diamond(cx, cy + 9.5, 3.2, 2.6, pal::PLUM, 255);
+    c.draw_aa_circle(cx - 10.5, cy + 9.5, 1.8, pal::CRIMSON, 255);
+    c.draw_aa_circle(cx + 10.5, cy + 9.5, 1.8, pal::CRIMSON, 255);
 }
 
+/// True anti-aliased SDF Imperial King Sovereign Crown (velvet dome, gold arches, Maltese cross).
 fn draw_sculpted_king_emblem(c: &mut Canvas, cx: f32, cy: f32) {
-    let bx = cx as i32;
-    let by = cy as i32;
-    // Imperial cross finial
-    c.fill_rect(bx - 2, by - 24, 5, 11, pal::INK);
-    c.fill_rect(bx - 5, by - 21, 11, 5, pal::INK);
-    c.fill_rect(bx - 1, by - 23, 3, 9, pal::AMBER);
-    c.fill_rect(bx - 4, by - 20, 9, 3, pal::AMBER);
-    // Crimson royal dome
-    c.draw_aa_circle(cx, cy - 2.0, 15.0, pal::INK, 240);
-    c.draw_aa_circle(cx, cy - 2.0, 13.5, pal::CRIMSON, 255);
-    c.draw_aa_circle(cx - 2.0, cy - 4.0, 9.0, pal::CRIMSON_HI, 95);
-    // Gold arch bands
-    c.fill_rect(bx - 2, by - 14, 5, 22, pal::GOLD);
-    c.draw_rounded_rect(Rect::new(bx - 19, by + 5, 38, 10), 3.0, pal::GOLD, 255, Some((pal::INK, 240)), Some((pal::AMBER, 190)));
-    for gx in [-11, 0, 11] {
-        c.draw_aa_circle((bx + gx) as f32, (by + 10) as f32, 2.4, pal::CRIMSON_DARK, 255);
-        c.draw_aa_circle((bx + gx) as f32, (by + 9) as f32, 1.3, pal::CRIMSON_HI, 255);
+    // Slender engraved gold sovereign cross finial
+    c.draw_aa_line(cx, cy - 25.0, cx, cy - 13.0, 3.4, pal::INK, 240);
+    c.draw_aa_line(cx - 5.0, cy - 20.5, cx + 5.0, cy - 20.5, 3.4, pal::INK, 240);
+    c.draw_aa_line(cx, cy - 24.5, cx, cy - 13.5, 1.8, pal::AMBER, 255);
+    c.draw_aa_line(cx - 4.5, cy - 20.5, cx + 4.5, cy - 20.5, 1.8, pal::AMBER, 255);
+
+    // Sculpted crimson royal velvet cushion dome
+    c.draw_aa_circle(cx - 6.0, cy - 1.5, 12.2, pal::INK, 240);
+    c.draw_aa_circle(cx + 6.0, cy - 1.5, 12.2, pal::INK, 240);
+    c.draw_aa_circle(cx, cy - 3.5, 12.8, pal::INK, 240);
+    c.draw_aa_circle(cx - 6.0, cy - 1.5, 10.8, pal::CRIMSON, 255);
+    c.draw_aa_circle(cx + 6.0, cy - 1.5, 10.8, pal::CRIMSON, 255);
+    c.draw_aa_circle(cx, cy - 3.5, 11.4, pal::CRIMSON, 255);
+    c.draw_aa_circle(cx - 3.5, cy - 5.5, 7.0, pal::CRIMSON_HI, 105);
+
+    // Gold sovereign arch ribs curving down to the circlet
+    c.draw_aa_line(cx, cy - 14.5, cx, cy + 7.0, 4.2, pal::INK, 210);
+    c.draw_aa_line(cx, cy - 14.5, cx, cy + 7.0, 2.4, pal::GOLD, 255);
+    c.draw_aa_line(cx, cy - 13.5, cx - 13.5, cy + 6.0, 1.8, pal::GOLD, 230);
+    c.draw_aa_line(cx, cy - 13.5, cx + 13.5, cy + 6.0, 1.8, pal::GOLD, 230);
+
+    // Base gold sovereign band with ruby cabochons
+    let band = Rect::new((cx - 19.0) as i32, (cy + 5.0) as i32, 38, 10);
+    c.draw_rounded_rect(band, 3.5, pal::GOLD, 255, Some((pal::INK, 245)), Some((pal::WHITE, 155)));
+    for gx in [-11.0f32, 0.0, 11.0] {
+        c.draw_aa_diamond(cx + gx, cy + 10.0, 2.8, 2.8, pal::CRIMSON_DARK, 255);
+        c.draw_aa_circle(cx + gx - 0.4, cy + 9.4, 1.1, pal::CRIMSON_HI, 255);
     }
 }
 
+/// True anti-aliased SDF Dark-Tarot Ace of Spades with Inscryption glowing crimson eye!
 fn draw_sculpted_ace_emblem(c: &mut Canvas, cx: f32, cy: f32) {
-    // Iconic dramatic Inscryption obsidian spade with crimson jewel eye
-    let bx = cx as i32;
-    let by = cy as i32;
-    for dy in -22..=2 {
-        let t = (dy + 22) as f32 / 24.0;
-        let span = (t.powf(0.85) * 18.0) as i32;
-        c.fill_rect(bx - span, by + dy, span * 2 + 1, 1, pal::INK);
-    }
-    c.draw_aa_circle(cx - 8.5, cy + 3.5, 9.5, pal::INK, 255);
-    c.draw_aa_circle(cx + 8.5, cy + 3.5, 9.5, pal::INK, 255);
-    // Stem
-    for dy in 4..=19 {
-        let t = (dy - 4) as f32 / 15.0;
-        let span = (2.0 + t * t * 7.5) as i32;
-        c.fill_rect(bx - span, by + dy, span * 2 + 1, 1, pal::INK);
-    }
-    // Glowing crimson & gold eye in center of spade
-    c.draw_aa_circle(cx, cy - 2.0, 6.2, pal::GOLD, 255);
-    c.draw_aa_circle(cx, cy - 2.0, 4.4, pal::CRIMSON, 255);
-    c.draw_aa_circle(cx, cy - 2.0, 2.0, pal::INK, 255);
-    c.draw_aa_circle(cx - 1.2, cy - 3.2, 1.2, pal::WHITE, 230);
+    // Sleek smooth spade silhouette: pointed Gothic spearhead + twin circular lobes + flared stem
+    c.draw_aa_triangle(cx, cy - 24.0, cx - 17.5, cy + 2.0, cx + 17.5, cy + 2.0, pal::INK, 255);
+    c.draw_aa_circle(cx - 9.0, cy + 3.5, 9.2, pal::INK, 255);
+    c.draw_aa_circle(cx + 9.0, cy + 3.5, 9.2, pal::INK, 255);
+    // Tapered pedestal stem
+    c.draw_aa_triangle(cx, cy + 2.0, cx - 9.5, cy + 20.5, cx + 9.5, cy + 20.5, pal::INK, 255);
+    c.draw_aa_line(cx - 9.5, cy + 20.5, cx + 9.5, cy + 20.5, 1.8, pal::GOLD_DIM, 220);
+
+    // Subtle inlaid antique-gold hairline spear accent
+    c.draw_aa_line(cx, cy - 18.0, cx, cy - 9.5, 1.2, pal::GOLD, 185);
+    c.draw_aa_line(cx, cy + 7.5, cx, cy + 16.5, 1.2, pal::GOLD, 185);
+
+    // Glowing gold-rimmed Inscryption crimson all-seeing eye in the heart of the spade
+    c.draw_aa_diamond(cx, cy - 1.5, 9.5, 6.0, pal::GOLD, 245);
+    c.draw_aa_circle(cx, cy - 1.5, 4.6, pal::CRIMSON, 255);
+    c.draw_aa_circle(cx, cy - 1.5, 2.1, pal::INK, 255);
+    c.draw_aa_circle(cx - 1.3, cy - 2.7, 1.1, pal::WHITE, 235);
 }
 
+/// Iconic Dark-Tarot Liar's Bar Jester Masque (3-bell fool's hood + Venetian porcelain mask + sinister grin!).
 fn draw_sculpted_joker_emblem(c: &mut Canvas, cx: f32, cy: f32) {
-    // Enigmatic sculpted 8-point arcane star & theatrical mask
-    let bx = cx as i32;
-    let by = cy as i32;
-    // Left & right jester horns
-    c.draw_aa_circle(cx - 16.0, cy - 12.0, 4.0, pal::GOLD, 255);
-    c.draw_aa_circle(cx + 16.0, cy - 12.0, 4.0, pal::GOLD, 255);
-    c.draw_aa_circle(cx, cy - 21.0, 4.2, pal::AMBER, 255);
+    // 3 theatrical curved fool's cap horns (split amethyst & crimson!)
+    c.draw_aa_triangle(cx - 2.0, cy - 2.0, cx - 19.0, cy - 14.0, cx - 9.0, cy + 3.0, pal::PLUM, 255);
+    c.draw_aa_line(cx - 2.0, cy - 2.0, cx - 19.0, cy - 14.0, 1.4, pal::INK, 230);
+    c.draw_aa_triangle(cx + 2.0, cy - 2.0, cx + 19.0, cy - 14.0, cx + 9.0, cy + 3.0, pal::CRIMSON, 255);
+    c.draw_aa_line(cx + 2.0, cy - 2.0, cx + 19.0, cy - 14.0, 1.4, pal::INK, 230);
+    c.draw_aa_triangle(cx - 9.0, cy - 2.0, cx, cy - 23.0, cx, cy - 2.0, pal::PLUM, 255);
+    c.draw_aa_triangle(cx, cy - 2.0, cx, cy - 23.0, cx + 9.0, cy - 2.0, pal::CRIMSON, 255);
+    c.draw_aa_line(cx - 9.0, cy - 2.0, cx, cy - 23.0, 1.4, pal::INK, 235);
+    c.draw_aa_line(cx + 9.0, cy - 2.0, cx, cy - 23.0, 1.4, pal::INK, 235);
 
-    for dy in -18..=0 {
-        let t = (dy + 18) as f32 / 18.0;
-        let span = (2.0 + t * 14.0) as i32;
-        c.fill_rect(bx - span, by + dy, span, 1, pal::PLUM);
-        c.fill_rect(bx, by + dy, span + 1, 1, pal::CRIMSON);
+    // Golden jester bells on tips
+    for &(bx, by, r) in &[(cx - 19.5, cy - 14.5, 3.2), (cx, cy - 23.5, 3.6), (cx + 19.5, cy - 14.5, 3.2)] {
+        c.draw_aa_circle(bx, by, r + 0.9, pal::INK, 240);
+        c.draw_aa_circle(bx, by, r, pal::AMBER, 255);
+        c.draw_aa_circle(bx - 0.8, by - 0.8, r * 0.35, pal::WHITE, 220);
     }
-    // Porcelain theater mask face
-    c.draw_rounded_rect(
-        Rect::new(bx - 13, by - 4, 26, 20),
-        8.0,
-        pal::IVORY_HI,
-        255,
-        Some((pal::INK, 240)),
-        None,
-    );
-    // Glowing golden mischievous eyes + grin
-    c.draw_aa_circle(cx - 5.0, cy + 3.0, 2.8, pal::INK, 255);
-    c.draw_aa_circle(cx + 5.0, cy + 3.0, 2.8, pal::INK, 255);
-    c.draw_aa_circle(cx - 5.0, cy + 3.0, 1.3, pal::AMBER, 255);
-    c.draw_aa_circle(cx + 5.0, cy + 3.0, 1.3, pal::AMBER, 255);
-    c.fill_rect(bx - 6, by + 10, 12, 2, pal::INK);
-    c.set_px(bx - 7, by + 9, pal::INK);
-    c.set_px(bx + 6, by + 9, pal::INK);
+
+    // Sculpted pointed Venetian porcelain harlequin mask (curved cheekbones + tapered chin!)
+    c.draw_aa_triangle(cx - 14.5, cy - 2.5, cx + 14.5, cy - 2.5, cx, cy + 21.5, pal::INK, 250);
+    c.draw_aa_circle(cx - 7.5, cy + 1.0, 7.6, pal::INK, 250);
+    c.draw_aa_circle(cx + 7.5, cy + 1.0, 7.6, pal::INK, 250);
+    c.draw_aa_triangle(cx - 13.0, cy - 1.5, cx + 13.0, cy - 1.5, cx, cy + 19.5, pal::IVORY_HI, 255);
+    c.draw_aa_circle(cx - 7.0, cy + 1.0, 6.4, pal::IVORY_HI, 255);
+    c.draw_aa_circle(cx + 7.0, cy + 1.0, 6.4, pal::IVORY_HI, 255);
+
+    // Subtle theatrical diamond kohl markings + glowing golden eyes
+    c.draw_aa_diamond(cx - 5.5, cy + 2.5, 3.6, 5.2, pal::INK, 245);
+    c.draw_aa_diamond(cx + 5.5, cy + 2.5, 3.6, 5.2, pal::INK, 245);
+    c.draw_aa_circle(cx - 5.5, cy + 2.2, 1.5, pal::AMBER, 255);
+    c.draw_aa_circle(cx + 5.5, cy + 2.2, 1.5, pal::AMBER, 255);
+
+    // Sinister curved golden-crimson smirk
+    c.draw_aa_line(cx - 7.5, cy + 9.5, cx - 2.5, cy + 12.2, 1.7, pal::CRIMSON, 250);
+    c.draw_aa_line(cx - 2.5, cy + 12.2, cx + 2.5, cy + 12.2, 1.7, pal::CRIMSON, 250);
+    c.draw_aa_line(cx + 2.5, cy + 12.2, cx + 7.5, cy + 9.5, 1.7, pal::CRIMSON, 250);
 }
 
 fn pack_argb(rgb: &[u32], alpha: &[u8]) -> Vec<u32> {
