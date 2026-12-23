@@ -6,8 +6,9 @@ pub mod sprites;
 use std::time::{Duration, Instant};
 
 use protocol::{
-    AVATAR_COUNT, ClientMsg, EmoteKind, GameAction, GameMode, GameView, GunRule, LiarsEventKind,
-    LiarsStage, RevolverMode, RoomPhase, RoomSnapshot,
+    combo_beats, gen_candidates, AVATAR_COUNT, ClientMsg, DoudizhuEventKind, DoudizhuStage,
+    EmoteKind, GameAction, GameMode, GameView, GunRule, LiarsEventKind, LiarsStage, RevolverMode,
+    RoomPhase, RoomSnapshot,
 };
 
 use crate::audio::{Sfx, SoundBank};
@@ -39,16 +40,29 @@ pub enum UiAction {
     ToggleRules,
     ScrollLog(i32),
     ToggleMute,
+    // Unified cartridge & lobby controls
+    SetGameMode(GameMode),
     SetRevolverMode(RevolverMode),
     SetGunRule(GunRule),
     StartGame,
+    PracticeDuel,
     RestartToLobby,
     ToggleJoinNext,
+    SendEmote(EmoteKind),
+    // Liar's Deck
     ToggleCard(usize),
     PlaySelectedCards,
     Challenge,
     PullTrigger,
-    SendEmote(EmoteKind),
+    // Doudizhu
+    DzBid(u8),
+    DzToggleCard(u8),
+    DzPlay,
+    DzPass,
+    DzHint,
+    DzNextGame,
+    // Energy Duel
+    DuelAction(GameAction),
 }
 
 pub struct HitBox {
@@ -89,6 +103,7 @@ pub struct AppState {
     pub show_leaderboard: bool,
     pub show_rules: bool,
     pub log_scroll: usize,
+    pub exit_duel_until: Option<(u32, Instant)>,
 
     // Profile form
     pub active_field: InputField,
@@ -98,13 +113,18 @@ pub struct AppState {
     pub draft_avatar: u8,
     pub ime_preedit: String,
 
-    // Gameplay & spring-physics card fan state
+    // Liar's Deck gameplay & spring-physics card fan state
     pub selected_cards: Vec<usize>,
     pub last_seen_event_seq: u64,
     pub card_lift: [f32; 5],
     pub card_lift_vel: [f32; 5],
-    pub card_spread: [f32; 5], // Neighbor parting X offset on hover!
+    pub card_spread: [f32; 5],
     pub glint_t: f32,
+
+    // Doudizhu client selection & hint cycle state
+    pub dz_selected: Vec<u8>,
+    pub dz_last_seq: u64,
+    pub dz_hint_idx: usize,
 
     // Mouse & hitboxes
     pub mouse_x: i32,
@@ -154,6 +174,7 @@ impl AppState {
             show_leaderboard: false,
             show_rules: false,
             log_scroll: 0,
+            exit_duel_until: None,
             active_field: InputField::Name,
             draft_name,
             draft_server,
@@ -166,6 +187,9 @@ impl AppState {
             card_lift_vel: [0.0; 5],
             card_spread: [0.0; 5],
             glint_t: 0.0,
+            dz_selected: Vec::new(),
+            dz_last_seq: 0,
+            dz_hint_idx: 0,
             mouse_x: -100,
             mouse_y: -100,
             hovered_card: None,
@@ -205,10 +229,22 @@ impl AppState {
         let Some(snap) = &self.snapshot else {
             return false;
         };
-        if let Some(GameView::LiarsDeck(v)) = &snap.game_view {
-            v.turn_player_id.as_deref() == Some(self.config.device_id.as_str())
-        } else {
-            false
+        match &snap.game_view {
+            Some(GameView::LiarsDeck(v)) => {
+                v.turn_player_id.as_deref() == Some(self.config.device_id.as_str())
+            }
+            Some(GameView::Doudizhu(v)) => {
+                !v.is_spectator
+                    && ((v.stage == DoudizhuStage::Bidding && v.bid_turn == 0)
+                        || (v.stage == DoudizhuStage::Playing && v.turn_idx == 0))
+            }
+            Some(GameView::Duel(v)) => {
+                v.result.is_none()
+                    && v.players
+                        .iter()
+                        .any(|p| p.device_id == self.config.device_id && !p.locked)
+            }
+            None => false,
         }
     }
 
@@ -241,103 +277,195 @@ impl AppState {
             };
         }
 
-        if let Some(GameView::LiarsDeck(v)) = &snap.game_view {
-            self.selected_cards.retain(|&idx| idx < v.your_hand.len());
+        match &snap.game_view {
+            Some(GameView::LiarsDeck(v)) => {
+                self.dz_selected.clear();
+                self.dz_last_seq = 0;
+                self.selected_cards.retain(|&idx| idx < v.your_hand.len());
 
-            if v.event_seq != self.last_seen_event_seq {
-                self.last_seen_event_seq = v.event_seq;
-                self.selected_cards.clear();
-                self.log_scroll = 0;
-                if let Some(ev) = v.last_event {
-                    match ev {
-                        LiarsEventKind::HandDealt => {
-                            sound.play(Sfx::Deal);
-                            self.card_flight_t = 1.0;
-                            self.reveal_t = 0.0;
-                            self.card_lift = [-18.0; 5]; // cards spring up smoothly on deal!
-                            self.card_lift_vel = [0.0; 5];
-                        }
-                        LiarsEventKind::CardsPlayed => {
-                            sound.play(Sfx::Play);
-                            self.card_flight_t = 1.0;
-                            self.shake_time = 0.14;
-                            self.shake_amp = 3.0;
-                            self.shockwaves.push(Shockwave {
-                                cx: 356.0,
-                                cy: 256.0,
-                                radius: 18.0,
-                                max_radius: 90.0,
-                                color: pal::GOLD,
-                            });
-                        }
-                        LiarsEventKind::ChallengeReveal => {
-                            sound.play(Sfx::Challenge);
-                            self.reveal_t = 0.0;
-                            self.shake_time = 0.28;
-                            self.shake_amp = 5.0;
-                            self.shockwaves.push(Shockwave {
-                                cx: 356.0,
-                                cy: 256.0,
-                                radius: 22.0,
-                                max_radius: 135.0,
-                                color: pal::CRIMSON_HI,
-                            });
-                        }
-                        LiarsEventKind::TriggerReady => {
-                            self.revolver_spin_vel = 17.0;
-                            self.hammer_cock = 1.0;
-                            self.muzzle_flash = 0.0;
-                            self.dry_spark = 0.0;
-                        }
-                        LiarsEventKind::ShotClick => {
-                            sound.play(Sfx::Click);
-                            self.revolver_spin_vel = 9.0;
-                            self.hammer_cock = 0.0;
-                            self.muzzle_flash = 0.0;
-                            self.dry_spark = 1.0;
-                            self.shake_time = 0.16;
-                            self.shake_amp = 3.5;
-                            self.spawn_smoke(352.0, 232.0);
-                            self.shockwaves.push(Shockwave {
-                                cx: 352.0,
-                                cy: 232.0,
-                                radius: 28.0,
-                                max_radius: 112.0,
-                                color: pal::JADE_HI,
-                            });
-                        }
-                        LiarsEventKind::ShotBang => {
-                            sound.play(Sfx::Bang);
-                            self.revolver_spin_vel = 21.0;
-                            self.hammer_cock = 0.0;
-                            self.muzzle_flash = 1.0;
-                            self.dry_spark = 0.0;
-                            self.shake_time = 0.55;
-                            self.shake_amp = 13.0;
-                            self.red_flash = 0.85;
-                            self.spawn_explosion(352.0, 224.0);
-                            self.shockwaves.push(Shockwave {
-                                cx: 352.0,
-                                cy: 232.0,
-                                radius: 22.0,
-                                max_radius: 175.0,
-                                color: pal::CRIMSON_HI,
-                            });
-                        }
-                        LiarsEventKind::MatchWon => {
-                            sound.play(Sfx::Victory);
-                            self.shake_time = 0.35;
-                            self.shake_amp = 6.5;
-                            self.red_flash = 0.45;
-                            self.spawn_confetti(356.0, 236.0);
+                if v.event_seq != self.last_seen_event_seq {
+                    self.last_seen_event_seq = v.event_seq;
+                    self.selected_cards.clear();
+                    self.log_scroll = 0;
+                    if let Some(ev) = v.last_event {
+                        match ev {
+                            LiarsEventKind::HandDealt => {
+                                sound.play(Sfx::Deal);
+                                self.card_flight_t = 1.0;
+                                self.reveal_t = 0.0;
+                                self.card_lift = [-18.0; 5];
+                                self.card_lift_vel = [0.0; 5];
+                            }
+                            LiarsEventKind::CardsPlayed => {
+                                sound.play(Sfx::Play);
+                                self.card_flight_t = 1.0;
+                                self.shake_time = 0.14;
+                                self.shake_amp = 3.0;
+                                self.shockwaves.push(Shockwave {
+                                    cx: 356.0,
+                                    cy: 256.0,
+                                    radius: 18.0,
+                                    max_radius: 90.0,
+                                    color: pal::GOLD,
+                                });
+                            }
+                            LiarsEventKind::ChallengeReveal => {
+                                sound.play(Sfx::Challenge);
+                                self.reveal_t = 0.0;
+                                self.shake_time = 0.28;
+                                self.shake_amp = 5.0;
+                                self.shockwaves.push(Shockwave {
+                                    cx: 356.0,
+                                    cy: 256.0,
+                                    radius: 22.0,
+                                    max_radius: 135.0,
+                                    color: pal::CRIMSON_HI,
+                                });
+                            }
+                            LiarsEventKind::TriggerReady => {
+                                self.revolver_spin_vel = 17.0;
+                                self.hammer_cock = 1.0;
+                                self.muzzle_flash = 0.0;
+                                self.dry_spark = 0.0;
+                            }
+                            LiarsEventKind::ShotClick => {
+                                sound.play(Sfx::Click);
+                                self.revolver_spin_vel = 9.0;
+                                self.hammer_cock = 0.0;
+                                self.muzzle_flash = 0.0;
+                                self.dry_spark = 1.0;
+                                self.shake_time = 0.16;
+                                self.shake_amp = 3.5;
+                                self.spawn_smoke(352.0, 232.0);
+                                self.shockwaves.push(Shockwave {
+                                    cx: 352.0,
+                                    cy: 232.0,
+                                    radius: 28.0,
+                                    max_radius: 112.0,
+                                    color: pal::JADE_HI,
+                                });
+                            }
+                            LiarsEventKind::ShotBang => {
+                                sound.play(Sfx::Bang);
+                                self.revolver_spin_vel = 21.0;
+                                self.hammer_cock = 0.0;
+                                self.muzzle_flash = 1.0;
+                                self.dry_spark = 0.0;
+                                self.shake_time = 0.55;
+                                self.shake_amp = 13.0;
+                                self.red_flash = 0.85;
+                                self.spawn_explosion(352.0, 224.0);
+                                self.shockwaves.push(Shockwave {
+                                    cx: 352.0,
+                                    cy: 232.0,
+                                    radius: 22.0,
+                                    max_radius: 175.0,
+                                    color: pal::CRIMSON_HI,
+                                });
+                            }
+                            LiarsEventKind::MatchWon => {
+                                sound.play(Sfx::Victory);
+                                self.shake_time = 0.35;
+                                self.shake_amp = 6.5;
+                                self.red_flash = 0.45;
+                                self.spawn_confetti(356.0, 236.0);
+                            }
                         }
                     }
                 }
             }
-        } else {
-            self.selected_cards.clear();
-            self.last_seen_event_seq = 0;
-            self.log_scroll = 0;
+            Some(GameView::Doudizhu(v)) => {
+                self.selected_cards.clear();
+                self.last_seen_event_seq = 0;
+                self.dz_selected
+                    .retain(|id| v.your_hand.iter().any(|c| c.id == *id));
+                if v.stage != DoudizhuStage::Playing || v.turn_idx != 0 || v.is_spectator {
+                    self.dz_selected.clear();
+                }
+                if v.event_seq != self.dz_last_seq {
+                    self.dz_last_seq = v.event_seq;
+                    self.log_scroll = 0;
+                    if let Some(ev) = v.last_event {
+                        match ev {
+                            DoudizhuEventKind::Dealt => sound.play(Sfx::Deal),
+                            DoudizhuEventKind::Bid | DoudizhuEventKind::Pass => {
+                                sound.play(Sfx::Select)
+                            }
+                            DoudizhuEventKind::Landlord => {
+                                sound.play(Sfx::Challenge);
+                                self.shockwaves.push(Shockwave {
+                                    cx: 352.0,
+                                    cy: 248.0,
+                                    radius: 20.0,
+                                    max_radius: 120.0,
+                                    color: pal::GOLD_HI,
+                                });
+                            }
+                            DoudizhuEventKind::Play => {
+                                sound.play(Sfx::Play);
+                                self.shake_time = 0.12;
+                                self.shake_amp = 2.5;
+                            }
+                            DoudizhuEventKind::Bomb | DoudizhuEventKind::Rocket => {
+                                sound.play(Sfx::Bang);
+                                self.shake_time = 0.42;
+                                self.shake_amp = 10.0;
+                                self.red_flash = 0.65;
+                                self.spawn_explosion(352.0, 240.0);
+                                self.shockwaves.push(Shockwave {
+                                    cx: 352.0,
+                                    cy: 240.0,
+                                    radius: 22.0,
+                                    max_radius: 170.0,
+                                    color: if ev == DoudizhuEventKind::Rocket {
+                                        pal::GOLD_HI
+                                    } else {
+                                        pal::CRIMSON_HI
+                                    },
+                                });
+                            }
+                            DoudizhuEventKind::Redeal => {
+                                self.push_toast("无人叫分，重新发牌");
+                                sound.play(Sfx::Deal);
+                            }
+                            DoudizhuEventKind::MatchWon => {
+                                sound.play(Sfx::Victory);
+                                self.spawn_confetti(352.0, 236.0);
+                            }
+                        }
+                    }
+                }
+            }
+            Some(GameView::Duel(v)) => {
+                self.selected_cards.clear();
+                self.dz_selected.clear();
+                self.last_seen_event_seq = 0;
+                self.dz_last_seq = 0;
+                if let Some(GameView::Duel(old)) =
+                    self.snapshot.as_ref().and_then(|s| s.game_view.as_ref())
+                {
+                    if old.match_id == v.match_id
+                        && old.last.as_ref().map(|x| x.round) != v.last.as_ref().map(|x| x.round)
+                    {
+                        sound.play(if v.result.is_some() {
+                            Sfx::Victory
+                        } else {
+                            Sfx::Play
+                        });
+                        if v.last.as_ref().is_some_and(|a| a.damage != [0, 0]) {
+                            self.shake_time = 0.16;
+                            self.shake_amp = 4.0;
+                        }
+                    }
+                }
+            }
+            None => {
+                self.selected_cards.clear();
+                self.dz_selected.clear();
+                self.last_seen_event_seq = 0;
+                self.dz_last_seq = 0;
+                self.log_scroll = 0;
+            }
         }
 
         self.snapshot = Some(snap);
@@ -426,7 +554,6 @@ impl AppState {
             self.ambient_phase = self.ambient_phase.wrapping_add(1);
         }
 
-        // Critically-damped spring physics for silky card lift & neighbor parting!
         let stiffness = 260.0;
         let damping = 22.0;
         let spread_k = (dt * 16.0).min(1.0);
@@ -540,19 +667,11 @@ impl AppState {
         }
     }
 
-    pub fn handle_click(
+    pub fn handle_ui_action(
         &mut self,
-        x: i32,
-        y: i32,
+        action: UiAction,
         sound: &SoundBank,
     ) -> Option<ClientActionRequest> {
-        let found = self
-            .hitboxes
-            .iter()
-            .rev()
-            .find(|h| h.rect.contains(x, y))
-            .map(|h| h.action.clone())?;
-
         let cur_rev = self
             .snapshot
             .as_ref()
@@ -564,7 +683,7 @@ impl AppState {
             .map(|s| s.gun_rule)
             .unwrap_or(GunRule::SharedTable);
 
-        match found {
+        match action {
             UiAction::FocusField(f) => {
                 self.active_field = f;
                 sound.play(Sfx::Select);
@@ -655,6 +774,14 @@ impl AppState {
                 self.config.save();
                 Some(ClientActionRequest::SyncMute(self.config.muted))
             }
+            UiAction::SetGameMode(mode) => {
+                sound.play(Sfx::Select);
+                Some(ClientActionRequest::Send(ClientMsg::ConfigureLobby {
+                    game_mode: mode,
+                    revolver_mode: cur_rev,
+                    gun_rule: cur_gun,
+                }))
+            }
             UiAction::SetRevolverMode(mode) => {
                 sound.play(Sfx::Select);
                 self.revolver_spin_vel = 10.0;
@@ -677,7 +804,27 @@ impl AppState {
                 sound.play(Sfx::Select);
                 Some(ClientActionRequest::Send(ClientMsg::StartGame))
             }
+            UiAction::PracticeDuel => {
+                sound.play(Sfx::Play);
+                Some(ClientActionRequest::Send(ClientMsg::PracticeDuel))
+            }
             UiAction::RestartToLobby => {
+                if let Some(GameView::Duel(v)) =
+                    self.snapshot.as_ref().and_then(|s| s.game_view.as_ref())
+                {
+                    if v.result.is_none()
+                        && !self
+                            .exit_duel_until
+                            .is_some_and(|(id, t)| id == v.match_id && t > Instant::now())
+                    {
+                        self.exit_duel_until =
+                            Some((v.match_id, Instant::now() + Duration::from_secs(3)));
+                        self.push_toast("再次点击退出，将结束本局并让全房返回大厅");
+                        return None;
+                    }
+                    self.exit_duel_until = None;
+                    self.toast = None;
+                }
                 sound.play(Sfx::Select);
                 Some(ClientActionRequest::Send(ClientMsg::RestartToLobby))
             }
@@ -685,13 +832,21 @@ impl AppState {
                 let current = self
                     .snapshot
                     .as_ref()
-                    .and_then(|s| s.seats.iter().find(|m| m.device_id == self.config.device_id))
+                    .and_then(|s| {
+                        s.seats
+                            .iter()
+                            .find(|m| m.device_id == self.config.device_id)
+                    })
                     .map(|m| m.join_next_round)
                     .unwrap_or(true);
                 sound.play(Sfx::Select);
                 Some(ClientActionRequest::Send(ClientMsg::SetJoinNext {
                     join: !current,
                 }))
+            }
+            UiAction::SendEmote(e) => {
+                sound.play(Sfx::Select);
+                Some(ClientActionRequest::Send(ClientMsg::Emote(e)))
             }
             UiAction::ToggleCard(idx) => {
                 if let Some(pos) = self.selected_cards.iter().position(|&c| c == idx) {
@@ -714,7 +869,9 @@ impl AppState {
                 let cards = self.selected_cards.clone();
                 self.selected_cards.clear();
                 Some(ClientActionRequest::Send(ClientMsg::Action(
-                    GameAction::LiarsPlayCards { card_indices: cards },
+                    GameAction::LiarsPlayCards {
+                        card_indices: cards,
+                    },
                 )))
             }
             UiAction::Challenge => Some(ClientActionRequest::Send(ClientMsg::Action(
@@ -723,11 +880,87 @@ impl AppState {
             UiAction::PullTrigger => Some(ClientActionRequest::Send(ClientMsg::Action(
                 GameAction::LiarsPullTrigger,
             ))),
-            UiAction::SendEmote(e) => {
+            UiAction::DzBid(score) => {
                 sound.play(Sfx::Select);
-                Some(ClientActionRequest::Send(ClientMsg::Emote(e)))
+                Some(ClientActionRequest::Send(ClientMsg::Action(
+                    GameAction::DoudizhuBid { score },
+                )))
+            }
+            UiAction::DzToggleCard(id) => {
+                if let Some(pos) = self.dz_selected.iter().position(|&x| x == id) {
+                    self.dz_selected.remove(pos);
+                } else {
+                    self.dz_selected.push(id);
+                }
+                sound.play(Sfx::Select);
+                None
+            }
+            UiAction::DzPlay => {
+                if self.dz_selected.is_empty() {
+                    self.push_toast("先点选要出的牌");
+                    return None;
+                }
+                let ids = self.dz_selected.clone();
+                self.dz_selected.clear();
+                sound.play(Sfx::Play);
+                Some(ClientActionRequest::Send(ClientMsg::Action(
+                    GameAction::DoudizhuPlay { card_ids: ids },
+                )))
+            }
+            UiAction::DzPass => {
+                sound.play(Sfx::Select);
+                self.dz_selected.clear();
+                Some(ClientActionRequest::Send(ClientMsg::Action(
+                    GameAction::DoudizhuPass,
+                )))
+            }
+            UiAction::DzHint => {
+                let Some(GameView::Doudizhu(view)) =
+                    self.snapshot.as_ref().and_then(|s| s.game_view.as_ref())
+                else {
+                    return None;
+                };
+                let mut cands = gen_candidates(&view.your_hand);
+                if let Some(lp) = &view.last_play {
+                    cands.retain(|c| combo_beats(c, Some(&lp.combo)));
+                }
+                cands.sort_by(|a, b| a.cards.len().cmp(&b.cards.len()).then_with(|| a.main.cmp(&b.main)));
+                if cands.is_empty() {
+                    self.push_toast("没有能压过的牌，点「不出」");
+                    return None;
+                }
+                let pick = &cands[self.dz_hint_idx % cands.len()];
+                self.dz_hint_idx = self.dz_hint_idx.wrapping_add(1);
+                self.dz_selected = pick.cards.iter().map(|c| c.id).collect();
+                sound.play(Sfx::Select);
+                None
+            }
+            UiAction::DzNextGame => {
+                sound.play(Sfx::Play);
+                Some(ClientActionRequest::Send(ClientMsg::Action(
+                    GameAction::DoudizhuNextGame,
+                )))
+            }
+            UiAction::DuelAction(act) => {
+                sound.play(Sfx::Select);
+                Some(ClientActionRequest::Send(ClientMsg::Action(act)))
             }
         }
+    }
+
+    pub fn handle_click(
+        &mut self,
+        x: i32,
+        y: i32,
+        sound: &SoundBank,
+    ) -> Option<ClientActionRequest> {
+        let found = self
+            .hitboxes
+            .iter()
+            .rev()
+            .find(|h| h.rect.contains(x, y))
+            .map(|h| h.action.clone())?;
+        self.handle_ui_action(found, sound)
     }
 
     fn next_rand(&mut self) -> f32 {
@@ -745,7 +978,11 @@ impl AppState {
             let spd = 18.0 + self.next_rand() * 44.0;
             let vy = -38.0 - self.next_rand() * 38.0;
             let life = 0.7 + self.next_rand() * 0.5;
-            let color = if self.next_rand() > 0.5 { 0xCCC5B8 } else { 0x8A837A };
+            let color = if self.next_rand() > 0.5 {
+                0xCCC5B8
+            } else {
+                0x8A837A
+            };
             let size = 3.0 + self.next_rand() * 3.5;
             self.particles.push(Particle {
                 x: cx,
@@ -761,7 +998,14 @@ impl AppState {
     }
 
     fn spawn_explosion(&mut self, cx: f32, cy: f32) {
-        let cols = [pal::CRIMSON_HI, pal::GOLD_HI, 0xFF8C3B, pal::WHITE, 0x857B87, 0x59505C];
+        let cols = [
+            pal::CRIMSON_HI,
+            pal::GOLD_HI,
+            0xFF8C3B,
+            pal::WHITE,
+            0x857B87,
+            0x59505C,
+        ];
         for i in 0..38 {
             let ang = self.next_rand() * std::f32::consts::TAU;
             let spd = 48.0 + self.next_rand() * 140.0;
@@ -781,7 +1025,13 @@ impl AppState {
     }
 
     fn spawn_confetti(&mut self, cx: f32, cy: f32) {
-        let cols = [pal::GOLD_HI, pal::GOLD, pal::JADE_HI, pal::CRIMSON_HI, pal::PLUM];
+        let cols = [
+            pal::GOLD_HI,
+            pal::GOLD,
+            pal::JADE_HI,
+            pal::CRIMSON_HI,
+            pal::PLUM,
+        ];
         for i in 0..42 {
             let ang = self.next_rand() * std::f32::consts::TAU;
             let spd = 40.0 + self.next_rand() * 120.0;

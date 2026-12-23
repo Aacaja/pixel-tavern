@@ -9,7 +9,7 @@ use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use protocol::ServerMsg;
+use protocol::{GameView, ServerMsg};
 use softbuffer::{Context, Surface};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -25,7 +25,7 @@ use crate::ui::canvas::{Canvas, LOGICAL_H, LOGICAL_W};
 use crate::ui::font::UiFont;
 use crate::ui::render::render_frame;
 use crate::ui::sprites::CardAtlas;
-use crate::ui::{AppState, ClientActionRequest, InputField, Screen};
+use crate::ui::{AppState, ClientActionRequest, InputField, Screen, UiAction};
 
 struct QueueApp {
     state: AppState,
@@ -115,10 +115,15 @@ impl QueueApp {
         }
     }
 
-    /// Strict 0.0% idle CPU scheduler:
-    /// - Unfocused: ControlFlow::Wait (true 0.0% CPU sleep!)
-    /// - Focused + active spring/spin/particle animation: 30 FPS (33ms)
-    /// - Focused + idle: ControlFlow::Wait (or exact timer for toast/emote/cursor expiry)
+    fn trigger_ui_action(&mut self, action: UiAction) {
+        if let Some(req) = self.state.handle_ui_action(action, &self.sound) {
+            self.dispatch_client_req(req);
+        }
+        self.sync_window_title();
+        self.mark_dirty();
+    }
+
+    /// Strict 0.0% idle CPU scheduler.
     fn schedule_next_frame(&mut self, event_loop: &ActiveEventLoop) {
         if !self.focused {
             self.next_anim_frame = None;
@@ -144,7 +149,6 @@ impl ApplicationHandler<AppEvent> for QueueApp {
         if self.window.is_some() {
             return;
         }
-        // Native 1:1 16:9 widescreen mini-window (960 x 540 physical pixels!)
         let attrs = Window::default_attributes()
             .with_title("Queue")
             .with_inner_size(PhysicalSize::new(LOGICAL_W as u32, LOGICAL_H as u32))
@@ -165,6 +169,9 @@ impl ApplicationHandler<AppEvent> for QueueApp {
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: AppEvent) {
         match event {
             AppEvent::NetStatus(st) => {
+                if let crate::net::NetStatus::Error(reason) = &st {
+                    self.state.push_toast(reason);
+                }
                 self.state.net_status = st;
             }
             AppEvent::ServerMsg(msg) => match msg {
@@ -263,9 +270,8 @@ impl ApplicationHandler<AppEvent> for QueueApp {
                             };
                         }
                         Key::Named(NamedKey::Enter) => {
-                            if let Some(req) = self.state.handle_click(700, 455, &self.sound) {
-                                self.dispatch_client_req(req);
-                            }
+                            self.trigger_ui_action(UiAction::ConfirmOnboarding);
+                            return;
                         }
                         _ => {
                             if let Some(txt) = &event.text {
@@ -274,54 +280,114 @@ impl ApplicationHandler<AppEvent> for QueueApp {
                         }
                     }
                     self.mark_dirty();
-                } else {
-                    match &event.logical_key {
-                        Key::Named(NamedKey::Escape) => {
-                            if self.state.show_leaderboard || self.state.show_rules {
-                                self.state.show_leaderboard = false;
-                                self.state.show_rules = false;
-                                self.mark_dirty();
+                    return;
+                }
+
+                // Global modal shortcuts
+                match &event.logical_key {
+                    Key::Named(NamedKey::Escape) => {
+                        if self.state.show_leaderboard || self.state.show_rules {
+                            self.state.show_leaderboard = false;
+                            self.state.show_rules = false;
+                            self.mark_dirty();
+                        }
+                        return;
+                    }
+                    Key::Character(s) if s.as_str() == "?" => {
+                        self.state.show_rules = !self.state.show_rules;
+                        if self.state.show_rules {
+                            self.state.show_leaderboard = false;
+                        }
+                        self.mark_dirty();
+                        return;
+                    }
+                    _ => {}
+                }
+
+                if self.state.screen != Screen::Game
+                    || self.state.show_rules
+                    || self.state.show_leaderboard
+                {
+                    return;
+                }
+
+                // Cartridge-specific keyboard routing
+                let active_view = self
+                    .state
+                    .snapshot
+                    .as_ref()
+                    .and_then(|s| s.game_view.clone());
+
+                match active_view {
+                    Some(GameView::Duel(_)) => {
+                        if let Key::Character(s) = &event.logical_key {
+                            if !event.repeat && matches!(s.as_str(), "1" | "2" | "3" | "4") {
+                                let choice = protocol::Move::ALL[s.as_bytes()[0] as usize - 49];
+                                let found = self.state.hitboxes.iter().find_map(|h| match &h.action {
+                                    UiAction::DuelAction(protocol::GameAction::DuelMove {
+                                        choice: c,
+                                        ..
+                                    }) if *c == choice => Some(h.action.clone()),
+                                    _ => None,
+                                });
+                                if let Some(act) = found {
+                                    self.trigger_ui_action(act);
+                                }
                             }
                         }
-                        Key::Named(NamedKey::Space) | Key::Named(NamedKey::Enter) if self.state.screen == Screen::Game => {
+                    }
+                    Some(GameView::Doudizhu(view)) => match &event.logical_key {
+                        Key::Character(s) if s.len() == 1 && matches!(s.as_bytes()[0], b'1'..=b'9') => {
+                            let idx = (s.as_bytes()[0] - b'1') as usize;
+                            if let Some(card) = view.your_hand.get(idx) {
+                                self.trigger_ui_action(UiAction::DzToggleCard(card.id));
+                            }
+                        }
+                        Key::Named(NamedKey::Space) | Key::Named(NamedKey::Enter) => {
+                            if view.stage == protocol::DoudizhuStage::Playing && view.turn_idx == 0 && !view.is_spectator {
+                                self.trigger_ui_action(UiAction::DzPlay);
+                            }
+                        }
+                        Key::Character(s) if s.eq_ignore_ascii_case("q") => {
+                            if view.stage == protocol::DoudizhuStage::Playing
+                                && view.turn_idx == 0
+                                && !view.is_spectator
+                                && view.last_play.as_ref().is_some_and(|lp| lp.player_idx != 0)
+                            {
+                                self.trigger_ui_action(UiAction::DzPass);
+                            }
+                        }
+                        Key::Character(s) if s.eq_ignore_ascii_case("h") => {
+                            if view.stage == protocol::DoudizhuStage::Playing && view.turn_idx == 0 && !view.is_spectator {
+                                self.trigger_ui_action(UiAction::DzHint);
+                            }
+                        }
+                        _ => {}
+                    },
+                    Some(GameView::LiarsDeck(view)) => match &event.logical_key {
+                        Key::Named(NamedKey::Space) | Key::Named(NamedKey::Enter) => {
                             if let Some(req) = self.state.handle_click(815, 435, &self.sound) {
                                 self.dispatch_client_req(req);
                             }
                             self.mark_dirty();
                         }
-                        Key::Character(s) if self.state.screen == Screen::Game && matches!(s.as_str(), "1" | "2" | "3" | "4" | "5") => {
+                        Key::Character(s) if matches!(s.as_str(), "1" | "2" | "3" | "4" | "5") => {
                             if let Ok(n) = s.as_str().parse::<usize>() {
                                 let idx = n - 1;
-                                let valid = self.state.snapshot.as_ref().is_some_and(|sn| {
-                                    matches!(&sn.game_view, Some(protocol::GameView::LiarsDeck(v)) if idx < v.your_hand.len())
-                                });
-                                if valid {
-                                    if let Some(pos) = self.state.selected_cards.iter().position(|&c| c == idx) {
-                                        self.state.selected_cards.remove(pos);
-                                    } else if self.state.selected_cards.len() < 3 {
-                                        self.state.selected_cards.push(idx);
-                                        self.state.glint_t = 1.0;
-                                    }
-                                    self.sound.play(crate::audio::Sfx::Select);
-                                    self.mark_dirty();
+                                if idx < view.your_hand.len() {
+                                    self.trigger_ui_action(UiAction::ToggleCard(idx));
                                 }
                             }
                         }
-                        Key::Character(s) if self.state.screen == Screen::Game && (s.as_str() == "q" || s.as_str() == "Q") => {
+                        Key::Character(s) if s.eq_ignore_ascii_case("q") => {
                             if let Some(req) = self.state.handle_click(815, 492, &self.sound) {
                                 self.dispatch_client_req(req);
                             }
                             self.mark_dirty();
                         }
-                        Key::Character(s) if s.as_str() == "?" => {
-                            self.state.show_rules = !self.state.show_rules;
-                            if self.state.show_rules {
-                                self.state.show_leaderboard = false;
-                            }
-                            self.mark_dirty();
-                        }
                         _ => {}
-                    }
+                    },
+                    None => {}
                 }
             }
             WindowEvent::Resized(_) => {
@@ -382,9 +448,10 @@ fn main() {
 mod visual_tests {
     use super::*;
     use protocol::{
-        CardRank, GameMode, GameView, GunRule, LeaderboardEntry, LiarsDeckView, LiarsEventKind,
-        LiarsPlayerView, LiarsStage, LogEntry, LogKind, PlayerStats, RevolverMode, RoomPhase,
-        RoomSnapshot, SeatInfo,
+        CardRank, ComboType, DoudizhuCard, DoudizhuCombo, DoudizhuEventKind, DoudizhuPlayerView,
+        DoudizhuStage, DoudizhuView, GameMode, GameView, GunRule, LastPlayView, LeaderboardEntry,
+        LiarsDeckView, LiarsEventKind, LiarsPlayerView, LiarsStage, LogEntry, LogKind, PlayerStats,
+        RevolverMode, RoomPhase, RoomSnapshot, SeatInfo,
     };
 
     #[test]
@@ -410,7 +477,7 @@ mod visual_tests {
         render_frame(&mut app, &mut canvas, &font, &atlas);
         write_ppm_1x(&out_dir.join("01_profile.ppm"), &canvas);
 
-        // 2. Lobby (Shared Table Gun default!)
+        // 2. Liar's Deck Lobby (with Unified 3-Cartridge Switcher!)
         cfg.configured = true;
         let mut app2 = AppState::new(cfg.clone());
         app2.net_status = crate::net::NetStatus::Connected;
@@ -421,6 +488,7 @@ mod visual_tests {
                 avatar: 0,
                 title: "老影帝".into(),
                 stats: PlayerStats {
+                    score: 36,
                     games_played: 10,
                     wins: 6,
                     win_streak: 2,
@@ -438,6 +506,7 @@ mod visual_tests {
                 avatar: 5,
                 title: "大冤种".into(),
                 stats: PlayerStats {
+                    score: -18,
                     games_played: 10,
                     wins: 3,
                     false_challenges: 7,
@@ -446,7 +515,7 @@ mod visual_tests {
                 },
             },
         ];
-        app2.snapshot = Some(RoomSnapshot {
+        let base_lobby = RoomSnapshot {
             room_id: "tavern".into(),
             phase: RoomPhase::Lobby,
             game_mode: GameMode::LiarsDeck,
@@ -487,13 +556,184 @@ mod visual_tests {
             room_log: vec![
                 LogEntry { seq: 1, kind: LogKind::System, text: "老王 进入房间".into() },
                 LogEntry { seq: 2, kind: LogKind::System, text: "阿强 进入房间".into() },
-                LogEntry { seq: 3, kind: LogKind::System, text: "规则已切换: 桌面共枪 / 6发弹仓".into() },
+                LogEntry { seq: 3, kind: LogKind::System, text: "骗子酒馆 · 桌面共枪 / 6发弹仓".into() },
             ],
-        });
+        };
+        app2.snapshot = Some(base_lobby.clone());
         render_frame(&mut app2, &mut canvas, &font, &atlas);
-        write_ppm_1x(&out_dir.join("02_lobby.ppm"), &canvas);
+        write_ppm_1x(&out_dir.join("02_lobby_liars.ppm"), &canvas);
 
-        // 3. Active Game (Shared Table Gun at 3/6 tension + fanned lifted cards!)
+        // 3. Doudizhu Lobby & Active Game
+        let mut dz_app = AppState::new(cfg.clone());
+        dz_app.net_status = crate::net::NetStatus::Connected;
+        let mut dz_snap = base_lobby.clone();
+        dz_snap.game_mode = GameMode::Doudizhu;
+        dz_app.snapshot = Some(dz_snap.clone());
+        render_frame(&mut dz_app, &mut canvas, &font, &atlas);
+        write_ppm_1x(&out_dir.join("09_lobby_doudizhu.ppm"), &canvas);
+
+        dz_app.screen = Screen::Game;
+        dz_snap.phase = RoomPhase::InGame;
+        let sample_hand: Vec<DoudizhuCard> = [17u8, 16, 15, 15, 14, 13, 12, 11, 10, 10, 9, 8, 7, 6, 5, 4, 3]
+            .into_iter()
+            .enumerate()
+            .map(|(i, r)| DoudizhuCard {
+                id: i as u8,
+                rank: r,
+                suit: if r >= 16 { -1 } else { (i % 4) as i8 },
+            })
+            .collect();
+        dz_app.dz_selected = vec![2, 3];
+        dz_snap.game_view = Some(GameView::Doudizhu(DoudizhuView {
+            stage: DoudizhuStage::Playing,
+            players: vec![
+                DoudizhuPlayerView {
+                    device_id: "dev-me".into(),
+                    name: "老王".into(),
+                    avatar: 0,
+                    title: "老影帝".into(),
+                    online: true,
+                    card_count: 17,
+                    is_landlord: true,
+                    bid: 3,
+                    is_turn: true,
+                },
+                DoudizhuPlayerView {
+                    device_id: "dev-2".into(),
+                    name: "阿强".into(),
+                    avatar: 5,
+                    title: "大冤种".into(),
+                    online: true,
+                    card_count: 15,
+                    is_landlord: false,
+                    bid: 1,
+                    is_turn: false,
+                },
+                DoudizhuPlayerView {
+                    device_id: "dev-3".into(),
+                    name: "小白".into(),
+                    avatar: 1,
+                    title: "防弹衣".into(),
+                    online: true,
+                    card_count: 17,
+                    is_landlord: false,
+                    bid: 0,
+                    is_turn: false,
+                },
+            ],
+            your_hand: sample_hand,
+            bottom: vec![
+                DoudizhuCard { id: 51, rank: 14, suit: 0 },
+                DoudizhuCard { id: 52, rank: 9, suit: 1 },
+                DoudizhuCard { id: 53, rank: 5, suit: 2 },
+            ],
+            bottom_revealed: true,
+            landlord_idx: 0,
+            bid_turn: 0,
+            highest_bid: 3,
+            turn_idx: 0,
+            last_play: Some(LastPlayView {
+                player_idx: 1,
+                player_name: "阿强".into(),
+                combo: DoudizhuCombo {
+                    combo_type: ComboType::Pair,
+                    main: 13,
+                    len: 2,
+                    cards: vec![
+                        DoudizhuCard { id: 40, rank: 13, suit: 0 },
+                        DoudizhuCard { id: 41, rank: 13, suit: 1 },
+                    ],
+                },
+            }),
+            base: 3,
+            mult: 2,
+            result: None,
+            banner_text: "阿强 打出对K，轮到 老王".into(),
+            event_log: vec![
+                LogEntry { seq: 1, kind: LogKind::Bid, text: "老王 叫 3 分成为地主".into() },
+                LogEntry { seq: 2, kind: LogKind::Play, text: "阿强 出 对子 [K♠ K♥]".into() },
+            ],
+            event_seq: 3,
+            last_event: Some(DoudizhuEventKind::Play),
+            is_spectator: false,
+        }));
+        dz_app.snapshot = Some(dz_snap);
+        render_frame(&mut dz_app, &mut canvas, &font, &atlas);
+        write_ppm_1x(&out_dir.join("10_doudizhu_playing.ppm"), &canvas);
+
+        // 4. Energy Duel Lobby, Blind Draft & Battle
+        let mut duel_app = AppState::new(cfg.clone());
+        duel_app.net_status = crate::net::NetStatus::Connected;
+        let mut ds = base_lobby.clone();
+        ds.game_mode = GameMode::Duel;
+        duel_app.snapshot = Some(ds.clone());
+        render_frame(&mut duel_app, &mut canvas, &font, &atlas);
+        write_ppm_1x(&out_dir.join("11_lobby_duel.ppm"), &canvas);
+
+        duel_app.screen = Screen::Game;
+        ds.phase = RoomPhase::InGame;
+        let mut dv = protocol::DuelView {
+            match_id: 1,
+            practice: false,
+            round: 0,
+            own_move: None,
+            last: None,
+            result: None,
+            log: vec![],
+            players: std::array::from_fn(|i| protocol::Fighter {
+                device_id: ds.seats[i].device_id.clone(),
+                name: ds.seats[i].name.clone(),
+                hp: 6,
+                energy: 2,
+                hero: None,
+                locked: false,
+                online: true,
+                progress: 0,
+            }),
+        };
+        ds.game_view = Some(GameView::Duel(dv.clone()));
+        duel_app.snapshot = Some(ds.clone());
+        render_frame(&mut duel_app, &mut canvas, &font, &atlas);
+        assert_eq!(
+            duel_app
+                .hitboxes
+                .iter()
+                .filter(|h| matches!(h.action, UiAction::DuelAction(_)))
+                .count(),
+            4
+        );
+        write_ppm_1x(&out_dir.join("12_duel_draft.ppm"), &canvas);
+
+        dv.round = 2;
+        dv.players[0].hero = Some(protocol::Hero::Assassin);
+        dv.players[1].hero = Some(protocol::Hero::Knight);
+        dv.players[0].energy = 3;
+        dv.players[1].energy = 3;
+        dv.last = Some(protocol::Clash {
+            round: 1,
+            moves: [protocol::Move::Charge; 2],
+            damage: [0; 2],
+            passive: [false; 2],
+        });
+        dv.log.push(LogEntry {
+            seq: 1,
+            kind: LogKind::Play,
+            text: "01  储能 / 储能 · 无伤".into(),
+        });
+        ds.game_view = Some(GameView::Duel(dv));
+        duel_app.snapshot = Some(ds);
+        render_frame(&mut duel_app, &mut canvas, &font, &atlas);
+        assert_eq!(
+            duel_app
+                .hitboxes
+                .iter()
+                .filter(|h| matches!(h.action, UiAction::DuelAction(_)))
+                .count(),
+            4
+        );
+        write_ppm_1x(&out_dir.join("13_duel_battle.ppm"), &canvas);
+
+        // 5. Liar's Deck Active Game + Modals
         app2.screen = Screen::Game;
         app2.selected_cards = vec![0, 2];
         app2.card_lift = [24.0, 0.0, 24.0, 0.0, 0.0];
@@ -580,83 +820,13 @@ mod visual_tests {
             })),
         });
         render_frame(&mut app2, &mut canvas, &font, &atlas);
-        write_ppm_1x(&out_dir.join("03_ingame.ppm"), &canvas);
+        write_ppm_1x(&out_dir.join("03_ingame_liars.ppm"), &canvas);
 
-        // 4. Rules modal
         app2.show_rules = true;
         render_frame(&mut app2, &mut canvas, &font, &atlas);
         write_ppm_1x(&out_dir.join("04_rules.ppm"), &canvas);
         app2.show_rules = false;
 
-        // 5. Reveal preview
-        if let Some(snap) = &mut app2.snapshot {
-            if let Some(GameView::LiarsDeck(v)) = &mut snap.game_view {
-                v.stage = LiarsStage::Reveal;
-                v.reveal = Some(protocol::RevealView {
-                    challenger_id: "dev-me".into(),
-                    challenger_name: "老王".into(),
-                    accused_id: "dev-2".into(),
-                    accused_name: "阿强".into(),
-                    revealed_cards: vec![CardRank::Queen, CardRank::King],
-                    was_liar: true,
-                    victim_id: "dev-2".into(),
-                    victim_name: "阿强".into(),
-                });
-                v.event_log.push(LogEntry { seq: 4, kind: LogKind::Challenge, text: "老王 质疑 阿强，翻出 [Q/K]".into() });
-                v.event_log.push(LogEntry { seq: 5, kind: LogKind::VerdictBad, text: "有假牌! 阿强 撒谎被抓，接受桌面共枪惩罚".into() });
-            }
-        }
-        app2.reveal_t = 1.0;
-        render_frame(&mut app2, &mut canvas, &font, &atlas);
-        write_ppm_1x(&out_dir.join("05_reveal.ppm"), &canvas);
-
-        // 6. Revolver preview
-        if let Some(snap) = &mut app2.snapshot {
-            if let Some(GameView::LiarsDeck(v)) = &mut snap.game_view {
-                v.stage = LiarsStage::Revolver;
-                v.reveal = Some(protocol::RevealView {
-                    challenger_id: "dev-me".into(),
-                    challenger_name: "老王".into(),
-                    accused_id: "dev-2".into(),
-                    accused_name: "阿强".into(),
-                    revealed_cards: vec![CardRank::Queen, CardRank::King],
-                    was_liar: true,
-                    victim_id: "dev-me".into(),
-                    victim_name: "老王".into(),
-                });
-            }
-        }
-        app2.hammer_cock = 1.0;
-        render_frame(&mut app2, &mut canvas, &font, &atlas);
-        write_ppm_1x(&out_dir.join("06_revolver.ppm"), &canvas);
-
-        // 7. Live Gunshot BANG! preview (8-ray pixel muzzle blast + BANG! stamp + sparks!)
-        if let Some(snap) = &mut app2.snapshot {
-            if let Some(GameView::LiarsDeck(v)) = &mut snap.game_view {
-                v.stage = LiarsStage::ShotResult;
-                v.shot_outcome = Some(protocol::ShotOutcomeView {
-                    victim_id: "dev-me".into(),
-                    victim_name: "老王".into(),
-                    shot_number: 4,
-                    max_chambers: 6,
-                    was_lethal: true,
-                });
-                v.event_log.push(LogEntry {
-                    seq: 6,
-                    kind: LogKind::ShotLethal,
-                    text: "砰! 第 4/6 发中弹! 老王 出局，桌面共枪重新装填".into(),
-                });
-            }
-        }
-        app2.hammer_cock = 0.0;
-        app2.muzzle_flash = 0.85;
-        app2.red_flash = 0.25;
-        render_frame(&mut app2, &mut canvas, &font, &atlas);
-        write_ppm_1x(&out_dir.join("07_bang.ppm"), &canvas);
-        app2.muzzle_flash = 0.0;
-        app2.red_flash = 0.0;
-
-        // 8. Leaderboard modal
         app2.show_leaderboard = true;
         render_frame(&mut app2, &mut canvas, &font, &atlas);
         write_ppm_1x(&out_dir.join("08_leaderboard.ppm"), &canvas);

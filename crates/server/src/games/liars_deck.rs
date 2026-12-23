@@ -671,10 +671,6 @@ impl GameEngine for LiarsDeckEngine {
         GameMode::LiarsDeck
     }
 
-    fn revolver_mode(&self) -> RevolverMode {
-        self.revolver_mode
-    }
-
     fn handle_action(
         &mut self,
         actor_id: &str,
@@ -703,6 +699,7 @@ impl GameEngine for LiarsDeckEngine {
                     Err("当前不能发下一轮".into())
                 }
             }
+            _ => Err("当前牌局不支持该操作".into()),
         }
     }
 
@@ -805,6 +802,37 @@ impl GameEngine for LiarsDeckEngine {
 
     fn is_finished(&self) -> bool {
         self.stage == LiarsStage::MatchOver
+    }
+
+    fn event_seq(&self) -> u64 {
+        self.event_seq
+    }
+
+    fn auto_beat(&self) -> Option<(u64, std::time::Duration)> {
+        let ms = match self.stage {
+            LiarsStage::Reveal => 2400,
+            LiarsStage::ShotResult => 2100,
+            _ => return None,
+        };
+        Some((self.event_seq, std::time::Duration::from_millis(ms)))
+    }
+
+    fn auto_advance_if_seq(&mut self, expected_seq: u64) -> Option<ActionOutcome> {
+        if self.event_seq != expected_seq {
+            return None;
+        }
+        match self.stage {
+            LiarsStage::Reveal => {
+                self.enter_revolver_stage();
+                Some(ActionOutcome::default())
+            }
+            LiarsStage::ShotResult => {
+                let starter = self.next_starter_idx;
+                self.deal_new_hand(starter);
+                Some(ActionOutcome::default())
+            }
+            _ => None,
+        }
     }
 }
 

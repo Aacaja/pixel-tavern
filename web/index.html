@@ -1484,7 +1484,8 @@
   /* Demo quick switcher strip (ONLY visible in ?demo= interactive preview mode, hidden when &clean=1!) */
   .demo-bar {
     position: fixed;
-    top: 4px;
+    bottom: 4px;
+    top: auto;
     left: 50%;
     transform: translateX(-50%);
     z-index: 90;
@@ -1558,6 +1559,8 @@
     .rules-cols { grid-template-columns: 1fr; }
     .lb-header, .lb-row { grid-template-columns: 44px 1.2fr 1fr 40px 40px 40px 40px; gap: 4px; padding: 8px; }
   }
+/* DOUDIZHU_CSS */
+/* DUEL_CSS */
 </style>
 </head>
 <body>
@@ -1659,7 +1662,11 @@ const Sound = (() => {
     },
     victory() {
       [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.18, 'triangle', 0.065, f * 1.01, i * 0.09));
-    }
+    },
+    deal() { noise(0.05, 2200, 0.05); tone(300, 0.07, 'triangle', 0.04, 200); },
+    bid() { tone(523, 0.09, 'triangle', 0.055, 659); tone(784, 0.12, 'triangle', 0.05, 880, 0.08); },
+    pass() { tone(320, 0.09, 'triangle', 0.035, 230); },
+    bomb() { noise(0.34, 900, 0.3); noise(0.12, 3400, 0.24); tone(140, 0.3, 'sawtooth', 0.2, 30); }
   };
 })();
 
@@ -2821,12 +2828,23 @@ function showToast(msg) {
 }
 
 function applySnapshot(snap) {
+  const duel = snap.game_view?.Duel;
+  const oldDuel = State.snapshot?.game_view?.Duel;
   const prevStage = State.lastStage;
   const prevPile = State.lastPileCount;
   State.snapshot = snap;
 
   if (State.configured) {
     State.screen = snap.game_view ? 'game' : 'lobby';
+  }
+
+  const dzView = snap.game_view && snap.game_view.Doudizhu;
+  if (dzView) {
+    applyDoudizhuSnapshot(dzView);
+    State.lastStage = null;
+    State.lastPileCount = 0;
+    render();
+    return;
   }
 
   const view = snap.game_view && snap.game_view.LiarsDeck;
@@ -2876,6 +2894,9 @@ function applySnapshot(snap) {
   }
 
   render();
+  if (duel && oldDuel && duel.match_id === oldDuel.match_id && duel.last?.round !== oldDuel.last?.round) {
+    duelEffects(duel);
+  }
 }
 
 /* ============================================================================
@@ -3084,11 +3105,11 @@ function renderTopbar(islandText, islandClass, showRestart) {
 
       <div class="top-actions">
         ${showRestart
-          ? `<button class="px-btn danger" data-act="restart">${PixelArt.iconImg('restart', 14)}重开</button>`
+          ? `<button class="px-btn danger" data-act="restart" ${State.snapshot?.game_view?.Duel?.players.some(p => p.online && p.device_id) && !State.snapshot.game_view.Duel.players.some(p => p.device_id === State.deviceId) ? 'disabled' : ''}>${PixelArt.iconImg('restart', 14)}${State.snapshot?.game_mode === 'Duel' ? '回大厅' : '重开'}</button>`
           : `<button class="px-btn" data-act="profile">${PixelArt.iconImg('mask', 14)}档案</button>`
         }
         <button class="px-btn ${State.showRules ? 'gold-active' : ''}" data-act="rules">${PixelArt.iconImg('scroll', 14)}规则</button>
-        <button class="px-btn ${State.showLeaderboard ? 'gold-active' : ''}" data-act="leaderboard">${PixelArt.iconImg('trophy', 14)}排行</button>
+        <button class="px-btn ${State.showLeaderboard ? 'gold-active' : ''}" data-act="leaderboard">${PixelArt.iconImg('trophy', 14)}${State.snapshot?.game_mode === 'Duel' ? '牌局榜' : '排行'}</button>
         <button class="px-btn" data-act="mute">${PixelArt.iconImg(Sound.isMuted() ? 'soundOff' : 'soundOn', 14)}${Sound.isMuted() ? '静音' : '音效'}</button>
         ${showSave ? `<button class="px-btn" data-act="save-local" title="下载单文件到本地桌面或安装为应用">${PixelArt.iconImg('download', 14)}${saveLabel}</button>` : ''}
       </div>
@@ -3111,14 +3132,14 @@ function renderProfileScreen() {
         <div class="hero-stage">
           <div class="hero-title">QUEUE</div>
           <div class="hero-rule"></div>
-          <div class="hero-sub">HI-BIT PIXEL ARCADE · LIAR'S DECK · 2-6 PLAYERS</div>
+          <div class="hero-sub">骗子酒馆 · 斗地主 · 蓄能对决</div>
           <div class="hero-cards">
             <div class="hero-card">${PixelArt.cardImg('Queen', 96, 136)}</div>
             <div class="hero-card">${PixelArt.cardImg('Joker', 102, 144)}</div>
             <div class="hero-card">${PixelArt.cardImg('King', 96, 136)}</div>
           </div>
           <canvas class="px" data-revolver="idle" data-chambers="6" data-fired="1" width="68" height="68" style="width:116px;height:116px;"></canvas>
-          <div style="font-family:var(--px-12);font-size:12px;color:var(--text-dim);letter-spacing:1px;">数字 1-5 选牌 · SPACE 出牌 · Q 质疑开牌</div>
+          <div style="font-family:var(--px-12);font-size:12px;color:var(--text-dim);letter-spacing:1px;">入座后切换游戏卡带 · 蓄能对决支持单人陪练</div>
         </div>
 
         <div class="px-panel profile-card">
@@ -3157,20 +3178,50 @@ function renderProfileScreen() {
   `;
 }
 
+/* ============================================================================
+   UNIFIED MULTI-GAME CARTRIDGE REGISTRY & MODULAR CARTRIDGES
+   ============================================================================ */
+const CARTRIDGES = [
+  { id: 'LiarsDeck', name: '骗子酒馆', tag: '2-6人', min: 2, max: 6 },
+  { id: 'Doudizhu',  name: '斗地主',   tag: '3人',   min: 3, max: 3 },
+  { id: 'Duel',      name: '蓄能对决', tag: '1V1',   min: 2, max: 2 },
+];
+
+function renderCartridgeBar(snap) {
+  const mode = (snap && snap.game_mode) || 'LiarsDeck';
+  return `<div class="px-panel cartridge-bar">${CARTRIDGES.map((c) => `
+    <button class="cartridge ${mode === c.id ? 'active' : ''}" data-act="mode" data-val="${c.id}">
+      ${c.name}<span>${c.tag}</span>
+    </button>`).join('')}</div>`;
+}
+
+const duelArt = /* DUEL_ART */ null;
+/* DOUDIZHU_JS */
+/* DUEL_JS */
+
 function renderLobbyScreen() {
-  const snap = State.snapshot || { seats: [], revolver_mode: 'Classic6', gun_rule: 'SharedTable', room_log: [] };
+  const snap = State.snapshot || { game_mode: 'LiarsDeck', seats: [], revolver_mode: 'Classic6', gun_rule: 'SharedTable', room_log: [] };
+  if (snap.game_mode === 'Duel') return duelLobby(snap);
+
   const seats = snap.seats || [];
-  const onlineCnt = seats.filter((s) => s.online).length;
+  const onlineSeats = seats.filter((s) => s.online);
+  const readySeats = onlineSeats.filter((s) => s.join_next_round !== false);
+  const onlineCnt = onlineSeats.length;
   const isShared = snap.gun_rule !== 'Individual';
   const is6 = snap.revolver_mode !== 'Fast4';
+  const isDz = snap.game_mode === 'Doudizhu';
+  const maxSeats = isDz ? 3 : 6;
+  const minSeats = isDz ? 3 : 2;
+  const seatedCount = Math.min(readySeats.length, maxSeats);
+  const me = seats.find((s) => s.device_id === State.deviceId);
 
   const islandText = State.netStatus === 'connected'
-    ? `#${State.roomId} · ${Math.min(onlineCnt, 6)} / 6 就座 · ${gunRuleLabel(snap.gun_rule)}`
+    ? `#${State.roomId} · ${seatedCount} / ${maxSeats} 就座 · ${isDz ? '斗地主' : gunRuleLabel(snap.gun_rule)}`
     : (State.netStatus === 'connecting' ? `正在连接 ${State.serverHost}...` : '连接已断开，自动重连中...');
 
   let seatsHtml = '';
-  for (let i = 0; i < 6; i++) {
-    const s = seats[i];
+  for (let i = 0; i < maxSeats; i++) {
+    const s = readySeats[i];
     if (s) {
       const isMe = s.device_id === State.deviceId;
       seatsHtml += `
@@ -3193,15 +3244,16 @@ function renderLobbyScreen() {
     ${renderTopbar(islandText, '', false)}
     <div class="main-view">
       <div class="lobby-left">
+        ${renderCartridgeBar(snap)}
         <div class="tabletop lobby-table">
           <div class="tabletop-felt">
             <div class="tabletop-track"></div>
             <div class="lobby-table-inner">
               <div class="lobby-table-head">
-                <h3>牌桌席位 · 骗子酒馆</h3>
-                <span style="font-family:var(--px-12);font-size:12px;color:var(--text-sub);">${onlineCnt >= 5 ? '5-6人自动扩容 30 张牌' : '2-4人标准 20 张牌'}</span>
+                <h3>牌桌席位 · ${isDz ? '斗地主' : '骗子酒馆'}</h3>
+                <span style="font-family:var(--px-12);font-size:12px;color:var(--text-sub);">${isDz ? '3 人同房 · 54 张牌 · 叫分抢地主' : (onlineCnt >= 5 ? '5-6人自动扩容 30 张牌' : '2-4人标准 20 张牌')}</span>
               </div>
-              <div class="seats-grid">${seatsHtml}</div>
+              <div class="seats-grid ${isDz ? 'dz-seats' : ''}">${seatsHtml}</div>
             </div>
           </div>
         </div>
@@ -3209,6 +3261,16 @@ function renderLobbyScreen() {
 
       <aside class="sidebar">
         <div class="px-panel config-card">
+          ${isDz ? `
+          <div class="dz-lobby-cards">
+            ${PokerArt.cardImg({ rank: 17, suit: -1 }, 54, 76)}
+            ${PokerArt.cardImg({ rank: 16, suit: -1 }, 54, 76)}
+            ${PokerArt.cardImg({ rank: 15, suit: 0 }, 54, 76)}
+          </div>
+          <div class="mode-desc dz">
+            54 张牌 · 各 17 张 · 底牌 3 张归地主。叫分最高者当地主，先出完者胜；炸弹/王炸/春天翻倍，掉线自动托管。
+          </div>
+          ${onlineCnt > 3 || (me && !me.join_next_round) ? `<button class="px-btn" data-act="toggle-join-next">${me?.join_next_round ? '让出席位 · 观战' : '申请入座'}</button>` : ''}` : `
           <div class="config-revolver-wrap">
             <canvas class="px" data-revolver="idle" data-chambers="${is6 ? 6 : 4}" data-fired="${isShared ? 1 : 0}" width="64" height="64" style="width:94px;height:94px;"></canvas>
           </div>
@@ -3231,11 +3293,11 @@ function renderLobbyScreen() {
 
           <div class="mode-desc">
             ${isShared ? '全场共用桌中央同一把左轮，打响才重新装填' : '每名玩家各自持枪，独立累计开枪进度'}
-          </div>
+          </div>`}
         </div>
 
-        <button class="px-btn primary" style="height:48px;font-size:16px;" data-act="start-game" ${onlineCnt < 2 ? 'disabled' : ''}>
-          ${onlineCnt >= 2 ? `开始对局 (${Math.min(onlineCnt, 6)}人)` : '等待至少 2 人就座'}
+        <button class="px-btn primary" style="height:48px;font-size:16px;" data-act="start-game" ${seatedCount < minSeats ? 'disabled' : ''}>
+          ${seatedCount >= minSeats ? `开始对局 (${seatedCount}人)` : `等待至少 ${minSeats} 人就座`}
         </button>
 
         ${renderChronicle('房间动态', snap.room_log || [])}
@@ -3248,7 +3310,7 @@ function renderChronicle(title, entries) {
   const listHtml = entries.length === 0
     ? `<div style="color:var(--text-dim);font-size:12px;padding:6px 2px;">静待开局…</div>`
     : entries.slice(-40).map((e) => {
-        const isDiamond = ['Play', 'Challenge', 'VerdictBad', 'ShotLethal', 'Win'].includes(e.kind);
+        const isDiamond = ['Play', 'Challenge', 'VerdictBad', 'ShotLethal', 'Win', 'Bomb', 'Rocket'].includes(e.kind);
         return `
           <div class="log-item kind-${esc(e.kind)}">
             <span class="log-marker ${isDiamond ? 'diamond' : ''}"></span>
@@ -3269,6 +3331,8 @@ function renderChronicle(title, entries) {
 
 function renderGameScreen() {
   const snap = State.snapshot;
+  if (snap?.game_view?.Duel) return duelGame(snap.game_view.Duel, snap);
+  if (snap?.game_view?.Doudizhu) return renderDoudizhuScreen(snap.game_view.Doudizhu, snap);
   const view = snap && snap.game_view && snap.game_view.LiarsDeck;
   if (!view) return renderLobbyScreen();
 
@@ -3604,9 +3668,12 @@ function renderGameScreen() {
 }
 
 function renderRulesModal() {
+  const mode = State.snapshot?.game_mode;
+  if (mode === 'Duel' || State.snapshot?.game_view?.Duel) return duelRules();
+  if (mode === 'Doudizhu' || State.snapshot?.game_view?.Doudizhu) return renderDoudizhuRulesModal();
   return `
     <div class="modal-backdrop" data-act="close-modals">
-      <div class="px-panel accent-gold modal-box" onclick="event.stopPropagation()">
+      <div class="px-panel accent-gold modal-box">
         <div class="modal-head">
           <h2>${PixelArt.iconImg('scroll', 18)}游戏规则 · 骗子酒馆</h2>
           <button class="px-btn" data-act="close-modals">关闭</button>
@@ -3681,7 +3748,7 @@ function renderLeaderboardModal() {
 
   return `
     <div class="modal-backdrop" data-act="close-modals">
-      <div class="px-panel accent-gold modal-box" onclick="event.stopPropagation()">
+      <div class="px-panel accent-gold modal-box">
         <div class="modal-head">
           <h2>${PixelArt.iconImg('trophy', 18)}车队处刑榜</h2>
           <button class="px-btn" data-act="close-modals">关闭</button>
@@ -3727,6 +3794,8 @@ function render() {
         <button data-act="demo" data-val="safe">演练空枪</button>
         <button data-act="demo" data-val="rules">规则</button>
         <button data-act="demo" data-val="leaderboard">排行</button>
+        <button data-act="demo" data-val="doudizhu">斗地主</button>
+        <button data-act="demo" data-val="duel">蓄能对决</button>
       </div>`;
   }
 
@@ -3743,6 +3812,7 @@ function render() {
 document.getElementById('app-shell').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-act]');
   if (!btn || btn.disabled) return;
+  if (e.target.closest('.modal-box') && btn.classList.contains('modal-backdrop')) return;
   const act = btn.dataset.act;
   const val = btn.dataset.val;
 
@@ -3820,6 +3890,85 @@ document.getElementById('app-shell').addEventListener('click', (e) => {
       }
       break;
 
+    case 'mode': {
+      const s = State.snapshot;
+      if (s && val !== s.game_mode) {
+        Sound.click();
+        sendMsg({
+          ConfigureLobby: {
+            game_mode: val,
+            revolver_mode: s.revolver_mode || 'Classic6',
+            gun_rule: s.gun_rule || 'SharedTable',
+          }
+        });
+      }
+      break;
+    }
+
+    case 'practice':
+      Sound.cardPlay();
+      sendMsg('PracticeDuel');
+      break;
+
+    case 'hero':
+    case 'duel-move': {
+      const v = State.snapshot?.game_view?.Duel;
+      if (!v || v.result || State.netStatus !== 'connected') return;
+      const match_id = v.match_id;
+      Sound.cardSelect();
+      sendMsg({ Action: act === 'hero' ? { DuelPick: { match_id, hero: val } } : { DuelMove: { match_id, round: v.round, choice: val } } });
+      break;
+    }
+
+    case 'dz-bid':
+      Sound.bid();
+      dzSend({ DoudizhuBid: { score: parseInt(val, 10) } });
+      break;
+
+    case 'dz-toggle-card': {
+      const id = parseInt(val, 10);
+      const i = State.dzSelected.indexOf(id);
+      if (i >= 0) State.dzSelected.splice(i, 1); else State.dzSelected.push(id);
+      State.dzHintList = [];
+      Sound.cardSelect();
+      render();
+      break;
+    }
+
+    case 'dz-play': {
+      const ids = State.dzSelected.slice();
+      if (!ids.length) { showToast('先点选要出的牌'); return; }
+      State.dzSelected = [];
+      Sound.cardPlay();
+      dzSend({ DoudizhuPlay: { card_ids: ids } });
+      break;
+    }
+
+    case 'dz-pass':
+      Sound.pass();
+      dzSend('DoudizhuPass');
+      break;
+
+    case 'dz-hint': {
+      const view = State.snapshot && State.snapshot.game_view && State.snapshot.game_view.Doudizhu;
+      if (!view) break;
+      const cands = dzCandidates(view.your_hand);
+      const last = view.last_play ? view.last_play.combo : null;
+      State.dzHintList = last ? cands.filter(c => dzBeats(c, last)) : cands;
+      State.dzHintList.sort((a, b) => a.cards.length - b.cards.length || a.main - b.main);
+      if (!State.dzHintList.length) { showToast('没有能压过的牌，点「不出」'); break; }
+      const cb = State.dzHintList[State.dzHintIdx++ % State.dzHintList.length];
+      State.dzSelected = cb.cards.map(c => c.id);
+      Sound.cardSelect();
+      render();
+      break;
+    }
+
+    case 'dz-next':
+      Sound.cardPlay();
+      dzSend('DoudizhuNextGame');
+      break;
+
     case 'gun-rule':
       Sound.click();
       if (State.snapshot) {
@@ -3852,6 +4001,7 @@ document.getElementById('app-shell').addEventListener('click', (e) => {
       break;
 
     case 'restart':
+      if (State.snapshot?.game_view?.Duel && !State.snapshot.game_view.Duel.result && !confirm('结束本局并让全房返回大厅？')) return;
       Sound.click();
       sendMsg('RestartToLobby');
       break;
@@ -3963,7 +4113,25 @@ document.addEventListener('keydown', (e) => {
     }
     return;
   }
-  if (State.screen !== 'game') return;
+  if (State.screen !== 'game' || State.showRules || State.showLeaderboard) return;
+  if (State.snapshot?.game_view?.Duel) {
+    if (!e.repeat && /^[1-4]$/.test(e.key)) document.querySelectorAll('[data-act="duel-move"]')[Number(e.key) - 1]?.click();
+    return;
+  }
+  if (State.snapshot?.game_view?.Doudizhu) {
+    if (e.key >= '1' && e.key <= '9') {
+      const el = document.querySelectorAll('.dz-hand-card')[parseInt(e.key, 10) - 1];
+      if (el) el.click();
+    } else if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      document.querySelector('[data-act="dz-play"]')?.click();
+    } else if (e.key.toLowerCase() === 'q') {
+      document.querySelector('[data-act="dz-pass"]')?.click();
+    } else if (e.key.toLowerCase() === 'h') {
+      document.querySelector('[data-act="dz-hint"]')?.click();
+    }
+    return;
+  }
   if (e.key >= '1' && e.key <= '5') {
     const idx = parseInt(e.key, 10) - 1;
     document.querySelector(`.hand-card-btn[data-val="${idx}"]`)?.click();
@@ -4102,18 +4270,65 @@ function loadDemo(mode) {
     State.screen = 'game';
     State.showLeaderboard = true;
     render();
+  } else if (mode === 'doudizhu') {
+    State.snapshot = makeMockDoudizhuSnapshot();
+    State.dzSelected = [];
+    State.lastDzSeq = 0;
+    State.screen = 'game';
+    render();
+  } else if (mode === 'duel') {
+    State.snapshot = makeMockDuelSnapshot(2);
+    State.screen = 'game';
+    render();
+  } else if (mode === 'duel-lobby') {
+    const s = makeMockSnapshot(null);
+    s.game_mode = 'Duel';
+    State.snapshot = s;
+    State.screen = 'lobby';
+    render();
+  } else if (mode === 'dz-lobby') {
+    const s = makeMockSnapshot(null);
+    s.game_mode = 'Doudizhu';
+    State.snapshot = s;
+    State.screen = 'lobby';
+    render();
   }
 }
 
 function handleDemoAction(msg) {
   if (msg.ConfigureLobby && State.snapshot) {
+    State.snapshot.game_mode = msg.ConfigureLobby.game_mode || State.snapshot.game_mode;
     State.snapshot.gun_rule = msg.ConfigureLobby.gun_rule;
     State.snapshot.revolver_mode = msg.ConfigureLobby.revolver_mode;
     render();
   } else if (msg === 'StartGame') {
-    loadDemo('ingame');
+    const m = State.snapshot?.game_mode;
+    if (m === 'Doudizhu') loadDemo('doudizhu');
+    else if (m === 'Duel') loadDemo('duel');
+    else loadDemo('ingame');
+  } else if (msg === 'PracticeDuel') {
+    loadDemo('duel');
   } else if (msg === 'RestartToLobby') {
-    loadDemo('lobby');
+    const m = State.snapshot?.game_mode;
+    if (m === 'Doudizhu') loadDemo('dz-lobby');
+    else if (m === 'Duel') loadDemo('duel-lobby');
+    else loadDemo('lobby');
+  } else if (msg.Action && msg.Action.DoudizhuPlay) {
+    const v = State.snapshot?.game_view?.Doudizhu;
+    if (v) {
+      const ids = msg.Action.DoudizhuPlay.card_ids || [];
+      const played = v.your_hand.filter(c => ids.includes(c.id));
+      v.your_hand = v.your_hand.filter(c => !ids.includes(c.id));
+      v.players[0].card_count = v.your_hand.length;
+      const cb = dzIdentify(played) || { combo_type: 'SINGLE', main: played[0]?.rank || 3, len: played.length, cards: played };
+      v.last_play = { player_idx: 0, player_name: '老王', combo: cb };
+      v.event_seq++;
+      v.last_event = 'PLAY';
+      State.dzSelected = [];
+      render();
+    }
+  } else if (msg.Action === 'DoudizhuNextGame') {
+    loadDemo('doudizhu');
   } else if (msg.Action === 'LiarsChallenge') {
     loadDemo('reveal');
   } else if (msg.Action === 'LiarsPullTrigger') {

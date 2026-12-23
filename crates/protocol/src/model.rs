@@ -4,17 +4,71 @@ pub const MAX_PLAYERS: usize = 6;
 pub const MIN_PLAYERS: usize = 2;
 pub const AVATAR_COUNT: u8 = 8;
 
-/// Available game modes in the extensible tavern framework.
+/// Available game cartridges in the extensible Queue framework.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GameMode {
     LiarsDeck,
+    Doudizhu,
+    Duel,
 }
 
 impl GameMode {
+    /// Ordered list of installed game cartridges shown in the lobby switcher.
+    pub const ALL: [GameMode; 3] = [GameMode::LiarsDeck, GameMode::Doudizhu, GameMode::Duel];
+
     pub fn display_name(&self) -> &'static str {
         match self {
-            GameMode::LiarsDeck => "骗子牌局",
+            GameMode::LiarsDeck => "骗子酒馆",
+            GameMode::Doudizhu => "斗地主",
+            GameMode::Duel => "蓄能对决",
         }
+    }
+
+    pub fn short_tag(&self) -> &'static str {
+        match self {
+            GameMode::LiarsDeck => "2-6人",
+            GameMode::Doudizhu => "3人",
+            GameMode::Duel => "1V1",
+        }
+    }
+
+    pub fn tagline(&self) -> &'static str {
+        match self {
+            GameMode::LiarsDeck => "双左轮嘴炮博弈",
+            GameMode::Doudizhu => "三人叫分抢地主",
+            GameMode::Duel => "双人盲选同时出招",
+        }
+    }
+
+    pub fn min_players(&self) -> usize {
+        match self {
+            GameMode::LiarsDeck => MIN_PLAYERS,
+            GameMode::Doudizhu => 3,
+            GameMode::Duel => 2,
+        }
+    }
+
+    pub fn max_players(&self) -> usize {
+        match self {
+            GameMode::LiarsDeck => MAX_PLAYERS,
+            GameMode::Doudizhu => 3,
+            GameMode::Duel => 2,
+        }
+    }
+
+    /// Whether a solo player in the room can launch a bot practice match.
+    pub fn supports_practice(&self) -> bool {
+        matches!(self, GameMode::Duel)
+    }
+
+    /// Whether only active seated fighters may start/abort the match.
+    pub fn restricts_control_to_seated(&self) -> bool {
+        matches!(self, GameMode::Duel)
+    }
+
+    /// Whether outcomes record into the shared squad card leaderboard.
+    pub fn uses_global_leaderboard(&self) -> bool {
+        !matches!(self, GameMode::Duel)
     }
 }
 
@@ -72,6 +126,9 @@ pub struct PlayerRecord {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PlayerStats {
+    /// Lifetime table points (Doudizhu). Safe to default when reading old save files.
+    #[serde(default)]
+    pub score: i64,
     pub games_played: u32,
     pub wins: u32,
     pub win_streak: u32,
@@ -205,6 +262,11 @@ pub enum LogKind {
     ShotSafe,
     ShotLethal,
     Win,
+    // Doudizhu chronicle flavours
+    Bid,
+    Pass,
+    Bomb,
+    Rocket,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -235,6 +297,8 @@ pub struct RoomSnapshot {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum GameView {
     LiarsDeck(LiarsDeckView),
+    Doudizhu(crate::doudizhu::DoudizhuView),
+    Duel(crate::duel::DuelView),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

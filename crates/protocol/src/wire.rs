@@ -1,21 +1,34 @@
 use serde::{Deserialize, Serialize};
 
+use crate::duel::{Hero, Move};
 use crate::model::{EmoteKind, GameMode, GunRule, RevolverMode, RoomSnapshot};
 
-/// Actions specific to a game mode (extensible enum for future games).
+/// Actions specific to a game cartridge (extensible enum for future games).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum GameAction {
+    // Liar's Deck
     LiarsPlayCards { card_indices: Vec<usize> },
     LiarsChallenge,
     LiarsProceedToRevolver,
     LiarsPullTrigger,
     LiarsNextHand,
+    // Doudizhu
+    /// Bid 0 = pass, 1..=3 = score (must exceed current highest bid).
+    DoudizhuBid { score: u8 },
+    /// Play cards by their server-issued stable ids.
+    DoudizhuPlay { card_ids: Vec<u8> },
+    DoudizhuPass,
+    /// Start the next Doudizhu round after MatchOver.
+    DoudizhuNextGame,
+    // Energy Duel
+    DuelPick { match_id: u32, hero: Hero },
+    DuelMove { match_id: u32, round: u8, choice: Move },
 }
 
-/// Messages sent from Desktop Client -> Rust Server (newline-delimited JSON).
+/// Messages sent from Client -> Rust Server (newline-delimited JSON or WebSocket text).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ClientMsg {
-    /// First handshake after TCP connect: identifies this device and updates profile.
+    /// First handshake after connect: identifies this device and updates profile.
     Hello {
         device_id: String,
         name: String,
@@ -27,20 +40,22 @@ pub enum ClientMsg {
         name: String,
         avatar: u8,
     },
-    /// Change lobby game mode, revolver chamber count, or shared/individual gun rule.
+    /// Switch lobby game cartridge or adjust cartridge-specific options.
     ConfigureLobby {
         game_mode: GameMode,
         revolver_mode: RevolverMode,
         #[serde(default)]
         gun_rule: GunRule,
     },
-    /// Toggle whether a spectator wants to join the next match.
+    /// Toggle whether this member wants to participate in the next match (or yield seat to spectate).
     SetJoinNext {
         join: bool,
     },
-    /// Start a new match with currently online players (2..=6).
+    /// Start a new match with currently online eligible players.
     StartGame,
-    /// Reset current match back to lobby (or immediately start fresh with online players).
+    /// Start a solo bot practice match (supported by cartridges with `supports_practice()`).
+    PracticeDuel,
+    /// Reset current match back to lobby.
     RestartToLobby,
     /// Send a game-specific action.
     Action(GameAction),
@@ -50,7 +65,7 @@ pub enum ClientMsg {
     Ping,
 }
 
-/// Messages sent from Rust Server -> Desktop Client (newline-delimited JSON).
+/// Messages sent from Rust Server -> Client.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ServerMsg {
     /// Full authoritative room + sanitized per-player game view.

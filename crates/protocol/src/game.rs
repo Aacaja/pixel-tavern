@@ -1,4 +1,6 @@
-use crate::model::{GameMode, GameView, PlayerStats, RevolverMode};
+use std::time::Duration;
+
+use crate::model::{GameMode, GameView, PlayerStats};
 use crate::wire::GameAction;
 
 /// Outcome delta emitted by a game engine so the room layer can persist long-term stats
@@ -9,6 +11,8 @@ pub struct StatDelta {
     pub games_played: u32,
     pub wins: u32,
     pub lost_match: bool,
+    /// Table points earned/lost in point-based games (e.g. Doudizhu).
+    pub score_delta: i64,
     pub bluffs_survived: u32,
     pub bluffs_caught: u32,
     pub liars_caught: u32,
@@ -19,6 +23,7 @@ pub struct StatDelta {
 
 impl StatDelta {
     pub fn apply_to(&self, stats: &mut PlayerStats) {
+        stats.score += self.score_delta;
         stats.games_played += self.games_played;
         if self.wins > 0 {
             stats.wins += self.wins;
@@ -48,18 +53,17 @@ pub struct EnginePlayer {
     pub online: bool,
 }
 
-/// Result of handling an action inside a GameEngine.
+/// Result of handling an action (or an automated beat) inside a GameEngine.
 #[derive(Debug, Clone, Default)]
 pub struct ActionOutcome {
     pub stat_deltas: Vec<StatDelta>,
     pub match_finished: bool,
 }
 
-/// Trait implemented by every mini-game in Pixel Tavern.
-/// Adding Liar's Dice or Coup in the future only requires implementing this trait.
+/// Trait implemented by every mini-game cartridge in the Queue platform.
+/// Adding a new game only requires implementing this trait and registering it in the cartridge factory.
 pub trait GameEngine: Send + Sync {
     fn mode(&self) -> GameMode;
-    fn revolver_mode(&self) -> RevolverMode;
     fn handle_action(
         &mut self,
         actor_id: &str,
@@ -69,4 +73,21 @@ pub trait GameEngine: Send + Sync {
     fn update_player_profile(&mut self, device_id: &str, name: String, avatar: u8, title: String);
     fn view_for(&self, viewer_id: &str) -> GameView;
     fn is_finished(&self) -> bool;
+
+    /// Monotonic event counter used by clients to trigger animations/SFX exactly once.
+    fn event_seq(&self) -> u64 {
+        0
+    }
+
+    /// Optional automatic visual beat or offline takeover: `(event_seq, delay)`.
+    /// Online human decision turns must NEVER return a beat!
+    fn auto_beat(&self) -> Option<(u64, Duration)> {
+        None
+    }
+
+    /// Advance a scheduled beat if `expected_seq` still matches.
+    /// Returns `Some(outcome)` when state changed (allowing stat persistence if a match ended).
+    fn auto_advance_if_seq(&mut self, _expected_seq: u64) -> Option<ActionOutcome> {
+        None
+    }
 }

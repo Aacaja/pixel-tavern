@@ -1,0 +1,60 @@
+/* ================= DOUDIZHU CARTRIDGE ================= */
+.log-item.kind-Bid { color: var(--gold-hi); }
+.log-item.kind-Bid .log-marker { background: var(--gold); }
+.log-item.kind-Pass { color: var(--text-dim); }
+.log-item.kind-Pass .log-marker { background: var(--text-dim); }
+.log-item.kind-Bomb { color: var(--crimson-hi); }
+.log-item.kind-Bomb .log-marker { background: var(--crimson-hi); }
+.log-item.kind-Rocket { color: var(--gold-hi); }
+.log-item.kind-Rocket .log-marker { background: var(--gold-hi); }
+
+.seats-grid.dz-seats { grid-template-columns: 1fr; grid-template-rows: repeat(3, 1fr); max-width: 520px; width: 100%; margin: 0 auto; }
+.dz-lobby-cards { display: flex; justify-content: center; gap: 10px; padding: 8px 0 4px; }
+.dz-lobby-cards img { width: 54px; height: 76px; image-rendering: pixelated; filter: drop-shadow(0 4px 0 rgba(7,5,8,0.65)); }
+
+.bad { color: var(--crimson-hi); }
+.arena-hint { font-family: var(--px-12); font-size: 12px; color: var(--text-dim); letter-spacing: 1px; }
+.play-caption { font-family: var(--px-16); font-size: 15px; color: var(--gold-hi); letter-spacing: 2px; }
+.wing-caption { display: block; font-family: var(--px-12); font-size: 12px; color: var(--text-dim); margin-bottom: 4px; }
+.card-count { font-family: var(--px-12); font-size: 12px; color: var(--jade-hi); margin-left: 5px; }
+.action-row { display: flex; gap: 8px; }
+
+.dz-mini-card { width: 34px; height: 48px; image-rendering: pixelated; filter: drop-shadow(0 3px 0 rgba(7,5,8,0.6)); }
+.dz-bottom-cards { display: grid; grid-template-columns: repeat(3, 26px); justify-content: center; }
+.dz-bottom-cards .wing-caption { grid-column: 1 / -1; text-align: center; }
+.dz-bottom-cards .dz-mini-card { margin-left: -6px; }
+.dz-mult { margin-top: 14px; text-align: center; }
+.mult-val { font-family: var(--px-16); font-size: 22px; color: var(--gold-hi); }
+
+.dz-play-row { display: flex; align-items: center; justify-content: center; min-height: 74px; margin: 4px 0; }
+.dz-play-card { width: 48px; height: 68px; margin: 0 -4px; image-rendering: pixelated; filter: drop-shadow(0 6px 0 rgba(7,5,8,0.62)); animation: cardSlam 260ms var(--spring) both; }
+@keyframes cardSlam {
+  0% { transform: translateY(-16px) scale(1.12) rotate(-4deg); opacity: 0; }
+  100% { transform: translateY(0) scale(1) rotate(0); opacity: 1; }
+}
+.dz-combo { font-family: var(--px-12); font-size: 12px; color: var(--ivory); letter-spacing: 1px; background: rgba(20,15,18,0.85); border: 2px solid var(--brass); padding: 3px 10px; }
+.dz-combo.boom { border-color: var(--crimson); color: var(--crimson-hi); }
+
+.dz-bid-bar { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; padding: 8px 10px; background: rgba(20,15,18,0.88); border: 2px solid var(--gold-dim); }
+.bid-title { font-family: var(--px-16); font-size: 16px; color: var(--gold-hi); margin-right: 4px; }
+.bid-btn { font-size: 12px; padding: 6px 12px; }
+
+.dz-hand-card { appearance: none; border: 0; background: none; padding: 0; cursor: pointer; position: relative; transition: transform 150ms var(--spring); }
+.main-view > .sidebar { position: relative; z-index: 20; }
+.dz-hand-card .sel-frame { opacity: 0; }
+.dz-hand-card.selected .sel-frame { opacity: 1; }
+.dz-hand-card:hover { transform: translateY(-18px) !important; }
+.dz-hand-card img { width: 96px; height: 136px; image-rendering: pixelated; display: block; filter: drop-shadow(0 5px 0 rgba(7,5,8,0.6)); }
+
+.dz-result { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.winner-score { font-family: var(--px-16); font-size: 32px; color: var(--gold-hi); }
+.winner-score.minus { color: var(--crimson-hi); }
+.winner-title.lose { color: var(--crimson-hi); }
+
+.dz-stamp { position: fixed; left: 50%; top: 44%; transform: translateX(-50%) rotate(-3deg); font-family: var(--px-16); font-size: 48px; color: var(--crimson-hi); letter-spacing: 8px; text-shadow: 0 4px 0 #140F12, 0 0 22px rgba(217,59,73,0.6); z-index: 70; pointer-events: none; animation: stampSlam 260ms var(--spring) both; }
+
+.mode-desc.dz { border-color: var(--gold-dim); color: var(--ivory-shade); }
+@media (max-width: 900px) {
+  .dz-hand-card img { width: 58px; height: 82px; }
+  .dz-play-card { width: 34px; height: 48px; }
+}

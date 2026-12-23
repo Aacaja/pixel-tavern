@@ -7,7 +7,16 @@ use tokio::sync::mpsc;
 
 use crate::room::{ServerState, SharedState};
 
-const INDEX_HTML: &str = include_str!("../../../web/index.html");
+// Assemble the modular web cartridges into a single self-contained HTML page
+// so both HTTP play and `/download/Queue.html` work with zero extra network requests.
+static INDEX_HTML: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    include_str!("../../../web/index.html")
+        .replace("/* DOUDIZHU_CSS */", include_str!("../../../web/doudizhu.css"))
+        .replace("/* DUEL_CSS */", include_str!("../../../web/duel.css"))
+        .replace("/* DOUDIZHU_JS */", include_str!("../../../web/doudizhu.js"))
+        .replace("/* DUEL_ART */ null", include_str!("../../../web/duel-art.json"))
+        .replace("/* DUEL_JS */", include_str!("../../../web/duel.js"))
+});
 const MANIFEST_JSON: &str = include_str!("../../../web/manifest.webmanifest");
 const SW_JS: &str = include_str!("../../../web/sw.js");
 const ICON_SVG: &str = include_str!("../../../web/icon.svg");

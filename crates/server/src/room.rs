@@ -3,13 +3,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use protocol::{
-    ClientMsg, EmoteKind, EnginePlayer, GameAction, GameEngine, GameMode, GunRule, LiarsStage,
-    LogEntry, LogKind, MAX_PLAYERS, MIN_PLAYERS, RevolverMode, RoomPhase, RoomSnapshot, SeatInfo,
-    ServerMsg,
+    ActionOutcome, ClientMsg, EmoteKind, EnginePlayer, GameAction, GameEngine, GameMode, GunRule,
+    LogEntry, LogKind, RevolverMode, RoomPhase, RoomSnapshot, SeatInfo, ServerMsg,
 };
 use tokio::sync::{mpsc, Mutex};
 
-use crate::games::liars_deck::LiarsDeckEngine;
+use crate::games::{create_engine, LobbyOptions};
 use crate::storage::Storage;
 
 pub type ClientTx = mpsc::UnboundedSender<ServerMsg>;
@@ -32,7 +31,10 @@ struct Room {
     revolver_mode: RevolverMode,
     gun_rule: GunRule,
     members: Vec<RoomMember>,
-    engine: Option<LiarsDeckEngine>,
+    /// Generic cartridge slot — the room layer never depends on concrete game implementations.
+    engine: Option<Box<dyn GameEngine>>,
+    /// Incremented whenever a match starts, resets, or clears; cancels stale scheduled beats.
+    generation: u64,
     notice: Option<String>,
     room_log: Vec<LogEntry>,
     room_log_seq: u64,
@@ -49,6 +51,7 @@ impl Room {
             gun_rule: GunRule::SharedTable,
             members: Vec::new(),
             engine: None,
+            generation: 0,
             notice: None,
             room_log: Vec::new(),
             room_log_seq: 0,
@@ -79,6 +82,22 @@ impl Room {
 
     fn online_count(&self) -> usize {
         self.members.iter().filter(|m| m.online).count()
+    }
+
+    fn sync_lobby_spectators(&mut self) {
+        if self.engine.is_some() {
+            return;
+        }
+        let max_seats = self.game_mode.max_players();
+        let mut seated = 0usize;
+        for m in &mut self.members {
+            if m.online && m.join_next_round && seated < max_seats {
+                m.is_spectator = false;
+                seated += 1;
+            } else {
+                m.is_spectator = true;
+            }
+        }
     }
 
     fn seat_infos(&self) -> Vec<SeatInfo> {
@@ -152,26 +171,30 @@ impl ServerState {
             if let Some(eng) = &mut room.engine {
                 eng.set_player_online(&device_id, true);
                 eng.update_player_profile(&device_id, rec.name.clone(), rec.avatar, title);
+            } else {
+                room.sync_lobby_spectators();
             }
         } else {
-            let seated_count = room.members.iter().filter(|m| !m.is_spectator).count();
             let in_game = room.engine.is_some();
-            let is_spectator = in_game || seated_count >= MAX_PLAYERS;
             room.members.push(RoomMember {
                 device_id: device_id.clone(),
                 name: rec.name.clone(),
                 avatar: rec.avatar,
                 title,
                 online: true,
-                is_spectator,
+                is_spectator: in_game,
                 join_next_round: true,
                 conn_id,
                 tx: Some(tx),
             });
             if in_game {
                 room.notice = Some(format!("{} 加入观战", rec.name));
-                room.push_room_log(LogKind::System, format!("{} 进入观战席，下局自动入座", rec.name));
+                room.push_room_log(
+                    LogKind::System,
+                    format!("{} 进入观战席，下局自动入座", rec.name),
+                );
             } else {
+                room.sync_lobby_spectators();
                 room.notice = Some(format!("{} 加入房间", rec.name));
                 room.push_room_log(LogKind::System, format!("{} 进入房间", rec.name));
             }
@@ -203,9 +226,9 @@ impl ServerState {
             if !changed {
                 None
             } else {
-                // Remove offline spectators/lobby ghosts immediately when in Lobby so seats stay tidy.
                 if room.engine.is_none() {
                     room.members.retain(|m| m.online);
+                    room.sync_lobby_spectators();
                 }
                 room.offline_epoch += 1;
                 if room.online_count() == 0 {
@@ -219,6 +242,8 @@ impl ServerState {
         };
 
         state.broadcast_room(room_key);
+        // If a cartridge uses offline takeover (e.g. Doudizhu), arm its beat now.
+        schedule_auto_beat(state_arc, state, room_key);
 
         if let Some((epoch, grace_secs)) = should_schedule_cleanup {
             let arc = Arc::clone(state_arc);
@@ -229,9 +254,12 @@ impl ServerState {
                 if let Some(room) = guard.rooms.get_mut(&rk) {
                     if room.offline_epoch == epoch && room.online_count() == 0 {
                         room.engine = None;
+                        room.generation += 1;
                         room.members.clear();
                         room.notice = None;
-                        eprintln!("[room:{rk}] all players left for {grace_secs}s -> match ended & cleaned up");
+                        eprintln!(
+                            "[room:{rk}] all players left for {grace_secs}s -> match ended & cleaned up"
+                        );
                     }
                 }
             });
@@ -276,12 +304,26 @@ impl ServerState {
                 gun_rule,
             } => {
                 if let Some(room) = state.rooms.get_mut(room_key) {
-                    if room.engine.is_none() || room.engine.as_ref().is_some_and(|e| e.is_finished())
-                    {
+                    if room.engine.is_none() {
+                        if room.game_mode != game_mode {
+                            // Reset voluntary spectator opt-out when switching game cartridges.
+                            for member in &mut room.members {
+                                member.join_next_round = true;
+                            }
+                        }
                         room.game_mode = game_mode;
                         room.revolver_mode = revolver_mode;
                         room.gun_rule = gun_rule;
-                        let msg = format!("规则已切换: {} / {}", gun_rule.label(), revolver_mode.label());
+                        room.sync_lobby_spectators();
+                        let msg = match game_mode {
+                            GameMode::LiarsDeck => format!(
+                                "骗子酒馆 · {} / {}",
+                                gun_rule.label(),
+                                revolver_mode.label()
+                            ),
+                            GameMode::Doudizhu => "斗地主 · 3 人同房 · 叫分抢地主".to_string(),
+                            GameMode::Duel => "蓄能对决 · 双人盲选，其余观战".to_string(),
+                        };
                         room.notice = Some(msg.clone());
                         room.push_room_log(LogKind::System, msg);
                     }
@@ -293,11 +335,13 @@ impl ServerState {
                     if let Some(m) = room.members.iter_mut().find(|m| m.device_id == device_id) {
                         m.join_next_round = join;
                     }
+                    room.sync_lobby_spectators();
                 }
                 state.broadcast_room(room_key);
             }
-            ClientMsg::StartGame => {
-                let err_msg = state.start_match_in_room(room_key);
+            ClientMsg::StartGame | ClientMsg::PracticeDuel => {
+                let practice = matches!(msg, ClientMsg::PracticeDuel);
+                let err_msg = state.start_match_in_room(room_key, device_id, practice);
                 if let Some(err) = err_msg {
                     state.send_error(room_key, device_id, err);
                 } else {
@@ -305,13 +349,26 @@ impl ServerState {
                 }
             }
             ClientMsg::RestartToLobby => {
+                if state.rooms.get(room_key).is_some_and(|r| {
+                    r.game_mode.restricts_control_to_seated()
+                        && r.engine.is_some()
+                        && r.members.iter().any(|m| !m.is_spectator && m.online)
+                        && !r
+                            .members
+                            .iter()
+                            .any(|m| m.device_id == device_id && !m.is_spectator)
+                }) {
+                    state.send_error(room_key, device_id, "仅对战双方可返回大厅".into());
+                    return;
+                }
                 if let Some(room) = state.rooms.get_mut(room_key) {
                     room.engine = None;
+                    room.generation += 1;
                     room.members.retain(|m| m.online);
-                    for (idx, m) in room.members.iter_mut().enumerate() {
-                        m.is_spectator = idx >= MAX_PLAYERS;
+                    for m in &mut room.members {
                         m.join_next_round = true;
                     }
+                    room.sync_lobby_spectators();
                     room.notice = Some("已返回大厅".into());
                     room.push_room_log(LogKind::System, "对局已重置，返回大厅");
                 }
@@ -327,16 +384,51 @@ impl ServerState {
         }
     }
 
-    fn start_match_in_room(&mut self, room_key: &str) -> Option<String> {
+    fn start_match_in_room(
+        &mut self,
+        room_key: &str,
+        actor_id: &str,
+        practice: bool,
+    ) -> Option<String> {
         let room = self.rooms.get_mut(room_key)?;
-        // Refresh titles & keep only online members who want to play.
+        if room.engine.as_ref().is_some_and(|g| !g.is_finished()) {
+            return Some("对局进行中".into());
+        }
+        let mode = room.game_mode;
+        if practice && (!mode.supports_practice() || room.online_count() != 1) {
+            return Some("仅限蓄能对决单人房使用陪练".into());
+        }
+
+        let max_seats = mode.max_players();
+        let min_seats = if practice { 1 } else { mode.min_players() };
+
+        let ready_ids: Vec<String> = room
+            .members
+            .iter()
+            .filter(|m| m.online && m.join_next_round)
+            .take(max_seats)
+            .map(|m| m.device_id.clone())
+            .collect();
+
+        if ready_ids.len() < min_seats {
+            return Some(format!(
+                "{} 需要至少 {} 名就座玩家才能开局",
+                mode.display_name(),
+                min_seats
+            ));
+        }
+
+        if mode.restricts_control_to_seated() && !ready_ids.iter().any(|id| id == actor_id) {
+            return Some("请由对战席玩家开局".into());
+        }
+
         room.members.retain(|m| m.online);
         let mut participants = Vec::new();
         for m in &mut room.members {
             if let Some(rec) = self.storage.get(&m.device_id) {
                 m.title = rec.stats.title().to_string();
             }
-            if m.join_next_round && participants.len() < MAX_PLAYERS {
+            if m.join_next_round && participants.len() < max_seats {
                 m.is_spectator = false;
                 participants.push(EnginePlayer {
                     device_id: m.device_id.clone(),
@@ -350,14 +442,36 @@ impl ServerState {
             }
         }
 
-        if participants.len() < MIN_PLAYERS {
-            return Some(format!("至少需要 {} 名在线玩家才能开局", MIN_PLAYERS));
-        }
-
-        let engine = LiarsDeckEngine::new(participants, room.revolver_mode, room.gun_rule);
-        room.engine = Some(engine);
+        room.generation += 1;
+        let opts = LobbyOptions {
+            revolver_mode: room.revolver_mode,
+            gun_rule: room.gun_rule,
+        };
+        room.engine = Some(create_engine(mode, opts, participants));
         room.notice = None;
         None
+    }
+
+    fn apply_outcome(&mut self, room_key: &str, outcome: &ActionOutcome) {
+        if outcome.stat_deltas.is_empty() {
+            return;
+        }
+        self.storage.apply_deltas(&outcome.stat_deltas);
+        if let Some(room) = self.rooms.get_mut(room_key) {
+            for m in &mut room.members {
+                if let Some(rec) = self.storage.get(&m.device_id) {
+                    m.title = rec.stats.title().to_string();
+                    if let Some(eng) = &mut room.engine {
+                        eng.update_player_profile(
+                            &m.device_id,
+                            m.name.clone(),
+                            m.avatar,
+                            m.title.clone(),
+                        );
+                    }
+                }
+            }
+        }
     }
 
     fn handle_game_action(
@@ -374,57 +488,9 @@ impl ServerState {
 
         match result {
             Ok(outcome) => {
-                if !outcome.stat_deltas.is_empty() {
-                    self.storage.apply_deltas(&outcome.stat_deltas);
-                    // Refresh titles on room members and engine players.
-                    if let Some(room) = self.rooms.get_mut(room_key) {
-                        for m in &mut room.members {
-                            if let Some(rec) = self.storage.get(&m.device_id) {
-                                m.title = rec.stats.title().to_string();
-                                if let Some(eng) = &mut room.engine {
-                                    eng.update_player_profile(
-                                        &m.device_id,
-                                        m.name.clone(),
-                                        m.avatar,
-                                        m.title.clone(),
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Schedule smooth automatic visual beat transitions (Reveal -> Revolver, ShotResult -> NextHand).
-                // Player decision turns NEVER have timers!
-                let auto_step = self.rooms.get(room_key).and_then(|r| {
-                    let eng = r.engine.as_ref()?;
-                    match eng.stage() {
-                        LiarsStage::Reveal => Some((eng.event_seq(), Duration::from_millis(2400))),
-                        LiarsStage::ShotResult => {
-                            Some((eng.event_seq(), Duration::from_millis(2100)))
-                        }
-                        _ => None,
-                    }
-                });
-
+                self.apply_outcome(room_key, &outcome);
                 self.broadcast_room(room_key);
-
-                if let Some((seq, delay)) = auto_step {
-                    let arc = Arc::clone(state_arc);
-                    let rk = room_key.to_string();
-                    tokio::spawn(async move {
-                        tokio::time::sleep(delay).await;
-                        let mut guard = arc.lock().await;
-                        let advanced = guard
-                            .rooms
-                            .get_mut(&rk)
-                            .and_then(|r| r.engine.as_mut())
-                            .is_some_and(|e| e.auto_advance_if_seq(seq));
-                        if advanced {
-                            guard.broadcast_room(&rk);
-                        }
-                    });
-                }
+                schedule_auto_beat(state_arc, self, room_key);
             }
             Err(err) => {
                 self.send_error(room_key, device_id, err);
@@ -490,6 +556,62 @@ impl ServerState {
             let _ = tx.send(ServerMsg::Snapshot(snapshot));
         }
     }
+}
+
+/// Schedule the active engine's optional auto beat (scripted visual beat or offline takeover).
+/// Guarded by `(room.generation, event_seq)` so stale timers can never mutate a new match.
+fn schedule_auto_beat(state_arc: &SharedState, state: &ServerState, room_key: &str) {
+    if let Some((generation, seq, delay)) = state.rooms.get(room_key).and_then(|r| {
+        let (seq, delay) = r.engine.as_ref()?.auto_beat()?;
+        Some((r.generation, seq, delay))
+    }) {
+        spawn_auto_beat(
+            Arc::clone(state_arc),
+            room_key.to_string(),
+            generation,
+            seq,
+            delay,
+        );
+    }
+}
+
+fn spawn_auto_beat(
+    arc: SharedState,
+    room_key: String,
+    generation: u64,
+    seq: u64,
+    delay: Duration,
+) {
+    tokio::spawn(async move {
+        tokio::time::sleep(delay).await;
+        let mut guard = arc.lock().await;
+        let outcome_opt = guard
+            .rooms
+            .get_mut(&room_key)
+            .filter(|r| r.generation == generation)
+            .and_then(|r| r.engine.as_mut())
+            .and_then(|e| e.auto_advance_if_seq(seq));
+
+        let Some(outcome) = outcome_opt else {
+            return;
+        };
+
+        guard.apply_outcome(&room_key, &outcome);
+        guard.broadcast_room(&room_key);
+
+        let next = guard
+            .rooms
+            .get(&room_key)
+            .filter(|r| r.generation == generation)
+            .and_then(|r| {
+                let (next_seq, next_delay) = r.engine.as_ref()?.auto_beat()?;
+                Some((next_seq, next_delay))
+            });
+        if let Some((next_seq, next_delay)) = next {
+            drop(guard);
+            spawn_auto_beat(arc, room_key, generation, next_seq, next_delay);
+        }
+    });
 }
 
 fn sanitize_room_id(raw: &str) -> String {
