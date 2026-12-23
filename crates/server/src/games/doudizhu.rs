@@ -965,10 +965,14 @@ mod tests {
             ty(&cards(&[3, 3, 3, 4, 4, 4, 4, 5])),
             Some(ComboType::PlaneOne)
         );
-        // Happy Doudizhu: 333 444 555 666 -> 3-plane + 3 singles (main=6)!
-        let plane12 = identify_combo(&cards(&[3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6])).unwrap();
-        assert_eq!(plane12.combo_type, ComboType::PlaneOne);
-        assert_eq!(plane12.main, 6);
+        // Happy Doudizhu: 333 444 555 666 is a 4-body bare Plane (main=6);
+        // 333 444 555 999 splits triple 999 into 3 single wings -> PlaneOne (main=5)!
+        let bare4 = identify_combo(&cards(&[3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6])).unwrap();
+        assert_eq!(bare4.combo_type, ComboType::Plane);
+        assert_eq!(bare4.main, 6);
+        let split_tri = identify_combo(&cards(&[3, 3, 3, 4, 4, 4, 5, 5, 5, 9, 9, 9])).unwrap();
+        assert_eq!(split_tri.combo_type, ComboType::PlaneOne);
+        assert_eq!(split_tri.main, 5);
         assert_eq!(
             ty(&cards(&[3, 3, 3, 4, 4, 4, 5, 5, 6, 6])),
             Some(ComboType::PlanePair)
