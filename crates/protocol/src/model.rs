@@ -7,12 +7,14 @@ pub const AVATAR_COUNT: u8 = 8;
 /// Available game modes in the extensible tavern framework.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GameMode {
+    Duel,
     LiarsDeck,
 }
 
 impl GameMode {
     pub fn display_name(&self) -> &'static str {
         match self {
+            GameMode::Duel => "蓄能对决",
             GameMode::LiarsDeck => "骗子牌局",
         }
     }
@@ -234,6 +236,7 @@ pub struct RoomSnapshot {
 /// Extensible per-game client view enum.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum GameView {
+    Duel(crate::DuelView),
     LiarsDeck(LiarsDeckView),
 }
 

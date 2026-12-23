@@ -11,5 +11,5 @@ docker build \
   --output type=local,dest=./dist \
   .
 
-ls -lh dist/pixel-tavern.exe
-echo "Done! Send dist/pixel-tavern.exe directly to your friends."
+ls -lh dist/Queue.exe
+echo "Done! Send dist/Queue.exe directly to your friends."

@@ -3,9 +3,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use protocol::{
-    ClientMsg, EmoteKind, EnginePlayer, GameAction, GameEngine, GameMode, GunRule, LiarsStage,
-    LogEntry, LogKind, MAX_PLAYERS, MIN_PLAYERS, RevolverMode, RoomPhase, RoomSnapshot, SeatInfo,
-    ServerMsg,
+    ClientMsg, EmoteKind, EnginePlayer, GameAction, GameEngine, GameMode, GunRule, LogEntry,
+    LogKind, RevolverMode, RoomPhase, RoomSnapshot, SeatInfo, ServerMsg, MAX_PLAYERS, MIN_PLAYERS,
 };
 use tokio::sync::{mpsc, Mutex};
 
@@ -32,7 +31,8 @@ struct Room {
     revolver_mode: RevolverMode,
     gun_rule: GunRule,
     members: Vec<RoomMember>,
-    engine: Option<LiarsDeckEngine>,
+    engine: Option<Box<dyn GameEngine>>,
+    generation: u64,
     notice: Option<String>,
     room_log: Vec<LogEntry>,
     room_log_seq: u64,
@@ -49,6 +49,7 @@ impl Room {
             gun_rule: GunRule::SharedTable,
             members: Vec::new(),
             engine: None,
+            generation: 0,
             notice: None,
             room_log: Vec::new(),
             room_log_seq: 0,
@@ -170,7 +171,10 @@ impl ServerState {
             });
             if in_game {
                 room.notice = Some(format!("{} 加入观战", rec.name));
-                room.push_room_log(LogKind::System, format!("{} 进入观战席，下局自动入座", rec.name));
+                room.push_room_log(
+                    LogKind::System,
+                    format!("{} 进入观战席，下局自动入座", rec.name),
+                );
             } else {
                 room.notice = Some(format!("{} 加入房间", rec.name));
                 room.push_room_log(LogKind::System, format!("{} 进入房间", rec.name));
@@ -276,12 +280,24 @@ impl ServerState {
                 gun_rule,
             } => {
                 if let Some(room) = state.rooms.get_mut(room_key) {
-                    if room.engine.is_none() || room.engine.as_ref().is_some_and(|e| e.is_finished())
-                    {
+                    if room.engine.is_none() {
+                        if room.game_mode == GameMode::Duel && game_mode == GameMode::LiarsDeck {
+                            for member in &mut room.members {
+                                member.join_next_round = true;
+                            }
+                        }
                         room.game_mode = game_mode;
                         room.revolver_mode = revolver_mode;
                         room.gun_rule = gun_rule;
-                        let msg = format!("规则已切换: {} / {}", gun_rule.label(), revolver_mode.label());
+                        let msg = if game_mode == GameMode::Duel {
+                            "蓄能对决 · 双人盲选，其他人观战".to_string()
+                        } else {
+                            format!(
+                                "骗子酒馆 · {} / {}",
+                                gun_rule.label(),
+                                revolver_mode.label()
+                            )
+                        };
                         room.notice = Some(msg.clone());
                         room.push_room_log(LogKind::System, msg);
                     }
@@ -296,8 +312,9 @@ impl ServerState {
                 }
                 state.broadcast_room(room_key);
             }
-            ClientMsg::StartGame => {
-                let err_msg = state.start_match_in_room(room_key);
+            ClientMsg::StartGame | ClientMsg::PracticeDuel => {
+                let practice = matches!(msg, ClientMsg::PracticeDuel);
+                let err_msg = state.start_match_in_room(room_key, device_id, practice);
                 if let Some(err) = err_msg {
                     state.send_error(room_key, device_id, err);
                 } else {
@@ -305,6 +322,18 @@ impl ServerState {
                 }
             }
             ClientMsg::RestartToLobby => {
+                if state.rooms.get(room_key).is_some_and(|r| {
+                    r.game_mode == GameMode::Duel
+                        && r.engine.is_some()
+                        && r.members.iter().any(|m| !m.is_spectator && m.online)
+                        && !r
+                            .members
+                            .iter()
+                            .any(|m| m.device_id == device_id && !m.is_spectator)
+                }) {
+                    state.send_error(room_key, device_id, "仅对战双方可返回大厅".into());
+                    return;
+                }
                 if let Some(room) = state.rooms.get_mut(room_key) {
                     room.engine = None;
                     room.members.retain(|m| m.online);
@@ -327,8 +356,28 @@ impl ServerState {
         }
     }
 
-    fn start_match_in_room(&mut self, room_key: &str) -> Option<String> {
+    fn start_match_in_room(&mut self, room_key: &str, id: &str, practice: bool) -> Option<String> {
         let room = self.rooms.get_mut(room_key)?;
+        if room.engine.as_ref().is_some_and(|g| !g.is_finished()) {
+            return Some("对局进行中".into());
+        }
+        let duel = room.game_mode == GameMode::Duel;
+        if practice && (!duel || room.online_count() != 1) {
+            return Some("仅限蓄能对决单人房使用陪练".into());
+        }
+        let cap = if duel { 2 } else { MAX_PLAYERS };
+        let ready: Vec<_> = room
+            .members
+            .iter()
+            .filter(|m| m.online && m.join_next_round)
+            .take(cap)
+            .collect();
+        if ready.len() < if practice { 1 } else { MIN_PLAYERS } {
+            return Some("等待更多玩家入座".into());
+        }
+        if duel && !ready.iter().any(|m| m.device_id == id) {
+            return Some("请由对战席玩家开局".into());
+        }
         // Refresh titles & keep only online members who want to play.
         room.members.retain(|m| m.online);
         let mut participants = Vec::new();
@@ -336,7 +385,7 @@ impl ServerState {
             if let Some(rec) = self.storage.get(&m.device_id) {
                 m.title = rec.stats.title().to_string();
             }
-            if m.join_next_round && participants.len() < MAX_PLAYERS {
+            if m.join_next_round && participants.len() < cap {
                 m.is_spectator = false;
                 participants.push(EnginePlayer {
                     device_id: m.device_id.clone(),
@@ -350,12 +399,15 @@ impl ServerState {
             }
         }
 
-        if participants.len() < MIN_PLAYERS {
-            return Some(format!("至少需要 {} 名在线玩家才能开局", MIN_PLAYERS));
-        }
-
-        let engine = LiarsDeckEngine::new(participants, room.revolver_mode, room.gun_rule);
-        room.engine = Some(engine);
+        room.generation += 1;
+        room.engine = Some(match room.game_mode {
+            GameMode::Duel => Box::new(crate::games::duel::Duel::new(participants)),
+            GameMode::LiarsDeck => Box::new(LiarsDeckEngine::new(
+                participants,
+                room.revolver_mode,
+                room.gun_rule,
+            )),
+        });
         room.notice = None;
         None
     }
@@ -397,19 +449,13 @@ impl ServerState {
                 // Schedule smooth automatic visual beat transitions (Reveal -> Revolver, ShotResult -> NextHand).
                 // Player decision turns NEVER have timers!
                 let auto_step = self.rooms.get(room_key).and_then(|r| {
-                    let eng = r.engine.as_ref()?;
-                    match eng.stage() {
-                        LiarsStage::Reveal => Some((eng.event_seq(), Duration::from_millis(2400))),
-                        LiarsStage::ShotResult => {
-                            Some((eng.event_seq(), Duration::from_millis(2100)))
-                        }
-                        _ => None,
-                    }
+                    let (seq, delay) = r.engine.as_ref()?.auto_step()?;
+                    Some((r.generation, seq, delay))
                 });
 
                 self.broadcast_room(room_key);
 
-                if let Some((seq, delay)) = auto_step {
+                if let Some((generation, seq, delay)) = auto_step {
                     let arc = Arc::clone(state_arc);
                     let rk = room_key.to_string();
                     tokio::spawn(async move {
@@ -418,8 +464,9 @@ impl ServerState {
                         let advanced = guard
                             .rooms
                             .get_mut(&rk)
+                            .filter(|r| r.generation == generation)
                             .and_then(|r| r.engine.as_mut())
-                            .is_some_and(|e| e.auto_advance_if_seq(seq));
+                            .is_some_and(|e| e.advance(seq));
                         if advanced {
                             guard.broadcast_room(&rk);
                         }

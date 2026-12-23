@@ -1,4 +1,4 @@
-use crate::model::{GameMode, GameView, PlayerStats, RevolverMode};
+use crate::model::{GameMode, GameView, PlayerStats};
 use crate::wire::GameAction;
 
 /// Outcome delta emitted by a game engine so the room layer can persist long-term stats
@@ -59,7 +59,8 @@ pub struct ActionOutcome {
 /// Adding Liar's Dice or Coup in the future only requires implementing this trait.
 pub trait GameEngine: Send + Sync {
     fn mode(&self) -> GameMode;
-    fn revolver_mode(&self) -> RevolverMode;
+    fn auto_step(&self) -> Option<(u64, std::time::Duration)> { None }
+    fn advance(&mut self, _seq: u64) -> bool { false }
     fn handle_action(
         &mut self,
         actor_id: &str,

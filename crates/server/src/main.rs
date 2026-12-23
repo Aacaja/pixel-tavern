@@ -17,7 +17,13 @@ use crate::storage::Storage;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    let bind_addr = env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:7777".to_string());
+    // The Windows play shortcut serves the game only to the local machine.
+    let play = cfg!(windows) && env::args_os().any(|arg| arg == "--play");
+    let bind_addr = if play {
+        "127.0.0.1:7777".to_string()
+    } else {
+        env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:7777".to_string())
+    };
     let data_dir = env::var("DATA_DIR").unwrap_or_else(|_| "./data".to_string());
     let cleanup_grace_secs: u64 = env::var("CLEANUP_GRACE_SECS")
         .ok()
@@ -34,6 +40,17 @@ async fn main() {
     eprintln!(
         "Pixel Tavern Server listening on {bind_addr} (data={data_dir}, all-offline-cleanup={cleanup_grace_secs}s)"
     );
+
+    if play {
+        eprintln!("Open http://127.0.0.1:7777/  |  Ctrl+C to stop the game.");
+        #[cfg(windows)]
+        if let Err(e) = std::process::Command::new("cmd.exe")
+            .args(["/D", "/C", "start", "", "http://127.0.0.1:7777/"])
+            .status()
+        {
+            eprintln!("Browser launch failed: {e}");
+        }
+    }
 
     loop {
         tokio::select! {

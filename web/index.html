@@ -1558,6 +1558,7 @@
     .rules-cols { grid-template-columns: 1fr; }
     .lb-header, .lb-row { grid-template-columns: 44px 1.2fr 1fr 40px 40px 40px 40px; gap: 4px; padding: 8px; }
   }
+/* DUEL_CSS */
 </style>
 </head>
 <body>
@@ -2821,6 +2822,8 @@ function showToast(msg) {
 }
 
 function applySnapshot(snap) {
+  const duel=snap.game_view?.Duel;
+  const old=State.snapshot?.game_view?.Duel;
   const prevStage = State.lastStage;
   const prevPile = State.lastPileCount;
   State.snapshot = snap;
@@ -2876,6 +2879,7 @@ function applySnapshot(snap) {
   }
 
   render();
+  if (duel && old && duel.match_id===old.match_id && duel.last?.round!==old.last?.round) duelEffects(duel);
 }
 
 /* ============================================================================
@@ -3084,11 +3088,11 @@ function renderTopbar(islandText, islandClass, showRestart) {
 
       <div class="top-actions">
         ${showRestart
-          ? `<button class="px-btn danger" data-act="restart">${PixelArt.iconImg('restart', 14)}重开</button>`
+          ? `<button class="px-btn danger" data-act="restart" ${State.snapshot?.game_view?.Duel?.players.some(p=>p.online && p.device_id) && !State.snapshot.game_view.Duel.players.some(p=>p.device_id===State.deviceId)?"disabled":""}>${PixelArt.iconImg('restart', 14)}${State.snapshot?.game_mode==='Duel'?'回大厅':'重开'}</button>`
           : `<button class="px-btn" data-act="profile">${PixelArt.iconImg('mask', 14)}档案</button>`
         }
         <button class="px-btn ${State.showRules ? 'gold-active' : ''}" data-act="rules">${PixelArt.iconImg('scroll', 14)}规则</button>
-        <button class="px-btn ${State.showLeaderboard ? 'gold-active' : ''}" data-act="leaderboard">${PixelArt.iconImg('trophy', 14)}排行</button>
+        <button class="px-btn ${State.showLeaderboard ? 'gold-active' : ''}" data-act="leaderboard">${PixelArt.iconImg('trophy', 14)}${State.snapshot?.game_mode==="Duel"?"牌局榜":"排行"}</button>
         <button class="px-btn" data-act="mute">${PixelArt.iconImg(Sound.isMuted() ? 'soundOff' : 'soundOn', 14)}${Sound.isMuted() ? '静音' : '音效'}</button>
         ${showSave ? `<button class="px-btn" data-act="save-local" title="下载单文件到本地桌面或安装为应用">${PixelArt.iconImg('download', 14)}${saveLabel}</button>` : ''}
       </div>
@@ -3111,14 +3115,14 @@ function renderProfileScreen() {
         <div class="hero-stage">
           <div class="hero-title">QUEUE</div>
           <div class="hero-rule"></div>
-          <div class="hero-sub">HI-BIT PIXEL ARCADE · LIAR'S DECK · 2-6 PLAYERS</div>
+          <div class="hero-sub">骗子酒馆　·　蓄能对决</div>
           <div class="hero-cards">
             <div class="hero-card">${PixelArt.cardImg('Queen', 96, 136)}</div>
             <div class="hero-card">${PixelArt.cardImg('Joker', 102, 144)}</div>
             <div class="hero-card">${PixelArt.cardImg('King', 96, 136)}</div>
           </div>
           <canvas class="px" data-revolver="idle" data-chambers="6" data-fired="1" width="68" height="68" style="width:116px;height:116px;"></canvas>
-          <div style="font-family:var(--px-12);font-size:12px;color:var(--text-dim);letter-spacing:1px;">数字 1-5 选牌 · SPACE 出牌 · Q 质疑开牌</div>
+          <div style="font-family:var(--px-12);font-size:12px;color:var(--text-dim);letter-spacing:1px;">入座后切换玩法 · 蓄能对决支持单人陪练</div>
         </div>
 
         <div class="px-panel profile-card">
@@ -3157,8 +3161,12 @@ function renderProfileScreen() {
   `;
 }
 
+const duelArt = /* DUEL_ART */ null;
+/* DUEL_JS */
+
 function renderLobbyScreen() {
   const snap = State.snapshot || { seats: [], revolver_mode: 'Classic6', gun_rule: 'SharedTable', room_log: [] };
+  if (snap.game_mode === "Duel") return duelLobby(snap);
   const seats = snap.seats || [];
   const onlineCnt = seats.filter((s) => s.online).length;
   const isShared = snap.gun_rule !== 'Individual';
@@ -3193,6 +3201,7 @@ function renderLobbyScreen() {
     ${renderTopbar(islandText, '', false)}
     <div class="main-view">
       <div class="lobby-left">
+        ${gameSwitch(snap)}
         <div class="tabletop lobby-table">
           <div class="tabletop-felt">
             <div class="tabletop-track"></div>
@@ -3268,6 +3277,7 @@ function renderChronicle(title, entries) {
 }
 
 function renderGameScreen() {
+  if (State.snapshot?.game_view?.Duel) return duelGame(State.snapshot.game_view.Duel,State.snapshot);
   const snap = State.snapshot;
   const view = snap && snap.game_view && snap.game_view.LiarsDeck;
   if (!view) return renderLobbyScreen();
@@ -3604,9 +3614,10 @@ function renderGameScreen() {
 }
 
 function renderRulesModal() {
+  if (State.snapshot?.game_mode==="Duel") return duelRules();
   return `
     <div class="modal-backdrop" data-act="close-modals">
-      <div class="px-panel accent-gold modal-box" onclick="event.stopPropagation()">
+      <div class="px-panel accent-gold modal-box">
         <div class="modal-head">
           <h2>${PixelArt.iconImg('scroll', 18)}游戏规则 · 骗子酒馆</h2>
           <button class="px-btn" data-act="close-modals">关闭</button>
@@ -3681,7 +3692,7 @@ function renderLeaderboardModal() {
 
   return `
     <div class="modal-backdrop" data-act="close-modals">
-      <div class="px-panel accent-gold modal-box" onclick="event.stopPropagation()">
+      <div class="px-panel accent-gold modal-box">
         <div class="modal-head">
           <h2>${PixelArt.iconImg('trophy', 18)}车队处刑榜</h2>
           <button class="px-btn" data-act="close-modals">关闭</button>
@@ -3743,6 +3754,7 @@ function render() {
 document.getElementById('app-shell').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-act]');
   if (!btn || btn.disabled) return;
+  if(e.target.closest('.modal-box') && btn.classList.contains('modal-backdrop'))return;
   const act = btn.dataset.act;
   const val = btn.dataset.val;
 
@@ -3820,6 +3832,24 @@ document.getElementById('app-shell').addEventListener('click', (e) => {
       }
       break;
 
+    case 'mode': {
+      const s=State.snapshot;
+      if(s && val!==s.game_mode){
+        Sound.click();
+        sendMsg({ConfigureLobby:{game_mode:val,revolver_mode:s.revolver_mode,gun_rule:s.gun_rule}});
+      }
+      break;
+    }
+    case 'practice': Sound.cardPlay(); sendMsg('PracticeDuel'); break;
+    case 'hero':
+    case 'duel-move': {
+      const v=State.snapshot?.game_view?.Duel;
+      if(!v || v.result || State.netStatus!=='connected')return;
+      const match_id=v.match_id;
+      Sound.cardSelect();
+      sendMsg({Action:act==='hero'?{DuelPick:{match_id,hero:val}}:{DuelMove:{match_id,round:v.round,choice:val}}});
+      break;
+    }
     case 'gun-rule':
       Sound.click();
       if (State.snapshot) {
@@ -3852,6 +3882,8 @@ document.getElementById('app-shell').addEventListener('click', (e) => {
       break;
 
     case 'restart':
+      if(State.snapshot?.game_view?.Duel && !State.snapshot.game_view.Duel.result &&
+        !confirm('结束本局并让全房返回大厅？'))return;
       Sound.click();
       sendMsg('RestartToLobby');
       break;
@@ -3963,7 +3995,11 @@ document.addEventListener('keydown', (e) => {
     }
     return;
   }
-  if (State.screen !== 'game') return;
+  if (State.screen !== 'game' || State.showRules || State.showLeaderboard) return;
+  if (State.snapshot?.game_view?.Duel) {
+    if (!e.repeat && /^[1-4]$/.test(e.key)) document.querySelectorAll('[data-act="duel-move"]')[Number(e.key)-1]?.click();
+    return;
+  }
   if (e.key >= '1' && e.key <= '5') {
     const idx = parseInt(e.key, 10) - 1;
     document.querySelector(`.hand-card-btn[data-val="${idx}"]`)?.click();

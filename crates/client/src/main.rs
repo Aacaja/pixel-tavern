@@ -165,6 +165,9 @@ impl ApplicationHandler<AppEvent> for QueueApp {
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: AppEvent) {
         match event {
             AppEvent::NetStatus(st) => {
+                if let crate::net::NetStatus::Error(reason) = &st {
+                    self.state.push_toast(reason);
+                }
                 self.state.net_status = st;
             }
             AppEvent::ServerMsg(msg) => match msg {
@@ -275,7 +278,18 @@ impl ApplicationHandler<AppEvent> for QueueApp {
                     }
                     self.mark_dirty();
                 } else {
+                    let duel = self.state.screen == Screen::Game && self.state.snapshot.as_ref().is_some_and(|s| s.game_mode == protocol::GameMode::Duel);
                     match &event.logical_key {
+                        Key::Character(s) if duel && !event.repeat && !self.state.show_rules && !self.state.show_leaderboard && matches!(s.as_str(), "1" | "2" | "3" | "4") => {
+                            let choice = protocol::Move::ALL[s.as_bytes()[0] as usize - 49];
+                            let enabled = self.state.hitboxes.iter().any(|h| matches!(&h.action, crate::ui::UiAction::Duel(protocol::GameAction::DuelMove{choice:a,..}) if *a == choice));
+                            if enabled {
+                                if let Some(req) = self.state.handle_click(86 + 166 * (s.as_bytes()[0] - 49) as i32, 474, &self.sound) {
+                                    self.dispatch_client_req(req);
+                                }
+                                self.mark_dirty();
+                            }
+                        }
                         Key::Named(NamedKey::Escape) => {
                             if self.state.show_leaderboard || self.state.show_rules {
                                 self.state.show_leaderboard = false;
@@ -283,7 +297,7 @@ impl ApplicationHandler<AppEvent> for QueueApp {
                                 self.mark_dirty();
                             }
                         }
-                        Key::Named(NamedKey::Space) | Key::Named(NamedKey::Enter) if self.state.screen == Screen::Game => {
+                        Key::Named(NamedKey::Space) | Key::Named(NamedKey::Enter) if self.state.screen == Screen::Game && !duel => {
                             if let Some(req) = self.state.handle_click(815, 435, &self.sound) {
                                 self.dispatch_client_req(req);
                             }
@@ -307,7 +321,7 @@ impl ApplicationHandler<AppEvent> for QueueApp {
                                 }
                             }
                         }
-                        Key::Character(s) if self.state.screen == Screen::Game && (s.as_str() == "q" || s.as_str() == "Q") => {
+                        Key::Character(s) if !duel && self.state.screen == Screen::Game && (s.as_str() == "q" || s.as_str() == "Q") => {
                             if let Some(req) = self.state.handle_click(815, 492, &self.sound) {
                                 self.dispatch_client_req(req);
                             }
@@ -492,6 +506,40 @@ mod visual_tests {
         });
         render_frame(&mut app2, &mut canvas, &font, &atlas);
         write_ppm_1x(&out_dir.join("02_lobby.ppm"), &canvas);
+
+        let mut duel_app = AppState::new(cfg.clone());
+        duel_app.net_status = crate::net::NetStatus::Connected;
+        let mut ds = app2.snapshot.clone().unwrap();
+        ds.game_mode = GameMode::Duel;
+        duel_app.snapshot = Some(ds.clone());
+        render_frame(&mut duel_app, &mut canvas, &font, &atlas);
+        write_ppm_1x(&out_dir.join("duel-lobby.ppm"), &canvas);
+        duel_app.screen = Screen::Game;
+        ds.phase = RoomPhase::InGame;
+        let mut dv = protocol::DuelView {
+            match_id: 1, practice: false, round: 0, own_move: None, last: None, result: None, log: vec![],
+            players: std::array::from_fn(|i| protocol::Fighter {
+                device_id: ds.seats[i].device_id.clone(), name: ds.seats[i].name.clone(),
+                hp: 6, energy: 2, hero: None, locked: false, online: true, progress: 0,
+            }),
+        };
+        ds.game_view = Some(GameView::Duel(dv.clone()));
+        duel_app.snapshot = Some(ds.clone());
+        render_frame(&mut duel_app, &mut canvas, &font, &atlas);
+        assert_eq!(duel_app.hitboxes.iter().filter(|h|matches!(h.action,crate::ui::UiAction::Duel(_))).count(),4);
+        write_ppm_1x(&out_dir.join("duel-draft.ppm"), &canvas);
+        dv.round = 2;
+        dv.players[0].hero = Some(protocol::Hero::Assassin);
+        dv.players[1].hero = Some(protocol::Hero::Knight);
+        dv.players[0].energy = 3;
+        dv.players[1].energy = 3;
+        dv.last = Some(protocol::Clash { round: 1, moves: [protocol::Move::Charge;2], damage: [0;2], passive: [false;2] });
+        dv.log.push(LogEntry {seq: 1, kind: LogKind::Play, text: "01  储能 / 储能 · 无伤".into()});
+        ds.game_view = Some(GameView::Duel(dv));
+        duel_app.snapshot = Some(ds);
+        render_frame(&mut duel_app, &mut canvas, &font, &atlas);
+        assert_eq!(duel_app.hitboxes.iter().filter(|h|matches!(h.action,crate::ui::UiAction::Duel(_))).count(),4);
+        write_ppm_1x(&out_dir.join("duel-battle.ppm"), &canvas);
 
         // 3. Active Game (Shared Table Gun at 3/6 tension + fanned lifted cards!)
         app2.screen = Screen::Game;

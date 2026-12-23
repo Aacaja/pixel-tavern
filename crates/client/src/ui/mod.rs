@@ -41,6 +41,9 @@ pub enum UiAction {
     ToggleMute,
     SetRevolverMode(RevolverMode),
     SetGunRule(GunRule),
+    Mode(GameMode),
+    Duel(GameAction),
+    Practice,
     StartGame,
     RestartToLobby,
     ToggleJoinNext,
@@ -89,6 +92,7 @@ pub struct AppState {
     pub show_leaderboard: bool,
     pub show_rules: bool,
     pub log_scroll: usize,
+    exit_duel_until: Option<(u32, Instant)>,
 
     // Profile form
     pub active_field: InputField,
@@ -154,6 +158,7 @@ impl AppState {
             show_leaderboard: false,
             show_rules: false,
             log_scroll: 0,
+            exit_duel_until: None,
             active_field: InputField::Name,
             draft_name,
             draft_server,
@@ -340,6 +345,17 @@ impl AppState {
             self.log_scroll = 0;
         }
 
+        if let Some(GameView::Duel(v)) = &snap.game_view {
+            if let Some(GameView::Duel(old)) = self.snapshot.as_ref().and_then(|s| s.game_view.as_ref()) {
+                if old.match_id == v.match_id && old.last.as_ref().map(|x| x.round) != v.last.as_ref().map(|x| x.round) {
+                    sound.play(if v.result.is_some() { Sfx::Victory } else { Sfx::Play });
+                    if v.last.as_ref().is_some_and(|a| a.damage != [0,0]) {
+                        self.shake_time = 0.14;
+                        self.shake_amp = 3.0;
+                    }
+                }
+            }
+        }
         self.snapshot = Some(snap);
     }
 
@@ -673,11 +689,28 @@ impl AppState {
                     gun_rule: rule,
                 }))
             }
+            UiAction::Mode(mode) => Some(ClientActionRequest::Send(ClientMsg::ConfigureLobby {
+                game_mode: mode, revolver_mode: cur_rev, gun_rule: cur_gun,
+            })),
+            UiAction::Practice => Some(ClientActionRequest::Send(ClientMsg::PracticeDuel)),
+            UiAction::Duel(action) => {
+                sound.play(Sfx::Select);
+                Some(ClientActionRequest::Send(ClientMsg::Action(action)))
+            }
             UiAction::StartGame => {
                 sound.play(Sfx::Select);
                 Some(ClientActionRequest::Send(ClientMsg::StartGame))
             }
             UiAction::RestartToLobby => {
+                if let Some(GameView::Duel(v)) = self.snapshot.as_ref().and_then(|s| s.game_view.as_ref()) {
+                    if v.result.is_none() && !self.exit_duel_until.is_some_and(|(id,t)| id == v.match_id && t > Instant::now()) {
+                        self.exit_duel_until = Some((v.match_id, Instant::now() + Duration::from_secs(3)));
+                        self.push_toast("再次点击退出，将结束本局并让全房返回大厅");
+                        return None;
+                    }
+                    self.exit_duel_until = None;
+                    self.toast = None;
+                }
                 sound.play(Sfx::Select);
                 Some(ClientActionRequest::Send(ClientMsg::RestartToLobby))
             }

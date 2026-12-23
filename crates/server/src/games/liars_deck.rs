@@ -671,9 +671,15 @@ impl GameEngine for LiarsDeckEngine {
         GameMode::LiarsDeck
     }
 
-    fn revolver_mode(&self) -> RevolverMode {
-        self.revolver_mode
+    fn auto_step(&self) -> Option<(u64, std::time::Duration)> {
+        let ms = match self.stage() {
+            LiarsStage::Reveal => 2400,
+            LiarsStage::ShotResult => 2100,
+            _ => return None,
+        };
+        Some((self.event_seq(), std::time::Duration::from_millis(ms)))
     }
+    fn advance(&mut self, seq: u64) -> bool { self.auto_advance_if_seq(seq) }
 
     fn handle_action(
         &mut self,
@@ -681,6 +687,7 @@ impl GameEngine for LiarsDeckEngine {
         action: GameAction,
     ) -> Result<ActionOutcome, String> {
         match action {
+            GameAction::DuelPick { .. } | GameAction::DuelMove { .. } => Err("请先切换到蓄能对决".into()),
             GameAction::LiarsPlayCards { card_indices } => {
                 self.handle_play_cards(actor_id, card_indices)
             }

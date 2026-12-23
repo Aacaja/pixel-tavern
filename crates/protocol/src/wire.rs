@@ -5,6 +5,8 @@ use crate::model::{EmoteKind, GameMode, GunRule, RevolverMode, RoomSnapshot};
 /// Actions specific to a game mode (extensible enum for future games).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum GameAction {
+    DuelPick { match_id: u32, hero: crate::Hero },
+    DuelMove { match_id: u32, round: u8, choice: crate::Move },
     LiarsPlayCards { card_indices: Vec<usize> },
     LiarsChallenge,
     LiarsProceedToRevolver,
@@ -40,6 +42,7 @@ pub enum ClientMsg {
     },
     /// Start a new match with currently online players (2..=6).
     StartGame,
+    PracticeDuel,
     /// Reset current match back to lobby (or immediately start fresh with online players).
     RestartToLobby,
     /// Send a game-specific action.

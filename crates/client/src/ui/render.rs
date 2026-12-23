@@ -1,3 +1,4 @@
+mod duel;
 use protocol::{
     AVATAR_COUNT, CardRank, EmoteKind, GameView, GunRule, LiarsDeckView, LiarsPlayerView,
     LiarsStage, LogEntry, LogKind, RevolverMode, RoomSnapshot,
@@ -40,6 +41,7 @@ pub fn render_frame(
         Screen::Game => render_game(app, canvas, font, atlas),
     }
 
+    if app.show_rules || app.show_leaderboard { app.hitboxes.clear(); }
     if app.show_rules {
         render_rules_modal(app, canvas, font);
     } else if app.show_leaderboard {
@@ -238,7 +240,8 @@ fn render_floating_header(
     );
     rx -= 7;
 
-    let lb_w = 68;
+    let is_duel = app.snapshot.as_ref().is_some_and(|s|s.game_mode==protocol::GameMode::Duel);
+    let lb_w = if is_duel { 82 } else { 68 };
     rx -= lb_w;
     push_btn(
         app,
@@ -246,7 +249,7 @@ fn render_floating_header(
         font,
         Rect::new(rx, 13, lb_w, 32),
         Some(IconKind::Trophy),
-        "排行",
+        if is_duel { "牌局榜" } else { "排行" },
         12,
         if app.show_leaderboard { BtnStyle::GoldActive } else { BtnStyle::PixelGlass },
         false,
@@ -279,10 +282,10 @@ fn render_floating_header(
             font,
             Rect::new(rx, 13, ctx_w, 32),
             Some(IconKind::Restart),
-            "重开",
+            if is_duel { "退出" } else { "重开" },
             12,
             BtnStyle::CrimsonDanger,
-            false,
+            app.snapshot.as_ref().is_some_and(|s|is_duel && s.seats.iter().any(|p| p.online && !p.is_spectator) && !s.seats.iter().any(|p|p.device_id == app.config.device_id && !p.is_spectator)),
             UiAction::RestartToLobby,
         );
     } else {
@@ -313,7 +316,7 @@ fn render_title_profile(app: &mut AppState, canvas: &mut Canvas, font: &UiFont, 
     canvas.fill_rect_alpha(188, 102, 120, 2, pal::GOLD, 210);
     canvas.draw_pixel_diamond(248, 103, 5, pal::GOLD_HI, 255);
 
-    let sub = "LIAR'S DECK  ·  2-6 PLAYERS";
+    let sub = "骗子酒馆  ·  蓄能对决";
     let sw = font.measure_tracked(sub, 12, false, 2);
     font.draw_tracked(canvas, 248 - sw / 2, 116, sub, 12, false, pal::TEXT_SUB, 2);
 
@@ -340,7 +343,7 @@ fn render_title_profile(app: &mut AppState, canvas: &mut Canvas, font: &UiFont, 
         canvas,
         248,
         466,
-        "数字 1-5 选牌 · SPACE 出牌 · Q 质疑开牌",
+        "入座后切换玩法 · 蓄能对决支持单人陪练",
         12,
         false,
         pal::TEXT_DIM,
@@ -505,6 +508,7 @@ fn draw_pixel_input(
 /// Screen 2: Clean Hi-Bit Pixel Lobby (Zero unchosen placeholder games, Dual Revolver Rule Toggle!).
 fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
     let snap_opt = app.snapshot.clone();
+    if let Some(s) = snap_opt.as_ref().filter(|s| s.game_mode == protocol::GameMode::Duel) { return duel::lobby(app, canvas, font, s); }
     let seats = snap_opt.as_ref().map(|s| s.seats.clone()).unwrap_or_default();
     let online_cnt = seats.iter().filter(|s| s.online).count();
     let rev_mode = snap_opt
@@ -612,8 +616,8 @@ fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
     draw_pixel_revolver(
         canvas,
         817,
-        118,
-        18,
+        139,
+        9,
         rev_mode.chambers(),
         if gun_rule == GunRule::SharedTable { 1 } else { 0 },
         app.revolver_angle,
@@ -622,6 +626,7 @@ fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
         0.0,
     );
 
+    duel::dock(app, canvas, font, false);
     font.draw_clean(canvas, 710, 166, "持枪方式", 12, pal::TEXT_SUB);
     let is_shared = gun_rule == GunRule::SharedTable;
     push_btn(
@@ -715,6 +720,7 @@ fn render_game(app: &mut AppState, canvas: &mut Canvas, font: &UiFont, atlas: &C
         render_floating_header(app, canvas, font, "载入中...", pal::RIM, pal::GOLD, true);
         return;
     };
+    if let Some(GameView::Duel(v)) = &snap.game_view { return duel::game(app, canvas, font, v, &snap); }
     let Some(GameView::LiarsDeck(view)) = snap.game_view.clone() else {
         render_lobby(app, canvas, font);
         return;
@@ -1645,7 +1651,8 @@ fn render_rules_modal(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
     canvas.draw_pixel_panel(m, pal::SURFACE, pal::GOLD_DIM, Some(pal::GOLD));
 
     draw_pixel_icon(canvas, m.x + 26, m.y + 24, IconKind::Scroll);
-    font.draw(canvas, m.x + 50, m.y + 20, "游戏规则 · 骗子酒馆", 24, true, pal::IVORY_HI);
+    let is_duel = app.snapshot.as_ref().is_some_and(|s|s.game_mode==protocol::GameMode::Duel);
+    font.draw(canvas, m.x + 50, m.y + 20, if is_duel {"游戏规则 · 蓄能对决"} else {"游戏规则 · 骗子酒馆"}, 24, true, pal::IVORY_HI);
     push_btn(
         app,
         canvas,
@@ -1675,6 +1682,17 @@ fn render_rules_modal(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
         ("7. 开黑排队零负担", "仅剩 1 人有手牌时必须质疑上家。\n无回合倒计时，排到主游戏直接切屏；全员关窗 10 秒后自动清局。"),
     ];
 
+    let left = if is_duel {[
+        ("1. 同时出招", "双方可选同一角色。6 血、2 攻、初始 2 能。点击行动或按数字 1-4 直接锁定，双方锁定后同时揭晓。"),
+        ("2. 储能与防御", "储能 +1，满能仍可选，受击依然有效。防御免费，抵挡普攻，落空无惩罚。"),
+        ("3. 普攻与重击", "普攻耗 1，打储能造成 2 点伤害。重击耗 3，打储能或防御为 4 点，遇普攻压制对方并打 3 点。相同攻击互抵，费用照付。"),
+        ("4. 胜负", "击倒立即获胜。第 30 回合结束时按剩余生命判胜，同血平局。对决不计入牌局榜。")
+    ]} else {left};
+    let right = if is_duel {[
+        ("5. 剑客与刺客", "剑客命中两次回 1 能，含重击。刺客能量上限 4，其余为 3。刺客重击遇防御总计造成 6 点伤害。"),
+        ("6. 骑士与时间旅者", "骑士格挡普攻回 1 能。时间旅者同招两次回 1 能，双方储能不计。被动可跨回合累计，溢出的能量不保留。"),
+        ("7. 观战与陪练", "最先入座的两人对决，其余人观战。单人房可与陪练交手。退出会结束本局，全房返回大厅。")
+    ]} else {right};
     let col_w = m.w / 2 - 50;
     let mut ly = m.y + 76;
     for (h, b) in left {

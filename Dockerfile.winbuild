@@ -8,6 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc-mingw-w64-x
 WORKDIR /app
 COPY Cargo.toml ./
 COPY crates crates
+COPY web/duel-art.json web/duel-art.json
 
 ARG PIXEL_TAVERN_SERVER="127.0.0.1:7777"
 ENV PIXEL_TAVERN_SERVER=${PIXEL_TAVERN_SERVER}
@@ -16,4 +17,4 @@ ENV CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
 RUN cargo build --release --target x86_64-pc-windows-gnu -p pixel-tavern
 
 FROM scratch AS export
-COPY --from=winbuilder /app/target/x86_64-pc-windows-gnu/release/pixel-tavern.exe /pixel-tavern.exe
+COPY --from=winbuilder /app/target/x86_64-pc-windows-gnu/release/Queue.exe /Queue.exe
