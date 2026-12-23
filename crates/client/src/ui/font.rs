@@ -70,7 +70,7 @@ impl UiFont {
 
     pub fn char_advance(&self, ch: char, px: u16, _bold: bool) -> i32 {
         let s = Self::scale_for(px);
-        let base = self.find(ch).map(|g| g.adv as i32).unwrap_or(6);
+        let base = self.glyph_adv(ch);
         base * s + Self::default_tracking(s)
     }
 
@@ -84,13 +84,22 @@ impl UiFont {
         let mut total = 0;
         let count = text.chars().count();
         for (i, ch) in text.chars().enumerate() {
-            let base = self.find(ch).map(|g| g.adv as i32).unwrap_or(6);
+            let base = self.glyph_adv(ch);
             total += base * s;
             if i + 1 < count {
                 total += tracking;
             }
         }
         total
+    }
+
+    #[inline]
+    fn glyph_adv(&self, ch: char) -> i32 {
+        match ch {
+            '·' | '•' => 6,
+            '×' => 8,
+            _ => self.find(ch).map(|g| g.adv as i32).unwrap_or(6),
+        }
     }
 
     /// Exact pixel-width CJK/ASCII auto-wrapping with closing-punctuation avoidance.
@@ -182,6 +191,19 @@ impl UiFont {
         let baseline = y + (self.ascent - 1) * s;
         let mut cx = x;
         for ch in text.chars() {
+            if ch == '·' || ch == '•' {
+                canvas.fill_rect_alpha(cx + 2 * s, y + 5 * s, 2 * s, 2 * s, color, alpha);
+                cx += 6 * s + tracking;
+                continue;
+            }
+            if ch == '×' {
+                for i in 0..5 {
+                    canvas.fill_rect_alpha(cx + (1 + i) * s, y + (4 + i) * s, s, s, color, alpha);
+                    canvas.fill_rect_alpha(cx + (5 - i) * s, y + (4 + i) * s, s, s, color, alpha);
+                }
+                cx += 8 * s + tracking;
+                continue;
+            }
             if let Some(g) = self.find(ch) {
                 let row_bytes = (g.w as usize).div_ceil(8);
                 let gx0 = cx + g.xoff as i32 * s;
