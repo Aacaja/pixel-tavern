@@ -6,6 +6,7 @@ WORKDIR /app
 COPY Cargo.toml ./
 COPY crates/protocol crates/protocol
 COPY crates/server crates/server
+COPY web web
 # Minimal stub for workspace client member so cargo resolves workspace cleanly
 RUN mkdir -p crates/client/src && \
     printf '[package]\nname="pixel-tavern"\nversion="0.1.0"\nedition="2021"\n' > crates/client/Cargo.toml && \

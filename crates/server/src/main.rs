@@ -1,4 +1,5 @@
 mod games;
+mod http_ws;
 mod room;
 mod storage;
 
@@ -61,6 +62,19 @@ async fn main() {
 }
 
 async fn handle_connection(stream: TcpStream, state: SharedState) -> Result<(), String> {
+    // Auto-detect HTTP / WebSocket vs legacy raw TCP JSON on the exact same port 7777!
+    let mut peek = [0u8; 4];
+    let n = tokio::time::timeout(Duration::from_secs(10), stream.peek(&mut peek))
+        .await
+        .map_err(|_| "initial peek timeout".to_string())?
+        .map_err(|e| format!("peek err: {e}"))?;
+    if n == 0 {
+        return Ok(());
+    }
+    if peek.starts_with(b"GET ") || peek.starts_with(b"HEAD") || peek.starts_with(b"OPTI") {
+        return http_ws::handle_http_or_ws(stream, state).await;
+    }
+
     let (reader, mut writer) = stream.into_split();
     let mut lines = BufReader::new(reader).lines();
 
