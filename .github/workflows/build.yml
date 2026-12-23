@@ -3,6 +3,8 @@ name: Build & Release Pixel Tavern
 on:
   push:
     branches: [ main ]
+  pull_request:
+    branches: [ main ]
   workflow_dispatch:
     inputs:
       server_addr:
@@ -83,6 +85,7 @@ jobs:
   publish-release:
     name: Publish Latest Release
     needs: [ build-windows-client ]
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
