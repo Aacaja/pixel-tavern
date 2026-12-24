@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::duel::{Hero, Move};
+use crate::firepower::{FpAction, FpBattleFrame};
 use crate::model::{
     EmoteKind, GameMode, GunRule, HallActionKind, HallActor, HallAnimKind, RevolverMode,
     RoomSnapshot, StickerKind, VfxKind,
@@ -28,6 +29,8 @@ pub enum GameAction {
     // Energy Duel
     DuelPick { match_id: u32, hero: Hero },
     DuelMove { match_id: u32, round: u8, choice: Move },
+    // Firepower Overload (low-frequency prep/shop/deck/pause actions)
+    Firepower(FpAction),
 }
 
 /// Messages sent from Client -> Rust Server (newline-delimited JSON or WebSocket text).
@@ -117,6 +120,12 @@ pub enum ClientMsg {
         #[serde(default)]
         practice: bool,
     },
+    /// High-frequency manual turret aim input for Firepower Overload (no full room snapshot).
+    FirepowerAim {
+        active: bool,
+        x: f32,
+        y: f32,
+    },
     /// Keepalive ping.
     Ping,
 }
@@ -158,6 +167,8 @@ pub enum ServerMsg {
         x: f32,
         z: f32,
     },
+    /// High-frequency 20Hz battle frame sent ONLY to Firepower table members/spectators.
+    FirepowerFrame(FpBattleFrame),
     /// Error toast for invalid action.
     Error {
         message: String,

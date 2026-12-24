@@ -155,6 +155,15 @@ function stoolWorldPos(tableId: string, seatIdx: number): [number, number, numbe
     ];
     return slots[seatIdx % slots.length];
   }
+  if (tableId === 'firepower') {
+    const slots: [number, number, number][] = [
+      [-1.45, -0.35, 3],
+      [1.45, -0.35, 2],
+      [-0.65, 0.9, 1],
+      [0.65, 0.9, 1],
+    ];
+    return slots[seatIdx % slots.length];
+  }
   return [0, 1.8, 1];
 }
 
@@ -513,6 +522,17 @@ export class HD2DHallEngine {
         color: 0xd0a2ff,
       },
       {
+        id: 'firepower',
+        label: '火力过载',
+        sub: '1-4人 · 合作防线战台',
+        x: 0.0,
+        z: -0.35,
+        radius: 2.25,
+        colHalfW: 1.15,
+        colHalfD: 0.8,
+        color: 0xff9f43,
+      },
+      {
         id: 'danmaku',
         label: '弹幕试炼机',
         sub: '万级弹幕预览 · 按E体验',
@@ -623,6 +643,55 @@ export class HD2DHallEngine {
       // Overhead warm table lamp light
       const lamp = new THREE.PointLight(st.color, 5.5, 7.5, 1.8);
       lamp.position.set(st.x, 3.0, st.z + 0.2);
+      this.scene.add(lamp);
+    } else if (st.id === 'firepower') {
+      // Dedicated 4-Seat Tactical Defense War Table (火力过载战台)
+      const steelMat = new THREE.MeshStandardMaterial({ color: 0x263442, roughness: 0.65, metalness: 0.35 });
+      const screenTex = createTableFeltTex('#17382e', '#112922', '#ff9f43');
+      const top = new THREE.Mesh(
+        new THREE.BoxGeometry(2.2, 0.24, 1.5),
+        new THREE.MeshStandardMaterial({
+          map: screenTex,
+          emissive: new THREE.Color(0x224438),
+          emissiveIntensity: 0.55,
+          roughness: 0.55,
+        }),
+      );
+      top.position.set(st.x, 0.88, st.z);
+      top.castShadow = true;
+      top.receiveShadow = true;
+      this.scene.add(top);
+
+      const base = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.8, 0.85), steelMat);
+      base.position.set(st.x, 0.4, st.z);
+      base.castShadow = true;
+      this.scene.add(base);
+
+      // 4 tactical stools matching server stool_world_pos("firepower") 1:1!
+      const fpStools = [[-1.45, 0], [1.45, 0], [-0.65, 1.25], [0.65, 1.25]];
+      for (const [ox, oz] of fpStools) {
+        const stool = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.24, 0.48, 8), steelMat);
+        stool.position.set(st.x + ox, 0.24, st.z + oz);
+        stool.castShadow = true;
+        this.scene.add(stool);
+      }
+
+      // Holographic turret beacon above war table
+      const beacon = new THREE.Mesh(
+        new THREE.BoxGeometry(0.65, 0.35, 0.35),
+        new THREE.MeshStandardMaterial({
+          color: 0xff9f43,
+          emissive: new THREE.Color(0xff7b29),
+          emissiveIntensity: 0.85,
+          roughness: 0.3,
+        }),
+      );
+      beacon.position.set(st.x, 1.75, st.z);
+      this.scene.add(beacon);
+      st.emblemMesh = beacon;
+
+      const lamp = new THREE.PointLight(0xff9f43, 6.2, 7.5, 1.6);
+      lamp.position.set(st.x, 2.8, st.z + 0.1);
       this.scene.add(lamp);
     } else if (st.id === 'duel' || st.id === 'danmaku') {
       // Glowing Retro Pixel Arcade Cabinet
@@ -1129,7 +1198,7 @@ export class HD2DHallEngine {
 
   private activateStation(st: StationDef) {
     this.cb.onSound('interact');
-    if (st.id === 'liars' || st.id === 'doudizhu' || st.id === 'duel') {
+    if (st.id === 'liars' || st.id === 'doudizhu' || st.id === 'duel' || st.id === 'firepower') {
       this.cb.onSitTable(st.id);
     } else if (st.id === 'board') this.cb.onOpenLeaderboard();
     else if (st.id === 'mirror') this.cb.onOpenProfile();

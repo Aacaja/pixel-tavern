@@ -66,6 +66,7 @@ function getMyWaitingTable(snap) {
 function tableIdForGameMode(mode) {
   if (mode === 'Doudizhu') return 'doudizhu';
   if (mode === 'Duel') return 'duel';
+  if (mode === 'Firepower') return 'firepower';
   return 'liars';
 }
 
@@ -151,6 +152,26 @@ function startHallTable(tableId, practice = false) {
     return;
   }
   sendMsg({ StartTable: { table_id: tableId, practice } });
+}
+
+function syncFirepowerHost() {
+  const host = document.getElementById('firepower-persistent-host');
+  if (!host) return;
+  const fpView = State.screen === 'game' ? State.snapshot?.game_view?.Firepower : null;
+  if (fpView && typeof window.QueueHD2D?.mountFirepower === 'function') {
+    host.classList.add('active');
+    window.QueueHD2D.mountFirepower(host, {
+      sendAction: (fpAct) => sendMsg({ Action: { Firepower: fpAct } }),
+      sendAim: (active, x, y) => sendMsg({ FirepowerAim: { active, x, y } }),
+      onReturnToHall: () => sendMsg('RestartToLobby'),
+    });
+    window.QueueHD2D.syncFirepowerView(fpView);
+  } else {
+    if (host.classList.contains('active')) {
+      host.classList.remove('active');
+      window.QueueHD2D?.unmountFirepower?.();
+    }
+  }
 }
 
 function syncHD2DHost() {
@@ -515,6 +536,7 @@ function renderSeatedTableHud(snap, table) {
     liars: '骗子酒馆赌桌',
     doudizhu: '欢乐斗地主方桌',
     duel: '蓄能对决街机',
+    firepower: '火力过载防线战台',
   };
   const title = names[table.table_id] || table.table_id;
   const seats = table.seats || [];
@@ -537,6 +559,8 @@ function renderSeatedTableHud(snap, table) {
     optsHtml = `<div class="table-dock-opts"><span class="table-opt-pill active">欢乐斗地主 · 叫抢翻倍 · 3人开局</span></div>`;
   } else if (table.table_id === 'duel') {
     optsHtml = `<div class="table-dock-opts"><span class="table-opt-pill active">1V1 盲选对决 · 支持单人练手AI</span></div>`;
+  } else if (table.table_id === 'firepower') {
+    optsHtml = `<div class="table-dock-opts"><span class="table-opt-pill active">60FPS 合作塔防 · 1-4人可开（空位AI协同补位）</span></div>`;
   }
 
   let seatsHtml = '';
@@ -613,7 +637,7 @@ function renderGameHallScreen() {
 
   const islandText = State.netStatus === 'connected'
     ? (myTable
-        ? `#${State.roomId} · 已入座 ${myTable.table_id === 'liars' ? '骗子酒馆' : myTable.table_id === 'doudizhu' ? '欢乐斗地主' : '蓄能对决'} · ${(myTable.seats || []).length}/${myTable.max_seats} 人`
+        ? `#${State.roomId} · 已入座 ${myTable.table_id === 'liars' ? '骗子酒馆' : myTable.table_id === 'doudizhu' ? '欢乐斗地主' : myTable.table_id === 'firepower' ? '火力过载' : '蓄能对决'} · ${(myTable.seats || []).length}/${myTable.max_seats} 人`
         : `#${State.roomId} · HD-2D 游戏大厅 · ${onlineSeats.length} 人在线${playingTables ? ` · ${playingTables} 桌对局中` : ''}`)
     : (State.netStatus === 'connecting' ? `正在连接 ${State.serverHost}...` : '连接已断开，点击重连');
 
@@ -661,6 +685,18 @@ function renderGameHallScreen() {
       desc: '四位英雄盲选心理战，蓄能普攻破防重击连招对轰。',
       pills: ['1V1 盲选', '单人打Bot', '像素连招'],
       art: `<div style="display:flex;align-items:center;gap:6px">${portrait('Sword')}${portrait('Assassin')}</div>`,
+    },
+    {
+      id: 'Firepower',
+      tableId: 'firepower',
+      name: '火力过载',
+      tag: '1-4人',
+      accent: '#ff9f43',
+      glow: 'rgba(255, 159, 67, 0.24)',
+      stageCls: '',
+      desc: '60FPS 四人合作塔防，27建筑×20模块邻接构筑，按住左键接管炮台。',
+      pills: ['60FPS 弹幕', '油火/水雷', '1-4人开局'],
+      art: `<div style="font-size:28px;color:#ff9f43;font-weight:bold;letter-spacing:2px">⚔ 24×12</div>`,
     },
   ];
 

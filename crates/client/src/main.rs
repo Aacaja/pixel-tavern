@@ -197,7 +197,9 @@ impl ApplicationHandler<AppEvent> for QueueApp {
                 ServerMsg::VfxBurst { kind, .. } => {
                     self.state.push_vfx_burst(kind, &self.sound);
                 }
-                ServerMsg::HallSync { .. } | ServerMsg::HallActionBurst { .. } => return,
+                ServerMsg::HallSync { .. }
+                | ServerMsg::HallActionBurst { .. }
+                | ServerMsg::FirepowerFrame(_) => return,
                 ServerMsg::Error { message } => {
                     self.state.push_toast(message);
                 }
@@ -428,6 +430,7 @@ impl ApplicationHandler<AppEvent> for QueueApp {
                         }
                         _ => {}
                     },
+                    Some(GameView::Firepower(_)) => {}
                     None => {}
                 }
             }

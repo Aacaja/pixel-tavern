@@ -10,17 +10,24 @@ pub enum GameMode {
     LiarsDeck,
     Doudizhu,
     Duel,
+    Firepower,
 }
 
 impl GameMode {
     /// Ordered list of installed game cartridges shown in the lobby switcher.
-    pub const ALL: [GameMode; 3] = [GameMode::LiarsDeck, GameMode::Doudizhu, GameMode::Duel];
+    pub const ALL: [GameMode; 4] = [
+        GameMode::LiarsDeck,
+        GameMode::Doudizhu,
+        GameMode::Duel,
+        GameMode::Firepower,
+    ];
 
     pub fn display_name(&self) -> &'static str {
         match self {
             GameMode::LiarsDeck => "骗子酒馆",
             GameMode::Doudizhu => "斗地主",
             GameMode::Duel => "蓄能对决",
+            GameMode::Firepower => "火力过载",
         }
     }
 
@@ -29,6 +36,7 @@ impl GameMode {
             GameMode::LiarsDeck => "2-6人",
             GameMode::Doudizhu => "3人",
             GameMode::Duel => "1V1",
+            GameMode::Firepower => "1-4人",
         }
     }
 
@@ -37,6 +45,7 @@ impl GameMode {
             GameMode::LiarsDeck => "双左轮嘴炮博弈",
             GameMode::Doudizhu => "三人叫分抢地主",
             GameMode::Duel => "双人盲选同时出招",
+            GameMode::Firepower => "四人合作塔防构筑",
         }
     }
 
@@ -45,6 +54,7 @@ impl GameMode {
             GameMode::LiarsDeck => MIN_PLAYERS,
             GameMode::Doudizhu => 3,
             GameMode::Duel => 2,
+            GameMode::Firepower => 1,
         }
     }
 
@@ -53,12 +63,13 @@ impl GameMode {
             GameMode::LiarsDeck => MAX_PLAYERS,
             GameMode::Doudizhu => 3,
             GameMode::Duel => 2,
+            GameMode::Firepower => 4,
         }
     }
 
     /// Whether a solo player in the room can launch a bot practice match.
     pub fn supports_practice(&self) -> bool {
-        matches!(self, GameMode::Duel)
+        matches!(self, GameMode::Duel | GameMode::Firepower)
     }
 
     /// Whether only active seated fighters may start/abort the match.
@@ -68,7 +79,7 @@ impl GameMode {
 
     /// Whether outcomes record into the shared squad card leaderboard.
     pub fn uses_global_leaderboard(&self) -> bool {
-        !matches!(self, GameMode::Duel)
+        !matches!(self, GameMode::Duel | GameMode::Firepower)
     }
 }
 
@@ -505,6 +516,7 @@ pub enum GameView {
     LiarsDeck(LiarsDeckView),
     Doudizhu(crate::doudizhu::DoudizhuView),
     Duel(crate::duel::DuelView),
+    Firepower(crate::firepower::FirepowerView),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
