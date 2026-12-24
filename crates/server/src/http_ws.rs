@@ -23,6 +23,7 @@ static INDEX_HTML: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
 const MANIFEST_JSON: &str = include_str!("../../../web/manifest.webmanifest");
 const SW_JS: &str = include_str!("../../../web/sw.js");
 const ICON_SVG: &str = include_str!("../../../web/icon.svg");
+const HD2D_HALL_JS: &[u8] = include_bytes!("../../../web/hd2d-hall.js");
 const FONT_UNIFONT16: &[u8] = include_bytes!("../../../web/unifont16.woff2");
 const FONT_FUSION12: &[u8] = include_bytes!("../../../web/fusion12.woff2");
 
@@ -121,6 +122,7 @@ pub async fn handle_http_or_ws(mut stream: TcpStream, state: SharedState) -> Res
             let mut customized = INDEX_HTML.replacen("</head>", &inject, 1);
             if !safe_host.is_empty() {
                 customized = customized
+                    .replace("src=\"/hd2d-hall.js\"", &format!("src=\"http://{safe_host}/hd2d-hall.js\""))
                     .replace("url('/font/unifont16.woff2')", &format!("url('http://{safe_host}/font/unifont16.woff2')"))
                     .replace("url('/font/fusion12.woff2')", &format!("url('http://{safe_host}/font/fusion12.woff2')"));
             }
@@ -145,6 +147,20 @@ pub async fn handle_http_or_ws(mut stream: TcpStream, state: SharedState) -> Res
                 "application/manifest+json; charset=utf-8",
                 body,
                 &[("Cache-Control", "no-cache")],
+            )
+            .await;
+        }
+        "/hd2d-hall.js" => {
+            let body = if head_only { b"".as_slice() } else { HD2D_HALL_JS };
+            let _ = write_http_response(
+                &mut stream,
+                "200 OK",
+                "application/javascript; charset=utf-8",
+                body,
+                &[
+                    ("Cache-Control", "no-cache"),
+                    ("Access-Control-Allow-Origin", "*"),
+                ],
             )
             .await;
         }

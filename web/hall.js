@@ -10,7 +10,129 @@ const HallState = {
   unreadCount: 0,
   lastSeenChatSeq: 0,
   loungeBubbles: {},   // device_id -> { text, sticker, until }
+  useCardFallback: false,
 };
+
+function syncHD2DHost() {
+  const host = document.getElementById('hd2d-persistent-host');
+  const mountEl = document.getElementById('hd2d-world-mount');
+  if (!host || !mountEl) return;
+  const wantHD2D = State.screen === 'hall' && !HallState.useCardFallback && typeof window.QueueHD2D !== 'undefined';
+  if (!wantHD2D) {
+    host.classList.remove('visible');
+    if (typeof window.QueueHD2D !== 'undefined') window.QueueHD2D.unmount();
+    return;
+  }
+  host.classList.add('visible');
+  try {
+    window.QueueHD2D.mount(mountEl, {
+      onMove: (p) => {
+        if (!DEMO_MODE) sendMsg({ HallMove: p });
+      },
+      onAction: (kind, x, z) => {
+        if (!DEMO_MODE) sendMsg({ HallAction: { kind, x, z } });
+      },
+      onEnterGame: (gameMode) => {
+        const snap = State.snapshot;
+        Sound.cardPlay();
+        PixelVFX.pixelWipe(() => {
+          HallState.showChatModal = false;
+          if (snap && snap.game_view) {
+            State.screen = 'game';
+          } else {
+            State.screen = 'lobby';
+            if (!snap || snap.game_mode !== gameMode) {
+              sendMsg({
+                ConfigureLobby: {
+                  game_mode: gameMode,
+                  revolver_mode: (snap && snap.revolver_mode) || 'Classic6',
+                  gun_rule: (snap && snap.gun_rule) || 'SharedTable',
+                }
+              });
+            }
+          }
+          render();
+        });
+      },
+      onOpenLeaderboard: () => {
+        Sound.click();
+        State.showLeaderboard = true;
+        State.showRules = false;
+        render();
+      },
+      onOpenProfile: () => {
+        Sound.click();
+        State.screen = 'onboarding';
+        render();
+      },
+      onPokePlayer: (targetId) => {
+        HallState.targetId = targetId;
+        const cycle = ['FireBurst', 'Lightning', 'FrostNova', 'SwordSlash', 'CoinRain', 'Confetti'];
+        sendHallVfx(cycle[Math.floor(Math.random() * cycle.length)], targetId);
+      },
+      onToast: (msg) => showToast(msg),
+      onSound: (kind) => {
+        if (kind === 'dash' || kind === 'interact') Sound.cardPlay();
+        else if (kind === 'hop') Sound.flipCard();
+        else Sound.click();
+      },
+      getStickerHtml: (id) => PixelStickers.imgHtml(id, 22),
+    });
+    if (State.snapshot) {
+      window.QueueHD2D.syncSnapshot(State.snapshot, State.deviceId);
+    }
+  } catch (err) {
+    console.warn('HD-2D WebGL2 unavailable, falling back to card Hall:', err);
+    HallState.useCardFallback = true;
+    host.classList.remove('visible');
+    render();
+  }
+}
+
+function initHD2DTouchControls() {
+  const base = document.getElementById('hd2d-joy-base');
+  const knob = document.getElementById('hd2d-joy-knob');
+  if (!base || !knob || base.dataset.bound) return;
+  base.dataset.bound = '1';
+  let activeId = null;
+
+  const updateStick = (clientX, clientY) => {
+    const r = base.getBoundingClientRect();
+    const scaler = document.getElementById('stage-scaler');
+    const rotated = scaler?.classList.contains('is-rotated');
+    let dx, dy;
+    if (rotated) {
+      dx = (clientY - (r.top + r.height / 2)) / (r.height * 0.42);
+      dy = -((clientX - (r.left + r.width / 2)) / (r.width * 0.42));
+    } else {
+      dx = (clientX - (r.left + r.width / 2)) / (r.width * 0.42);
+      dy = (clientY - (r.top + r.height / 2)) / (r.height * 0.42);
+    }
+    const mag = Math.hypot(dx, dy);
+    if (mag > 1) { dx /= mag; dy /= mag; }
+    knob.style.transform = `translate(${(dx * 26).toFixed(1)}px, ${(dy * 26).toFixed(1)}px)`;
+    window.QueueHD2D?.setJoystick(dx, dy);
+  };
+
+  base.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    activeId = e.pointerId;
+    base.setPointerCapture?.(e.pointerId);
+    updateStick(e.clientX, e.clientY);
+  });
+  base.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== activeId) return;
+    updateStick(e.clientX, e.clientY);
+  });
+  const endStick = (e) => {
+    if (e.pointerId !== activeId) return;
+    activeId = null;
+    knob.style.transform = '';
+    window.QueueHD2D?.setJoystick(0, 0);
+  };
+  base.addEventListener('pointerup', endStick);
+  base.addEventListener('pointercancel', endStick);
+}
 
 function hallBubbleFor(deviceId, payload) {
   HallState.loungeBubbles[deviceId] = { ...payload, until: Date.now() + 3400 };
@@ -31,6 +153,7 @@ function hallOnSnapshotChat(snap) {
     // Pop bubble in hall for newly received text messages
     if (latest.text) {
       hallBubbleFor(latest.device_id, { text: latest.text, sticker: null });
+      window.QueueHD2D?.onChatBubble(latest.device_id, latest.text, null);
     }
     if (State.screen !== 'hall' && !HallState.showChatModal && latest.device_id !== State.deviceId) {
       HallState.unreadCount += 1;
@@ -45,9 +168,13 @@ function hallOnSnapshotChat(snap) {
 function hallOnStickerBurst(ev) {
   const meta = PixelStickers.meta(ev.sticker);
   hallBubbleFor(ev.device_id, { text: meta.label, sticker: ev.sticker });
-  const [gx, gy] = PixelVFX.elementCenter(`[data-seat-id="${ev.device_id}"]`);
-  PixelVFX.cast(meta.vfx, gx, gy);
-  PixelVFX.floatText(gx, Math.max(18, gy - 16), meta.label, meta.color);
+  if (State.screen === 'hall' && !HallState.useCardFallback && window.QueueHD2D) {
+    window.QueueHD2D.onStickerBurst({ device_id: ev.device_id, sticker: ev.sticker, vfxKind: meta.vfx, label: meta.label });
+  } else {
+    const [gx, gy] = PixelVFX.elementCenter(`[data-seat-id="${ev.device_id}"]`);
+    PixelVFX.cast(meta.vfx, gx, gy);
+    PixelVFX.floatText(gx, Math.max(18, gy - 16), meta.label, meta.color);
+  }
   Sound.cardPlay();
   if (State.screen !== 'hall' && !HallState.showChatModal) {
     showToast(`${ev.name} 发送表情「${meta.label}」`);
@@ -55,12 +182,16 @@ function hallOnStickerBurst(ev) {
 }
 
 function hallOnVfxBurst(ev) {
-  const targetSel = ev.target_id ? `[data-seat-id="${ev.target_id}"]` : `[data-seat-id="${ev.from_id}"]`;
-  const hasTargetEl = !!document.querySelector(targetSel);
-  const [gx, gy] = hasTargetEl ? PixelVFX.elementCenter(targetSel) : [PixelVFX.W >> 1, PixelVFX.H >> 1];
-  PixelVFX.cast(ev.kind, gx, gy);
-  const sp = VFX_SPELLS.find((s) => s.id === ev.kind);
-  if (sp) PixelVFX.floatText(gx, Math.max(18, gy - 18), sp.label + '!', sp.color);
+  if (State.screen === 'hall' && !HallState.useCardFallback && window.QueueHD2D) {
+    window.QueueHD2D.onVfxBurst(ev);
+  } else {
+    const targetSel = ev.target_id ? `[data-seat-id="${ev.target_id}"]` : `[data-seat-id="${ev.from_id}"]`;
+    const hasTargetEl = !!document.querySelector(targetSel);
+    const [gx, gy] = hasTargetEl ? PixelVFX.elementCenter(targetSel) : [PixelVFX.W >> 1, PixelVFX.H >> 1];
+    PixelVFX.cast(ev.kind, gx, gy);
+    const sp = VFX_SPELLS.find((s) => s.id === ev.kind);
+    if (sp) PixelVFX.floatText(gx, Math.max(18, gy - 18), sp.label + '!', sp.color);
+  }
   if (ev.kind === 'PixelNuke' || ev.kind === 'Lightning') Sound.bang();
   else if (ev.kind === 'SwordSlash' || ev.kind === 'FireBurst') Sound.challenge();
   else Sound.victory();
@@ -193,8 +324,18 @@ function renderGameHallScreen() {
   const inGameMode = snap.game_view ? snap.game_mode : null;
 
   const islandText = State.netStatus === 'connected'
-    ? `#${State.roomId} · 酒馆游戏大厅 · ${onlineSeats.length} 人在线`
+    ? `#${State.roomId} · HD-2D 酒馆大厅 · ${onlineSeats.length} 人在线`
     : (State.netStatus === 'connecting' ? `正在连接 ${State.serverHost}...` : '连接已断开，点击重连');
+
+  if (!HallState.useCardFallback && typeof window.QueueHD2D !== 'undefined') {
+    return `
+      ${renderTopbar(islandText, inGameMode ? 'turn' : '', false)}
+      <div class="hall-layout">
+        <div class="hall-hd2d-placeholder"></div>
+        <aside class="hall-chat-dock">${renderChatDockContent(snap, false)}</aside>
+      </div>
+    `;
+  }
 
   const cardSpecs = [
     {
@@ -287,7 +428,9 @@ function renderGameHallScreen() {
       <div class="hall-left">
         <div class="hall-hero-bar">
           <div class="hall-hero-title">◆ 酒馆大厅 · 选一款开黑</div>
-          <div class="hall-hero-sub">排队间隙先吹牛整活，点下方头像直接砸像素特效</div>
+          <div class="hall-hero-sub">
+            ${typeof window.QueueHD2D !== 'undefined' ? `<button class="hd2d-mini-btn" data-act="hall-toggle-hd2d">切回 HD-2D 漫游大厅</button>` : '排队间隙先吹牛整活，点下方头像直接砸像素特效'}
+          </div>
         </div>
         <div class="hall-games-grid">${cardsHtml}</div>
         <div class="hall-lounge">
@@ -334,6 +477,11 @@ function makeMockHallSnapshot() {
       { seq: 2, device_id: 'dev-c', name: '小白', avatar: 1, sticker: 'Laugh' },
       { seq: 3, device_id: State.deviceId, name: '老王', avatar: 0, vfx: 'Lightning', target_name: '阿强' },
       { seq: 4, device_id: 'dev-b', name: '阿强', avatar: 5, text: '别劈我，这把地主我抢定了！' },
+    ],
+    hall_actors: [
+      { device_id: State.deviceId, name: '老王', avatar: 0, title: '老影帝', x: 0.0, z: 1.9, vx: 0, vz: 0, facing: 1, anim: 'Idle', station: null },
+      { device_id: 'dev-b', name: '阿强', avatar: 5, title: '大冤种', x: -3.2, z: 0.8, vx: 0, vz: 0, facing: 3, anim: 'Idle', station: 'liars' },
+      { device_id: 'dev-c', name: '小白', avatar: 1, title: '防弹衣', x: 3.1, z: 0.7, vx: 0, vz: 0, facing: 2, anim: 'Idle', station: 'doudizhu' },
     ],
     game_view: null,
   };

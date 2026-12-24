@@ -317,6 +317,46 @@ impl VfxKind {
     }
 }
 
+/// Animation state for walkable HD-2D tavern avatars.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum HallAnimKind {
+    #[default]
+    Idle,
+    Walk,
+    Dash,
+    Hop,
+    Sit,
+    Wave,
+}
+
+/// Interactive micro-action triggered inside the walkable HD-2D tavern hall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HallActionKind {
+    Dash,
+    Hop,
+    Wave,
+    KickProp,
+}
+
+/// Authoritative spatial state of an online player walking around the HD-2D tavern hall.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HallActor {
+    pub device_id: String,
+    pub name: String,
+    pub avatar: u8,
+    pub title: String,
+    pub x: f32,
+    pub z: f32,
+    pub vx: f32,
+    pub vz: f32,
+    /// 0 = down, 1 = up, 2 = left, 3 = right
+    pub facing: u8,
+    #[serde(default)]
+    pub anim: HallAnimKind,
+    #[serde(default)]
+    pub station: Option<String>,
+}
+
 /// A single chat, pixel sticker, or VFX cast entry in the Game Hall tavern chat.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
@@ -417,6 +457,8 @@ pub struct RoomSnapshot {
     pub room_log: Vec<LogEntry>,
     #[serde(default)]
     pub chat_log: Vec<ChatMessage>,
+    #[serde(default)]
+    pub hall_actors: Vec<HallActor>,
 }
 
 /// Extensible per-game client view enum.

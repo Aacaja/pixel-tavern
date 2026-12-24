@@ -131,7 +131,8 @@ impl QueueApp {
             return;
         }
         if self.state.has_fast_animation() {
-            let next = Instant::now() + Duration::from_millis(33);
+            // Strict 60 FPS ceiling during active animations (0% CPU when idle/unfocused).
+            let next = Instant::now() + Duration::from_micros(16_667);
             self.next_anim_frame = Some(next);
             event_loop.set_control_flow(ControlFlow::WaitUntil(next));
         } else if let Some(wake) = self.state.next_idle_wakeup() {
@@ -196,6 +197,7 @@ impl ApplicationHandler<AppEvent> for QueueApp {
                 ServerMsg::VfxBurst { kind, .. } => {
                     self.state.push_vfx_burst(kind, &self.sound);
                 }
+                ServerMsg::HallSync { .. } | ServerMsg::HallActionBurst { .. } => return,
                 ServerMsg::Error { message } => {
                     self.state.push_toast(message);
                 }
@@ -629,6 +631,7 @@ mod visual_tests {
                     target_name: Some("阿强".into()),
                 },
             ],
+            hall_actors: vec![],
         };
 
         // 1b. Game Hall (Frontpage Lounge + Chat + Pixel Stickers + VFX!)
@@ -852,6 +855,7 @@ mod visual_tests {
             notice: None,
             room_log: vec![],
             chat_log: vec![],
+            hall_actors: vec![],
             game_view: Some(GameView::LiarsDeck(LiarsDeckView {
                 hand_number: 2,
                 deck_size: 20,

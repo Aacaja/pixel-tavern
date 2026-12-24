@@ -482,6 +482,248 @@
   font-size: 13px;
 }
 
+/* ---- PERSISTENT HD-2D WALKABLE TAVERN WORLD HOST (ZERO RELOAD ON CHAT!) ---- */
+#hd2d-persistent-host {
+  position: absolute;
+  left: 0;
+  top: 68px;
+  width: 774px;
+  height: 584px;
+  z-index: 20;
+  display: none;
+  border: 2px solid var(--gold-dim);
+  background: #120d17;
+  box-shadow: inset 0 0 0 1px rgba(255, 224, 160, 0.14), 0 6px 0 rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+#hd2d-persistent-host.visible {
+  display: block;
+}
+
+#hd2d-world-mount {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.hd2d-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  image-rendering: pixelated;
+}
+
+.hd2d-labels-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.hd2d-station-tag {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 4px 8px;
+  background: rgba(16, 12, 22, 0.84);
+  border: 2px solid rgba(235, 198, 120, 0.45);
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
+  cursor: pointer;
+  transition: transform 90ms steps(2), border-color 120ms, background 120ms;
+  white-space: nowrap;
+}
+
+.hd2d-station-tag .st-title {
+  font-size: 13px;
+  color: var(--gold-bright);
+}
+
+.hd2d-station-tag .st-sub {
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.hd2d-station-tag.is-live {
+  border-color: var(--mint);
+}
+
+.hd2d-station-tag.is-live .st-sub {
+  color: var(--mint);
+}
+
+.hd2d-station-tag.is-near {
+  transform: translate(-50%, -112%) scale(1.08);
+  border-color: #ffe484;
+  background: rgba(42, 29, 18, 0.94);
+  box-shadow: 0 0 12px rgba(255, 212, 102, 0.42), 0 3px 0 rgba(0, 0, 0, 0.65);
+}
+
+.hd2d-station-tag.is-near::after {
+  content: '按 E / 点击进入';
+  margin-top: 2px;
+  padding: 1px 6px;
+  font-size: 10px;
+  background: #ffe484;
+  color: #16101b;
+}
+
+.hd2d-actor-hud {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.hd2d-actor-hud .actor-name {
+  padding: 1px 6px;
+  font-size: 11px;
+  background: rgba(14, 10, 20, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.hd2d-actor-hud.is-me .actor-name {
+  border-color: var(--gold);
+  color: var(--gold-bright);
+}
+
+.hd2d-actor-hud .actor-bubble {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  background: #fff6df;
+  color: #16101b;
+  border: 2px solid #16101b;
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.55);
+  font-size: 12px;
+  max-width: 170px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hd2d-controls-bar {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.hd2d-hint-pill {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  font-size: 11px;
+  background: rgba(14, 10, 20, 0.8);
+  border: 1px solid rgba(235, 198, 120, 0.34);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.hd2d-quick-actions {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.hd2d-mini-btn {
+  padding: 4px 9px;
+  font-size: 11px;
+  background: rgba(18, 14, 24, 0.88);
+  border: 2px solid var(--border);
+  color: var(--gold-bright);
+  cursor: pointer;
+}
+
+.hd2d-mini-btn:hover {
+  border-color: var(--gold);
+  background: rgba(42, 32, 52, 0.94);
+}
+
+/* Mobile & Touch Virtual Thumbstick + Action Pad inside HD-2D stage */
+.hd2d-touch-pad {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 7;
+}
+
+.hd2d-joy-base {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: rgba(16, 12, 22, 0.52);
+  border: 2px solid rgba(235, 198, 120, 0.42);
+  pointer-events: auto;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hd2d-joy-knob {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: rgba(240, 196, 108, 0.85);
+  border: 2px solid #16101b;
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.hd2d-action-cluster {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.hd2d-pad-btn {
+  width: 54px;
+  height: 40px;
+  background: rgba(22, 16, 30, 0.82);
+  border: 2px solid var(--gold-dim);
+  color: var(--gold-bright);
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.55);
+}
+
+.hd2d-pad-btn.primary {
+  background: rgba(240, 196, 108, 0.92);
+  color: #16101b;
+  border-color: #fff2c4;
+}
+
+.hall-hd2d-placeholder {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  pointer-events: none;
+}
+
 /* ---- FLOATING CHAT MODAL (USED IN ROOM LOBBY / IN-GAME) ---- */
 .chat-modal-box {
   width: 440px;

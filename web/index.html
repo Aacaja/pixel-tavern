@@ -1568,10 +1568,28 @@
     <div id="vfx-layer"></div>
     <canvas id="pixel-vfx-canvas"></canvas>
     <div id="flash-overlay"></div>
+    <div id="hd2d-persistent-host">
+      <div id="hd2d-world-mount"></div>
+      <div class="hd2d-controls-bar">
+        <div class="hd2d-hint-pill">WASD / 摇杆 / 点击地板行走 · Space 冲刺 · J 跳跃 · E 走近桌子开局</div>
+        <div class="hd2d-quick-actions">
+          <button class="hd2d-mini-btn" id="btn-hd2d-toggle-mode" title="切换卡片视图">卡片视图</button>
+        </div>
+      </div>
+      <div class="hd2d-touch-pad">
+        <div class="hd2d-joy-base" id="hd2d-joy-base"><div class="hd2d-joy-knob" id="hd2d-joy-knob"></div></div>
+        <div class="hd2d-action-cluster">
+          <button class="hd2d-pad-btn" id="btn-hd2d-hop">跳跃</button>
+          <button class="hd2d-pad-btn" id="btn-hd2d-dash">冲刺</button>
+          <button class="hd2d-pad-btn primary" id="btn-hd2d-act">互动</button>
+        </div>
+      </div>
+    </div>
     <div id="app-shell"></div>
   </div>
 </div>
 
+<script src="/hd2d-hall.js"></script>
 <script>
 (() => {
 'use strict';
@@ -2881,6 +2899,11 @@ function connectWs() {
       render();
     } else if (msg.VfxBurst) {
       hallOnVfxBurst(msg.VfxBurst);
+    } else if (msg.HallSync) {
+      if (State.snapshot) State.snapshot.hall_actors = msg.HallSync.actors;
+      window.QueueHD2D?.syncActors(msg.HallSync.actors);
+    } else if (msg.HallActionBurst) {
+      window.QueueHD2D?.onActionBurst(msg.HallActionBurst);
     } else if (msg.Error) {
       showToast(msg.Error.message);
     }
@@ -3934,6 +3957,8 @@ function render() {
   shell.innerHTML = html;
   paintLiveRevolverCanvases();
   PixelVFX.ensureCanvas();
+  syncHD2DHost();
+  initHD2DTouchControls();
 
   const logEl = document.getElementById('chronicle-scroll');
   if (logEl) logEl.scrollTop = logEl.scrollHeight;
@@ -4030,6 +4055,12 @@ document.getElementById('app-shell').addEventListener('click', (e) => {
       Sound.click();
       HallState.showChatModal = !HallState.showChatModal;
       if (HallState.showChatModal) HallState.unreadCount = 0;
+      render();
+      break;
+
+    case 'hall-toggle-hd2d':
+      Sound.click();
+      HallState.useCardFallback = false;
       render();
       break;
 
@@ -4477,9 +4508,15 @@ function loadDemo(mode) {
     State.screen = 'hall';
     render();
     setTimeout(() => {
-      PixelVFX.lightning(215, 72);
-      PixelVFX.confetti(110, 66);
-    }, 120);
+      if (!HallState.useCardFallback && window.QueueHD2D) {
+        window.QueueHD2D.onChatBubble('dev-b', '来把左轮赌桌？', null);
+        window.QueueHD2D.onStickerBurst({ device_id: 'dev-c', sticker: 'Laugh', vfxKind: 'Confetti', label: '笑死' });
+        window.QueueHD2D.onVfxBurst({ from_id: State.deviceId, target_id: 'dev-b', kind: 'Lightning' });
+      } else {
+        PixelVFX.lightning(215, 72);
+        PixelVFX.confetti(110, 66);
+      }
+    }, 240);
   } else if (mode === 'profile') {
     State.screen = 'onboarding';
     render();
@@ -4657,6 +4694,14 @@ document.addEventListener('pointerup', () => {
   render();
 });
 document.addEventListener('pointercancel', () => { dzDrag.active = false; dzDrag.visited.clear(); });
+
+document.getElementById('btn-hd2d-hop')?.addEventListener('click', () => window.QueueHD2D?.triggerHop());
+document.getElementById('btn-hd2d-dash')?.addEventListener('click', () => window.QueueHD2D?.triggerDash());
+document.getElementById('btn-hd2d-act')?.addEventListener('click', () => window.QueueHD2D?.triggerInteract());
+document.getElementById('btn-hd2d-toggle-mode')?.addEventListener('click', () => {
+  HallState.useCardFallback = !HallState.useCardFallback;
+  render();
+});
 
 /* Boot! */
 if (DEMO_MODE) {

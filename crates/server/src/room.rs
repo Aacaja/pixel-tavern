@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use protocol::{
     ActionOutcome, ChatMessage, ClientMsg, EmoteKind, EnginePlayer, GameAction, GameEngine,
-    GameMode, GunRule, LogEntry, LogKind, RevolverMode, RoomPhase, RoomSnapshot, SeatInfo,
-    ServerMsg, StickerKind, VfxKind,
+    GameMode, GunRule, HallActionKind, HallActor, HallAnimKind, LogEntry, LogKind, RevolverMode,
+    RoomPhase, RoomSnapshot, SeatInfo, ServerMsg, StickerKind, VfxKind,
 };
 use tokio::sync::{mpsc, Mutex};
 
@@ -41,6 +41,7 @@ struct Room {
     room_log_seq: u64,
     chat_log: Vec<ChatMessage>,
     chat_seq: u64,
+    hall_actors: HashMap<String, HallActor>,
     /// Incremented whenever online count changes; used to cancel stale all-offline cleanup timers.
     offline_epoch: u64,
 }
@@ -60,8 +61,48 @@ impl Room {
             room_log_seq: 0,
             chat_log: Vec::new(),
             chat_seq: 0,
+            hall_actors: HashMap::new(),
             offline_epoch: 0,
         }
+    }
+
+    fn ensure_hall_actor(&mut self, device_id: &str, name: String, avatar: u8, title: String) {
+        let count = self.hall_actors.len() as f32;
+        if let Some(a) = self.hall_actors.get_mut(device_id) {
+            a.name = name;
+            a.avatar = avatar;
+            a.title = title;
+        } else {
+            let slot_x = ((count % 5.0) - 2.0) * 1.15;
+            let slot_z = 3.2 + (count / 5.0).floor() * 0.9;
+            self.hall_actors.insert(
+                device_id.to_string(),
+                HallActor {
+                    device_id: device_id.to_string(),
+                    name,
+                    avatar,
+                    title,
+                    x: slot_x.clamp(-8.5, 8.5),
+                    z: slot_z.clamp(-5.2, 5.2),
+                    vx: 0.0,
+                    vz: 0.0,
+                    facing: 1, // face inward toward the tavern tables
+                    anim: HallAnimKind::Idle,
+                    station: None,
+                },
+            );
+        }
+    }
+
+    fn hall_actor_list(&self) -> Vec<HallActor> {
+        let mut out: Vec<HallActor> = self
+            .members
+            .iter()
+            .filter(|m| m.online)
+            .filter_map(|m| self.hall_actors.get(&m.device_id).cloned())
+            .collect();
+        out.sort_by(|a, b| a.device_id.cmp(&b.device_id));
+        out
     }
 
     fn push_chat(
@@ -232,6 +273,8 @@ impl ServerState {
             }
         }
 
+        room.ensure_hall_actor(&device_id, rec.name, rec.avatar, rec.stats.title().to_string());
+
         self.broadcast_room(&room_key);
         room_key
     }
@@ -253,6 +296,7 @@ impl ServerState {
                     if let Some(eng) = &mut room.engine {
                         eng.set_player_online(device_id, false);
                     }
+                    room.hall_actors.remove(device_id);
                 }
             }
             if !changed {
@@ -289,6 +333,7 @@ impl ServerState {
                         room.generation += 1;
                         room.members.clear();
                         room.chat_log.clear();
+                        room.hall_actors.clear();
                         room.notice = None;
                         eprintln!(
                             "[room:{rk}] all players left for {grace_secs}s -> match ended & cleaned up"
@@ -326,8 +371,9 @@ impl ServerState {
                         m.title = title.clone();
                     }
                     if let Some(eng) = &mut room.engine {
-                        eng.update_player_profile(device_id, rec.name, rec.avatar, title);
+                        eng.update_player_profile(device_id, rec.name.clone(), rec.avatar, title.clone());
                     }
+                    room.ensure_hall_actor(device_id, rec.name, rec.avatar, title);
                 }
                 state.broadcast_room(room_key);
             }
@@ -484,6 +530,42 @@ impl ServerState {
                     state.broadcast_vfx(room_key, device_id, from_name, target_device_id, kind);
                     state.broadcast_room(room_key);
                 }
+            }
+            ClientMsg::HallMove {
+                x,
+                z,
+                vx,
+                vz,
+                facing,
+                anim,
+                station,
+            } => {
+                if let Some(room) = state.rooms.get_mut(room_key) {
+                    let cx = clamp_finite(x, -9.2, 9.2);
+                    let cz = clamp_finite(z, -5.6, 5.6);
+                    let cvx = clamp_finite(vx, -18.0, 18.0);
+                    let cvz = clamp_finite(vz, -18.0, 18.0);
+                    let clean_station = station.map(|s| s.chars().take(16).collect());
+                    if let Some(m) = room.members.iter().find(|m| m.device_id == device_id) {
+                        let (name, avatar, title) = (m.name.clone(), m.avatar, m.title.clone());
+                        room.ensure_hall_actor(device_id, name, avatar, title);
+                    }
+                    if let Some(actor) = room.hall_actors.get_mut(device_id) {
+                        actor.x = cx;
+                        actor.z = cz;
+                        actor.vx = cvx;
+                        actor.vz = cvz;
+                        actor.facing = facing % 4;
+                        actor.anim = anim;
+                        actor.station = clean_station;
+                    }
+                }
+                state.broadcast_hall_sync(room_key);
+            }
+            ClientMsg::HallAction { kind, x, z } => {
+                let cx = clamp_finite(x, -9.2, 9.2);
+                let cz = clamp_finite(z, -5.6, 5.6);
+                state.broadcast_hall_action(room_key, device_id, kind, cx, cz);
             }
             ClientMsg::Action(action) => {
                 state.handle_game_action(state_arc, room_key, device_id, action);
@@ -680,6 +762,48 @@ impl ServerState {
         }
     }
 
+    fn broadcast_hall_sync(&self, room_key: &str) {
+        if let Some(room) = self.rooms.get(room_key) {
+            let actors = room.hall_actor_list();
+            for m in &room.members {
+                if let Some(tx) = &m.tx {
+                    let _ = tx.send(ServerMsg::HallSync {
+                        actors: actors.clone(),
+                    });
+                }
+            }
+        }
+    }
+
+    fn broadcast_hall_action(
+        &self,
+        room_key: &str,
+        device_id: &str,
+        kind: HallActionKind,
+        x: f32,
+        z: f32,
+    ) {
+        if let Some(room) = self.rooms.get(room_key) {
+            let name = room
+                .members
+                .iter()
+                .find(|m| m.device_id == device_id)
+                .map(|m| m.name.clone())
+                .unwrap_or_else(|| "酒客".into());
+            for m in &room.members {
+                if let Some(tx) = &m.tx {
+                    let _ = tx.send(ServerMsg::HallActionBurst {
+                        device_id: device_id.to_string(),
+                        name: name.clone(),
+                        kind,
+                        x,
+                        z,
+                    });
+                }
+            }
+        }
+    }
+
     pub fn broadcast_room(&self, room_key: &str) {
         let Some(room) = self.rooms.get(room_key) else {
             return;
@@ -687,6 +811,7 @@ impl ServerState {
         let seats = room.seat_infos();
         let leaderboard = self.storage.leaderboard(12);
         let phase = room.phase();
+        let hall_actors = room.hall_actor_list();
 
         for member in &room.members {
             let Some(tx) = &member.tx else {
@@ -705,6 +830,7 @@ impl ServerState {
                 notice: room.notice.clone(),
                 room_log: room.room_log.clone(),
                 chat_log: room.chat_log.clone(),
+                hall_actors: hall_actors.clone(),
             };
             let _ = tx.send(ServerMsg::Snapshot(snapshot));
         }
@@ -789,9 +915,27 @@ fn sanitize_chat_text(raw: &str) -> String {
         .collect()
 }
 
+fn clamp_finite(v: f32, lo: f32, hi: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(lo, hi)
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hall_actor_clamp_and_sync_works() {
+        assert_eq!(clamp_finite(f32::NAN, -9.0, 9.0), 0.0);
+        assert_eq!(clamp_finite(999.0, -9.0, 9.0), 9.0);
+        let mut room = Room::new("tavern".into());
+        room.ensure_hall_actor("dev-1", "老王".into(), 0, "老影帝".into());
+        room.ensure_hall_actor("dev-2", "阿强".into(), 5, "大冤种".into());
+        assert_eq!(room.hall_actors.len(), 2);
+    }
 
     #[test]
     fn chat_stickers_and_vfx_cap_at_40_and_sanitize() {

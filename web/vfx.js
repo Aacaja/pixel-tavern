@@ -725,6 +725,8 @@ const PixelVFX = (() => {
   function loop(now) {
     rafId = requestAnimationFrame(loop);
     if (!canvas || !ctx) return;
+    // Strict 60 FPS ceiling (caps 120Hz/144Hz/240Hz monitors cleanly at 60 FPS).
+    if (now - lastT < 15.8) return;
     const dt = Math.min(0.05, (now - lastT) / 1000);
     lastT = now;
 

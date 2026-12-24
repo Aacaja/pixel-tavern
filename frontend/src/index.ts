@@ -1,0 +1,62 @@
+import { HD2DHallEngine, HallActorData, HallCallbacks } from './hd2dHall';
+
+let instance: HD2DHallEngine | null = null;
+let mountedEl: HTMLElement | null = null;
+
+export function mount(container: HTMLElement, callbacks: HallCallbacks) {
+  if (instance && mountedEl === container && container.querySelector('canvas.hd2d-canvas')) {
+    return instance;
+  }
+  unmount();
+  mountedEl = container;
+  instance = new HD2DHallEngine(container, callbacks);
+  return instance;
+}
+
+export function unmount() {
+  if (instance) {
+    instance.dispose();
+    instance = null;
+  }
+  mountedEl = null;
+}
+
+export function syncSnapshot(snap: any, myDeviceId: string) {
+  instance?.syncSnapshot(snap, myDeviceId);
+}
+
+export function syncActors(actors: HallActorData[]) {
+  instance?.syncActors(actors);
+}
+
+export function onChatBubble(deviceId: string, text: string | null, sticker: string | null) {
+  instance?.onChatBubble(deviceId, text, sticker);
+}
+
+export function onStickerBurst(ev: { device_id: string; sticker: string; vfxKind?: string; label?: string }) {
+  instance?.onStickerBurst(ev);
+}
+
+export function onVfxBurst(ev: { from_id: string; target_id?: string | null; kind: string }) {
+  instance?.onVfxBurst(ev);
+}
+
+export function onActionBurst(ev: { device_id: string; kind: string; x: number; z: number }) {
+  instance?.onActionBurst(ev);
+}
+
+export function setJoystick(dx: number, dy: number) {
+  instance?.setJoystick(dx, dy);
+}
+
+export function triggerDash() {
+  instance?.triggerDash();
+}
+
+export function triggerHop() {
+  instance?.triggerHop();
+}
+
+export function triggerInteract() {
+  instance?.triggerInteract();
+}

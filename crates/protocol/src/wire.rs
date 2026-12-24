@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::duel::{Hero, Move};
 use crate::model::{
-    EmoteKind, GameMode, GunRule, RevolverMode, RoomSnapshot, StickerKind, VfxKind,
+    EmoteKind, GameMode, GunRule, HallActionKind, HallActor, HallAnimKind, RevolverMode,
+    RoomSnapshot, StickerKind, VfxKind,
 };
 
 /// Actions specific to a game cartridge (extensible enum for future games).
@@ -77,6 +78,24 @@ pub enum ClientMsg {
         #[serde(default)]
         target_device_id: Option<String>,
     },
+    /// Lightweight real-time position/velocity/animation update in the walkable HD-2D Hall.
+    HallMove {
+        x: f32,
+        z: f32,
+        vx: f32,
+        vz: f32,
+        facing: u8,
+        #[serde(default)]
+        anim: HallAnimKind,
+        #[serde(default)]
+        station: Option<String>,
+    },
+    /// Broadcast a fun physical micro-action (dash burst, hop, wave, kick barrel) in the Hall.
+    HallAction {
+        kind: HallActionKind,
+        x: f32,
+        z: f32,
+    },
     /// Keepalive ping.
     Ping,
 }
@@ -105,6 +124,18 @@ pub enum ServerMsg {
         from_name: String,
         target_id: Option<String>,
         kind: VfxKind,
+    },
+    /// Lightweight spatial state sync of all walking actors in the HD-2D Hall.
+    HallSync {
+        actors: Vec<HallActor>,
+    },
+    /// Transient physical micro-action burst in the HD-2D Hall.
+    HallActionBurst {
+        device_id: String,
+        name: String,
+        kind: HallActionKind,
+        x: f32,
+        z: f32,
     },
     /// Error toast for invalid action.
     Error {
