@@ -826,13 +826,24 @@ function makeMockTables(seatedTableId = null) {
       seats: seatedTableId === 'duel' ? [meSeat] : [],
       spectators: [],
     },
+    {
+      table_id: 'firepower',
+      game_mode: 'Firepower',
+      phase: 'Lobby',
+      max_seats: 4,
+      min_players: 1,
+      revolver_mode: 'Classic6',
+      gun_rule: 'SharedTable',
+      seats: seatedTableId === 'firepower' ? [meSeat, bSeat] : [],
+      spectators: [],
+    },
   ];
 }
 
 function makeMockHallSnapshot(seatedTableId = null) {
   return {
     room_id: 'tavern',
-    game_mode: seatedTableId === 'doudizhu' ? 'Doudizhu' : seatedTableId === 'duel' ? 'Duel' : 'LiarsDeck',
+    game_mode: seatedTableId === 'doudizhu' ? 'Doudizhu' : seatedTableId === 'duel' ? 'Duel' : seatedTableId === 'firepower' ? 'Firepower' : 'LiarsDeck',
     phase: 'Lobby',
     revolver_mode: 'Classic6',
     gun_rule: 'SharedTable',
@@ -847,14 +858,14 @@ function makeMockHallSnapshot(seatedTableId = null) {
     leaderboard: [],
     room_log: [{ seq: 1, kind: 'System', text: '欢迎来到 Queue 游戏大厅' }],
     chat_log: [
-      { seq: 1, device_id: 'dev-b', name: '阿强', avatar: 5, text: '我在骗子酒馆赌桌坐好了，速来！' },
+      { seq: 1, device_id: 'dev-b', name: '阿强', avatar: 5, text: '新游戏《火力过载》战台上线了，中间桌子可坐4人！' },
       { seq: 2, device_id: 'dev-c', name: '小白', avatar: 1, sticker: 'Laugh' },
       { seq: 3, device_id: State.deviceId, name: '老王', avatar: 0, vfx: 'Lightning', target_name: '阿强' },
-      { seq: 4, device_id: 'dev-b', name: '阿强', avatar: 5, text: '快坐下点开局，小白你在斗地主桌别跑！' },
+      { seq: 4, device_id: 'dev-b', name: '阿强', avatar: 5, text: '快坐下点开局，守住 100 血城墙！' },
     ],
     hall_actors: [
-      { device_id: State.deviceId, name: '老王', avatar: 0, title: '老影帝', x: seatedTableId === 'liars' ? -6.4 : 0.0, z: seatedTableId === 'liars' ? -0.25 : 1.9, vx: 0, vz: 0, facing: seatedTableId === 'liars' ? 3 : 1, anim: seatedTableId ? 'Sit' : 'Idle', station: seatedTableId },
-      { device_id: 'dev-b', name: '阿强', avatar: 5, title: '大冤种', x: -3.2, z: -0.25, vx: 0, vz: 0, facing: 2, anim: 'Sit', station: 'liars' },
+      { device_id: State.deviceId, name: '老王', avatar: 0, title: '老影帝', x: seatedTableId === 'firepower' ? -1.45 : seatedTableId === 'liars' ? -6.4 : 0.0, z: seatedTableId === 'firepower' ? -0.35 : seatedTableId === 'liars' ? -0.25 : 2.1, vx: 0, vz: 0, facing: seatedTableId ? 3 : 1, anim: seatedTableId ? 'Sit' : 'Idle', station: seatedTableId },
+      { device_id: 'dev-b', name: '阿强', avatar: 5, title: '大冤种', x: seatedTableId === 'firepower' ? 1.45 : -3.2, z: seatedTableId === 'firepower' ? -0.35 : -0.25, vx: 0, vz: 0, facing: 2, anim: 'Sit', station: seatedTableId === 'firepower' ? 'firepower' : 'liars' },
       { device_id: 'dev-c', name: '小白', avatar: 1, title: '防弹衣', x: 3.25, z: 0.0, vx: 0, vz: 0, facing: 3, anim: 'Sit', station: 'doudizhu' },
     ],
     game_view: null,

@@ -3826,8 +3826,52 @@ function renderGameScreen() {
   `;
 }
 
+function renderFirepowerRulesModal() {
+  return `
+    <div class="modal-backdrop" data-act="close-modals">
+      <div class="px-panel accent-gold modal-box">
+        <div class="modal-head">
+          <h2>${PixelArt.iconImg('scroll', 18)}游戏规则 · 火力过载 v0.13</h2>
+          <button class="px-btn" data-act="close-modals">关闭</button>
+        </div>
+        <div class="rules-cols">
+          <div>
+            <div class="rule-block">
+              <h4>1. 1-4 人合作守卫城墙</h4>
+              <p>四人（不足 4 人由 AI 炮台协同补位）共同守卫 100 耐久城墙，挑战三幕共 18 场战斗（含 3 场精英战与 3 场机制首领战）。</p>
+            </div>
+            <div class="rule-block">
+              <h4>2. 一炮位一准星</h4>
+              <p>所有武器默认自动瞄准开火；战斗中在战场上<strong>按住鼠标左键</strong>即可接管整座炮台朝向准星集火，松手立刻交回自动瞄准。</p>
+            </div>
+            <div class="rule-block">
+              <h4>3. 27 建筑邻接联动</h4>
+              <p>卡组栏位从 4 格可逐步扩至 12 格，节拍器、弹道计数器、脉冲钟、聚焦镜与跨格导线可与相邻建筑产生实时增益联动。</p>
+            </div>
+          </div>
+          <div>
+            <div class="rule-block">
+              <h4>4. 20 模块与油火 / 水雷反应</h4>
+              <p><strong>油 + 火</strong> 触发爆燃及次级连锁引爆；<strong>水 + 雷</strong> 触发导电弹跳。模块可免费随时换装。</p>
+            </div>
+            <div class="rule-block">
+              <h4>5. 4 现货商店与加工台</h4>
+              <p>每轮刷新 4 件现货，支持免费锁 1 件、花 1 金币换 1 件与撤销操作；加工台消耗零件与专材合成模块、附魔或特殊塔。</p>
+            </div>
+            <div class="rule-block">
+              <h4>6. 独立战台互不干扰</h4>
+              <p>本战台独立运行 60 FPS 战斗与整备循环，不影响酒馆大厅里其他桌的牌局或漫游好友。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function renderRulesModal() {
   const mode = State.snapshot?.game_mode;
+  if (mode === 'Firepower' || State.snapshot?.game_view?.Firepower) return renderFirepowerRulesModal();
   if (mode === 'Duel' || State.snapshot?.game_view?.Duel) return duelRules();
   if (mode === 'Doudizhu' || State.snapshot?.game_view?.Doudizhu) return renderDoudizhuRulesModal();
   return `
@@ -4564,8 +4608,8 @@ function loadDemo(mode) {
   State.showLeaderboard = false;
   State.emotes = [{ device_id: 'dev-b', text: '在演!', until: Date.now() + 999999 }];
 
-  if (mode === 'hall' || mode === 'hall-lb' || mode === 'hall-seated') {
-    const seatedTid = mode === 'hall-seated' ? 'liars' : null;
+  if (mode === 'hall' || mode === 'hall-lb' || mode === 'hall-seated' || mode === 'hall-firepower') {
+    const seatedTid = mode === 'hall-seated' ? 'liars' : mode === 'hall-firepower' ? 'firepower' : null;
     State.snapshot = makeMockHallSnapshot(seatedTid);
     State.snapshot.leaderboard = makeMockSnapshot('Playing').leaderboard;
     State.screen = 'hall';
@@ -4575,8 +4619,8 @@ function loadDemo(mode) {
     render();
     setTimeout(() => {
       if (!HallState.useCardFallback && window.QueueHD2D) {
-        if (mode === 'hall-seated') {
-          window.QueueHD2D.onChatBubble('dev-b', '我都坐好了，点开局！', null);
+        if (mode === 'hall-seated' || mode === 'hall-firepower') {
+          window.QueueHD2D.onChatBubble('dev-b', mode === 'hall-firepower' ? '防线就位，点开局守城！' : '我都坐好了，点开局！', null);
           window.QueueHD2D.triggerTableAction('Toast');
         } else {
           window.QueueHD2D.onChatBubble('dev-b', '来把左轮赌桌？', null);

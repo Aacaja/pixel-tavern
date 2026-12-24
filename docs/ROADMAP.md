@@ -46,8 +46,9 @@ Transform **Queue** from a menu-based mini-game launcher into a **living, atmosp
      1. **骗子酒馆赌桌 (Liar's Deck Table)** — Left-center round green-felt poker table with warm pendant lamp & glinting revolver; shows live seated players around the table!
      2. **欢乐斗地主方桌 (Happy Doudizhu Table)** — Center-right emerald card table with glowing Joker cards; 3 chairs around it!
      3. **蓄能对决格斗街机 (Energy Duel Arcade)** — Top-right glowing purple/gold pixel arcade cabinet with animated attract screen & sparks!
-     4. **未来弹幕试炼街机 (Danmaku Sandbox Cabinet)** — Top-left glowing cyan arcade cabinet (powers Milestone M5 bullet-hell showcase & future action games!).
-     5. **酒馆壁炉 & 互动道具** — Flickering fireplace (cast fire/frost onto it!), **车队处刑榜公告牌** (walk up to view leaderboard!), **换装穿衣镜** (change nickname/avatar/character!), **可踢动的酒馆木桶/板凳** (local physics bounce!).
+     4. **火力过载防线战台 (Firepower Overload v0.13 War Table)** — Center 4-seat tactical co-op tower defense station (`1-4人`, 20Hz authoritative sim + 60 FPS pixel battlefield, hold-to-aim turret takeover, 27 buildings × 20 modules!).
+     5. **未来弹幕试炼街机 (Danmaku Sandbox Cabinet)** — Top-left glowing cyan arcade cabinet (powers Milestone M5 bullet-hell showcase & future action games!).
+     6. **酒馆壁炉 & 互动道具** — Flickering fireplace (cast fire/frost onto it!), **车队处刑榜公告牌** (walk up to view leaderboard!), **换装穿衣镜** (change nickname/avatar/character!), **可踢动的酒馆木桶/板凳** (local physics bounce!).
 3. **Unified Packaging (`Windows Queue.exe` + Mobile/Web)**:
    - **Web / Mobile**: Served directly by `pixel-tavern-server` on `:7777` (locked 16:9 viewport + mobile virtual thumbstick & Dash/Interact/Emote buttons on touch devices).
    - **Windows `Queue.exe`**: Packaged via **Tauri v2** (small ~5–8 MB native EXE using system WebView2, built on GitHub Actions `windows-latest`, connecting directly to built-in `PIXEL_TAVERN_SERVER`), replacing duplicate software-rendered UI while keeping zero-install simplicity!
