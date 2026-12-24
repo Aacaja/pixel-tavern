@@ -7,11 +7,51 @@ const HallState = {
   targetId: null,      // optional targeted online player for VFX spells
   draft: '',           // preserved chat input text across re-renders
   showChatModal: false,
+  lolOpen: false,      // League-of-Legends style Enter-to-open chat input
+  lolFeedVisible: false,
+  lolFadeTimer: null,
   unreadCount: 0,
   lastSeenChatSeq: 0,
   loungeBubbles: {},   // device_id -> { text, sticker, until }
   useCardFallback: false,
 };
+
+function wakeLolFeed(durationMs = 8000) {
+  HallState.lolFeedVisible = true;
+  clearTimeout(HallState.lolFadeTimer);
+  HallState.lolFadeTimer = setTimeout(() => {
+    if (!HallState.lolOpen) {
+      HallState.lolFeedVisible = false;
+      const feed = document.getElementById('lol-chat-feed');
+      if (feed) feed.classList.add('is-faded');
+    }
+  }, durationMs);
+}
+
+function openLolChat(tray = 'none') {
+  HallState.lolOpen = true;
+  HallState.tray = tray;
+  HallState.lolFeedVisible = true;
+  clearTimeout(HallState.lolFadeTimer);
+  render();
+  setTimeout(() => {
+    const inp = document.getElementById('hall-chat-inp');
+    if (inp) inp.focus();
+  }, 10);
+}
+
+function closeLolChat() {
+  if (!HallState.lolOpen) return;
+  HallState.lolOpen = false;
+  HallState.tray = 'none';
+  const inp = document.getElementById('hall-chat-inp');
+  if (inp) {
+    HallState.draft = inp.value;
+    inp.blur();
+  }
+  wakeLolFeed(8000);
+  render();
+}
 
 function syncHD2DHost() {
   const host = document.getElementById('hd2d-persistent-host');
@@ -150,6 +190,7 @@ function hallOnSnapshotChat(snap) {
   if (!list.length) return;
   const latest = list[list.length - 1];
   if (latest.seq > HallState.lastSeenChatSeq) {
+    wakeLolFeed(8000);
     // Pop bubble in hall for newly received text messages
     if (latest.text) {
       hallBubbleFor(latest.device_id, { text: latest.text, sticker: null });
@@ -166,6 +207,7 @@ function hallOnSnapshotChat(snap) {
 }
 
 function hallOnStickerBurst(ev) {
+  wakeLolFeed(8000);
   const meta = PixelStickers.meta(ev.sticker);
   hallBubbleFor(ev.device_id, { text: meta.label, sticker: ev.sticker });
   if (State.screen === 'hall' && !HallState.useCardFallback && window.QueueHD2D) {
@@ -182,6 +224,7 @@ function hallOnStickerBurst(ev) {
 }
 
 function hallOnVfxBurst(ev) {
+  wakeLolFeed(8000);
   if (State.screen === 'hall' && !HallState.useCardFallback && window.QueueHD2D) {
     window.QueueHD2D.onVfxBurst(ev);
   } else {
@@ -197,12 +240,16 @@ function hallOnVfxBurst(ev) {
   else Sound.victory();
 }
 
-function sendHallChat() {
+function sendHallChat(closeAfter = false) {
   const inp = document.getElementById('hall-chat-inp');
   const raw = (inp ? inp.value : HallState.draft).trim();
-  if (!raw) return;
+  if (!raw) {
+    if (closeAfter) closeLolChat();
+    return;
+  }
   HallState.draft = '';
   if (inp) inp.value = '';
+  wakeLolFeed(8000);
   if (DEMO_MODE) {
     const snap = State.snapshot;
     if (snap) {
@@ -210,16 +257,19 @@ function sendHallChat() {
       const seq = (snap.chat_log.length ? snap.chat_log[snap.chat_log.length - 1].seq : 0) + 1;
       snap.chat_log.push({ seq, device_id: State.deviceId, name: State.name || '老王', avatar: State.avatar, text: raw });
       hallOnSnapshotChat(snap);
+      if (closeAfter) HallState.lolOpen = false;
       render();
     }
     return;
   }
   sendMsg({ SendChat: { text: raw } });
   Sound.click();
+  if (closeAfter) closeLolChat();
 }
 
 function sendHallSticker(stickerId) {
   HallState.tray = 'none';
+  if (HallState.lolOpen) closeLolChat();
   if (DEMO_MODE) {
     const snap = State.snapshot;
     if (snap) {
@@ -315,6 +365,61 @@ function renderChatDockContent(snap, isModal = false) {
   `;
 }
 
+function renderLolChatOverlay(snap) {
+  const chat = (snap.chat_log || []).slice(-6);
+  const showFeed = HallState.lolOpen || (HallState.lolFeedVisible && chat.length > 0);
+  const feedLines = chat.map((m) => {
+    if (m.sticker) {
+      const meta = PixelStickers.meta(m.sticker);
+      return `<div class="lol-chat-line"><span class="lol-name">${esc(m.name)}:</span>${PixelStickers.imgHtml(m.sticker, 22)}<span>${meta.label}</span></div>`;
+    }
+    if (m.vfx) {
+      const sp = VFX_SPELLS.find((s) => s.id === m.vfx) || { label: m.vfx, color: '#c88cff' };
+      const tgt = m.target_name ? ` → ${esc(m.target_name)}` : '';
+      return `<div class="lol-chat-line is-vfx" style="color:${sp.color}">✦ ${esc(m.name)} 释放「${sp.label}」${tgt}</div>`;
+    }
+    return `<div class="lol-chat-line"><span class="lol-name">${esc(m.name)}:</span><span>${esc(m.text || '')}</span></div>`;
+  }).join('');
+
+  const trayHtml = HallState.tray === 'stickers'
+    ? `<div class="sticker-tray">${STICKER_META.map((st) => `
+        <button class="sticker-btn" data-act="hall-sticker" data-val="${st.id}">
+          ${PixelStickers.imgHtml(st.id, 24)}<span>${st.label}</span>
+        </button>`).join('')}</div>`
+    : HallState.tray === 'vfx'
+      ? `<div class="vfx-tray">${VFX_SPELLS.map((sp) => `
+          <button class="vfx-spell-btn" style="--spell-color:${sp.color}" data-act="hall-vfx" data-val="${sp.id}">
+            ${sp.label}
+          </button>`).join('')}</div>`
+      : '';
+
+  const inputPanel = HallState.lolOpen ? `
+    <div class="lol-chat-panel">
+      <div class="lol-chat-toolbar">
+        <span>按 Enter 发送并收起 · Esc 关闭</span>
+        <div class="chat-tabs">
+          <button class="chat-tab-btn ${HallState.tray === 'stickers' ? 'active' : ''}" data-act="hall-tray" data-val="stickers">表情</button>
+          <button class="chat-tab-btn ${HallState.tray === 'vfx' ? 'active' : ''}" data-act="hall-tray" data-val="vfx">特效</button>
+          <button class="chat-tab-btn" data-act="hall-close-lol">收起</button>
+        </div>
+      </div>
+      ${trayHtml}
+      <div class="chat-input-row">
+        <input class="px-input" id="hall-chat-inp" type="text" maxlength="80" placeholder="吹句牛，Enter 发送..." value="${esc(HallState.draft)}">
+        <button class="px-btn primary" data-act="hall-send-chat">发送</button>
+      </div>
+    </div>
+  ` : '';
+
+  if (!showFeed && !HallState.lolOpen) return '';
+  return `
+    <div class="lol-chat-wrap ${HallState.lolOpen ? 'is-open' : ''}">
+      ${chat.length ? `<div class="lol-chat-feed ${showFeed ? '' : 'is-faded'}" id="lol-chat-feed">${feedLines}</div>` : ''}
+      ${inputPanel}
+    </div>
+  `;
+}
+
 function renderGameHallScreen() {
   const snap = State.snapshot || {
     room_id: State.roomId, game_mode: 'LiarsDeck', phase: 'Lobby',
@@ -330,10 +435,7 @@ function renderGameHallScreen() {
   if (!HallState.useCardFallback && typeof window.QueueHD2D !== 'undefined') {
     return `
       ${renderTopbar(islandText, inGameMode ? 'turn' : '', false)}
-      <div class="hall-layout">
-        <div class="hall-hd2d-placeholder"></div>
-        <aside class="hall-chat-dock">${renderChatDockContent(snap, false)}</aside>
-      </div>
+      ${renderLolChatOverlay(snap)}
     `;
   }
 

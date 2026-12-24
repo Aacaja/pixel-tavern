@@ -165,6 +165,7 @@
 
   #app-shell {
     position: relative;
+    z-index: 30;
     width: 1160px;
     height: 652px;
     display: flex;
@@ -1571,7 +1572,7 @@
     <div id="hd2d-persistent-host">
       <div id="hd2d-world-mount"></div>
       <div class="hd2d-controls-bar">
-        <div class="hd2d-hint-pill">WASD / 摇杆 / 点击地板行走 · Space 冲刺 · J 跳跃 · E 走近桌子开局</div>
+        <div class="hd2d-hint-pill">WASD / 摇杆 / 点击地板行走 · Space 冲刺 · J 跳跃 · E 走近桌子开局 · Enter 聊天吹牛</div>
         <div class="hd2d-quick-actions">
           <button class="hd2d-mini-btn" id="btn-hd2d-toggle-mode" title="切换卡片视图">卡片视图</button>
         </div>
@@ -1579,6 +1580,7 @@
       <div class="hd2d-touch-pad">
         <div class="hd2d-joy-base" id="hd2d-joy-base"><div class="hd2d-joy-knob" id="hd2d-joy-knob"></div></div>
         <div class="hd2d-action-cluster">
+          <button class="hd2d-pad-btn" id="btn-hd2d-chat">聊天</button>
           <button class="hd2d-pad-btn" id="btn-hd2d-hop">跳跃</button>
           <button class="hd2d-pad-btn" id="btn-hd2d-dash">冲刺</button>
           <button class="hd2d-pad-btn primary" id="btn-hd2d-act">互动</button>
@@ -3954,6 +3956,10 @@ function render() {
       </div>`;
   }
 
+  shell.classList.toggle(
+    'hall-hd2d-active',
+    State.screen === 'hall' && !HallState.useCardFallback && typeof window.QueueHD2D !== 'undefined'
+  );
   shell.innerHTML = html;
   paintLiveRevolverCanvases();
   PixelVFX.ensureCanvas();
@@ -3963,7 +3969,7 @@ function render() {
   const logEl = document.getElementById('chronicle-scroll');
   if (logEl) logEl.scrollTop = logEl.scrollHeight;
 
-  const chatFeed = document.getElementById('hall-chat-feed');
+  const chatFeed = document.getElementById('hall-chat-feed') || document.getElementById('lol-chat-feed');
   if (chatFeed) chatFeed.scrollTop = chatFeed.scrollHeight;
 
   const nextInp = document.getElementById('hall-chat-inp');
@@ -4080,7 +4086,12 @@ document.getElementById('app-shell').addEventListener('click', (e) => {
       break;
 
     case 'hall-send-chat':
-      sendHallChat();
+      sendHallChat(State.screen === 'hall' && !HallState.useCardFallback);
+      break;
+
+    case 'hall-close-lol':
+      Sound.click();
+      closeLolChat();
       break;
 
     case 'hall-poke-seat': {
@@ -4370,7 +4381,12 @@ document.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') {
     if (e.key === 'Enter' && e.target.id === 'hall-chat-inp') {
       e.preventDefault();
-      sendHallChat();
+      sendHallChat(State.screen === 'hall' && !HallState.useCardFallback);
+      return;
+    }
+    if (e.key === 'Escape' && e.target.id === 'hall-chat-inp' && HallState.lolOpen) {
+      e.preventDefault();
+      closeLolChat();
       return;
     }
     if (e.key === 'Enter' && State.screen === 'onboarding') {
@@ -4378,9 +4394,15 @@ document.addEventListener('keydown', (e) => {
     }
     return;
   }
+  if (e.key === 'Enter' && State.screen === 'hall' && !HallState.useCardFallback && !State.showRules && !State.showLeaderboard) {
+    e.preventDefault();
+    openLolChat('none');
+    return;
+  }
   if (e.key === 'Escape') {
-    if (State.showRules || State.showLeaderboard || HallState.showChatModal) {
-      State.showRules = false; State.showLeaderboard = false; HallState.showChatModal = false; render();
+    if (State.showRules || State.showLeaderboard || HallState.showChatModal || HallState.lolOpen) {
+      State.showRules = false; State.showLeaderboard = false; HallState.showChatModal = false;
+      if (HallState.lolOpen) closeLolChat(); else render();
     }
     return;
   }
@@ -4502,19 +4524,19 @@ function loadDemo(mode) {
   State.showLeaderboard = false;
   State.emotes = [{ device_id: 'dev-b', text: '在演!', until: Date.now() + 999999 }];
 
-  if (mode === 'hall') {
+  if (mode === 'hall' || mode === 'hall-lb') {
     State.snapshot = makeMockHallSnapshot();
-    HallState.tray = 'stickers';
+    State.snapshot.leaderboard = makeMockSnapshot('Playing').leaderboard;
     State.screen = 'hall';
+    HallState.lolFeedVisible = true;
+    HallState.lolOpen = false;
+    State.showLeaderboard = mode === 'hall-lb';
     render();
     setTimeout(() => {
       if (!HallState.useCardFallback && window.QueueHD2D) {
         window.QueueHD2D.onChatBubble('dev-b', '来把左轮赌桌？', null);
         window.QueueHD2D.onStickerBurst({ device_id: 'dev-c', sticker: 'Laugh', vfxKind: 'Confetti', label: '笑死' });
         window.QueueHD2D.onVfxBurst({ from_id: State.deviceId, target_id: 'dev-b', kind: 'Lightning' });
-      } else {
-        PixelVFX.lightning(215, 72);
-        PixelVFX.confetti(110, 66);
       }
     }, 240);
   } else if (mode === 'profile') {
@@ -4695,6 +4717,9 @@ document.addEventListener('pointerup', () => {
 });
 document.addEventListener('pointercancel', () => { dzDrag.active = false; dzDrag.visited.clear(); });
 
+document.getElementById('btn-hd2d-chat')?.addEventListener('click', () => {
+  if (HallState.lolOpen) closeLolChat(); else openLolChat('stickers');
+});
 document.getElementById('btn-hd2d-hop')?.addEventListener('click', () => window.QueueHD2D?.triggerHop());
 document.getElementById('btn-hd2d-dash')?.addEventListener('click', () => window.QueueHD2D?.triggerDash());
 document.getElementById('btn-hd2d-act')?.addEventListener('click', () => window.QueueHD2D?.triggerInteract());

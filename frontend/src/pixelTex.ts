@@ -28,46 +28,46 @@ export function makePixelTex(
   return tex;
 }
 
-/** Warm oak tavern floorboard pixel tile. */
+/** Warm honey-oak indoor arcade tavern floorboard pixel tile. */
 export function createWoodFloorTex(): THREE.CanvasTexture {
   return makePixelTex(
     32,
     32,
     (ctx) => {
-      const planks = ['#463024', '#3f2a20', '#4c3427', '#3a261d'];
+      const planks = ['#7d563c', '#744e36', '#865e43', '#6e4932'];
       for (let row = 0; row < 4; row++) {
         const y = row * 8;
         ctx.fillStyle = planks[row];
         ctx.fillRect(0, y, 32, 8);
-        // Subtle wood grain highlights
-        ctx.fillStyle = 'rgba(255, 224, 178, 0.06)';
+        // Bright warm wood grain highlights
+        ctx.fillStyle = 'rgba(255, 234, 196, 0.16)';
         ctx.fillRect(2, y + 1, 26, 1);
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+        ctx.fillStyle = 'rgba(28, 16, 10, 0.34)';
         ctx.fillRect(0, y + 7, 32, 1);
-        // Staggered vertical plank joint + nail dots
+        // Staggered vertical plank joint + brass nail dots
         const jx = (row % 2) * 16 + 6;
-        ctx.fillStyle = '#251711';
+        ctx.fillStyle = '#4a2e1d';
         ctx.fillRect(jx, y, 1, 8);
-        ctx.fillStyle = '#1b110d';
+        ctx.fillStyle = '#362014';
         ctx.fillRect((jx + 2) % 32, y + 2, 1, 1);
         ctx.fillRect((jx + 2) % 32, y + 5, 1, 1);
       }
     },
-    10,
+    11,
     6,
   );
 }
 
-/** Medieval cozy stone brick + timber wainscoting wall texture. */
+/** Cozy bright indoor arcade stone brick + warm cedar wainscoting wall texture. */
 export function createStoneWallTex(): THREE.CanvasTexture {
   return makePixelTex(
     64,
     32,
     (ctx) => {
-      // Upper stone bricks
-      ctx.fillStyle = '#26202b';
+      // Upper warm slate stone bricks
+      ctx.fillStyle = '#40364c';
       ctx.fillRect(0, 0, 64, 20);
-      const stones = ['#352d3c', '#2e2634', '#3c3344', '#2a2330'];
+      const stones = ['#574a66', '#4e425c', '#615372', '#493e56'];
       for (let r = 0; r < 4; r++) {
         const y = r * 5;
         const off = (r % 2) * 8;
@@ -75,50 +75,50 @@ export function createStoneWallTex(): THREE.CanvasTexture {
           const x = (c * 16 + off) % 64;
           ctx.fillStyle = stones[(r * 3 + c) % stones.length];
           ctx.fillRect(x, y, 15, 4);
-          ctx.fillStyle = 'rgba(255,235,205,0.06)';
+          ctx.fillStyle = 'rgba(255,240,215,0.12)';
           ctx.fillRect(x, y, 15, 1);
         }
       }
-      // Lower wooden wainscoting trim
-      ctx.fillStyle = '#5c3c28';
+      // Lower warm cedar wood wainscoting
+      ctx.fillStyle = '#8c5e3c';
       ctx.fillRect(0, 20, 64, 2);
-      ctx.fillStyle = '#3b2519';
+      ctx.fillStyle = '#69442b';
       ctx.fillRect(0, 22, 64, 10);
       for (let x = 0; x < 64; x += 8) {
-        ctx.fillStyle = '#281810';
+        ctx.fillStyle = '#4a2d1b';
         ctx.fillRect(x, 22, 1, 10);
-        ctx.fillStyle = 'rgba(255,210,160,0.07)';
+        ctx.fillStyle = 'rgba(255,224,180,0.14)';
         ctx.fillRect(x + 1, 22, 1, 10);
       }
     },
-    5,
+    6,
     1,
   );
 }
 
-/** Rich crimson & gold woven centerpiece tavern rug. */
+/** Vibrant crimson & gold woven centerpiece tavern rug. */
 export function createTavernRugTex(): THREE.CanvasTexture {
   return makePixelTex(64, 40, (ctx, w, h) => {
-    ctx.fillStyle = '#5e1a26';
+    ctx.fillStyle = '#9c2c3f';
     ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = '#d9a84e';
+    ctx.strokeStyle = '#f5cb62';
     ctx.lineWidth = 2;
     ctx.strokeRect(3, 3, w - 6, h - 6);
-    ctx.strokeStyle = '#8f2938';
+    ctx.strokeStyle = '#c43e52';
     ctx.strokeRect(6, 6, w - 12, h - 12);
     // Pixel diamond centerpiece
-    ctx.fillStyle = '#d9a84e';
+    ctx.fillStyle = '#f7d576';
     for (let dy = -7; dy <= 7; dy++) {
       const sp = 7 - Math.abs(dy);
       ctx.fillRect(w / 2 - sp, h / 2 + dy, sp * 2, 1);
     }
-    ctx.fillStyle = '#7c2130';
+    ctx.fillStyle = '#b53449';
     for (let dy = -4; dy <= 4; dy++) {
       const sp = 4 - Math.abs(dy);
       ctx.fillRect(w / 2 - sp, h / 2 + dy, sp * 2, 1);
     }
     // Corner tassels
-    ctx.fillStyle = '#f3d280';
+    ctx.fillStyle = '#ffe28e';
     for (let x = 2; x < w - 2; x += 4) {
       ctx.fillRect(x, 0, 2, 2);
       ctx.fillRect(x, h - 2, 2, 2);
@@ -129,9 +129,9 @@ export function createTavernRugTex(): THREE.CanvasTexture {
 /** Crisp pixel felt surface for Liar's Deck / Doudizhu tables. */
 export function createTableFeltTex(base: string, rim: string, gold: string): THREE.CanvasTexture {
   return makePixelTex(48, 48, (ctx, w, h) => {
-    ctx.fillStyle = '#4f3322';
+    ctx.fillStyle = '#7a5034';
     ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#6e4931';
+    ctx.fillStyle = '#9c6a48';
     ctx.fillRect(1, 1, w - 2, 2);
     ctx.fillStyle = base;
     ctx.fillRect(4, 4, w - 8, h - 8);

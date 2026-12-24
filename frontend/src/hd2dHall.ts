@@ -151,23 +151,23 @@ void main() {
     blurCol = (centerCol * 2.0 + s0 + s1 + s2 + s3 + (s4 + s5 + s6 + s7) * 0.65) / 8.6;
   }
 
-  // Warm pixel-art bloom on bright lights / fire / spells / danmaku
-  vec2 bOff = uTexel * 3.2;
+  // Warm pixel-art bloom on bright lights / fire / arcade screens / spells
+  vec2 bOff = uTexel * 3.0;
   vec3 b0 = texture2D(tDiffuse, uv + vec2( bOff.x, 0.0)).rgb;
   vec3 b1 = texture2D(tDiffuse, uv + vec2(-bOff.x, 0.0)).rgb;
   vec3 b2 = texture2D(tDiffuse, uv + vec2(0.0,  bOff.y)).rgb;
   vec3 b3 = texture2D(tDiffuse, uv + vec2(0.0, -bOff.y)).rgb;
   vec3 avgB = (centerCol + b0 + b1 + b2 + b3) * 0.2;
   float luma = dot(avgB, vec3(0.299, 0.587, 0.114));
-  bloom = avgB * smoothstep(0.58, 1.05, luma) * 0.42;
+  bloom = avgB * smoothstep(0.68, 1.12, luma) * 0.34;
 
-  vec3 col = mix(centerCol, blurCol, clamp(dofAmount * 0.55, 0.0, 0.85)) + bloom;
+  vec3 col = mix(centerCol, blurCol, clamp(dofAmount * 0.45, 0.0, 0.72)) + bloom;
 
-  // Cozy Octopath warm color grading + soft atmospheric vignette
-  vec2 vigUv = (uv - 0.5) * vec2(1.15, 1.25);
-  float vig = 1.0 - smoothstep(0.42, 0.96, dot(vigUv, vigUv)) * 0.46;
+  // Bright, lively indoor arcade hall color grading + gentle edge vignette
+  vec2 vigUv = (uv - 0.5) * vec2(1.05, 1.12);
+  float vig = 1.0 - smoothstep(0.58, 1.08, dot(vigUv, vigUv)) * 0.18;
   col *= vig;
-  col = pow(max(col, vec3(0.0)), vec3(0.96)); // warm lift
+  col = pow(max(col, vec3(0.0)), vec3(0.92)); // crisp warm indoor lift
 
   gl_FragColor = vec4(col, 1.0);
 }
@@ -221,9 +221,9 @@ export class HD2DHallEngine {
   private lastSentMoving = false;
   private disposed = false;
 
-  private readonly BOUND_X = 8.4;
+  private readonly BOUND_X = 9.2;
   private readonly BOUND_Z_MIN = -4.5;
-  private readonly BOUND_Z_MAX = 4.6;
+  private readonly BOUND_Z_MAX = 4.5;
 
   private keyDownHandler: (e: KeyboardEvent) => void;
   private keyUpHandler: (e: KeyboardEvent) => void;
@@ -233,7 +233,7 @@ export class HD2DHallEngine {
     this.container = container;
     this.cb = callbacks;
 
-    const W = 772;
+    const W = 1160;
     const H = 584;
 
     this.renderer = new THREE.WebGLRenderer({
@@ -246,6 +246,8 @@ export class HD2DHallEngine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.32;
     this.renderer.domElement.className = 'hd2d-canvas';
 
     this.container.innerHTML = '';
@@ -255,13 +257,13 @@ export class HD2DHallEngine {
     this.labelsLayer.className = 'hd2d-labels-layer';
     this.container.appendChild(this.labelsLayer);
 
-    // Main 2.5D HD-2D Scene
+    // Main 2.5D HD-2D Scene (bright cozy indoor arcade hall!)
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x120d17);
-    this.scene.fog = new THREE.FogExp2(0x130e19, 0.028);
+    this.scene.background = new THREE.Color(0x231b2b);
+    this.scene.fog = new THREE.FogExp2(0x261d2f, 0.008);
 
-    this.camera = new THREE.PerspectiveCamera(36, W / H, 0.2, 65);
-    this.camera.position.set(0, 9.9, 12.6);
+    this.camera = new THREE.PerspectiveCamera(35, W / H, 0.2, 65);
+    this.camera.position.set(0, 9.6, 12.2);
     this.camera.lookAt(0, 0.4, -0.5);
 
     // Offscreen render target + single-pass HD-2D Tilt-Shift DoF & Bloom
@@ -305,35 +307,40 @@ export class HD2DHallEngine {
   }
 
   private buildTavernWorld() {
-    // 1. Lighting (Octopath warm chandelier + hearth + cool moonlight rim)
-    const hemi = new THREE.HemisphereLight(0xffe6bf, 0x3b2a4d, 1.28);
+    // 1. Bright Cozy Indoor Arcade Tavern Lighting (well-lit floor, tables, characters & vibrant neon accents!)
+    const amb = new THREE.AmbientLight(0xfff1dc, 1.25);
+    this.scene.add(amb);
+
+    const hemi = new THREE.HemisphereLight(0xfff6e5, 0x6b527a, 1.35);
     this.scene.add(hemi);
 
-    // Warm overhead tavern chandelier illuminating characters, rug & oak planks richly
-    const chandelier = new THREE.PointLight(0xffd699, 11.5, 22, 1.4);
-    chandelier.position.set(0, 5.6, 1.4);
-    this.scene.add(chandelier);
+    // 3 warm indoor ceiling pendant lamps illuminating left, center, and right of the arcade hall
+    for (const cx of [-5.2, 0.0, 5.2]) {
+      const lamp = new THREE.PointLight(0xffe0ad, 9.5, 22, 0.85);
+      lamp.position.set(cx, 5.4, 0.8);
+      this.scene.add(lamp);
+    }
 
-    const moonDir = new THREE.DirectionalLight(0xd8e8ff, 0.85);
-    moonDir.position.set(-7, 13, 8);
-    moonDir.castShadow = true;
-    moonDir.shadow.mapSize.set(1024, 1024);
-    moonDir.shadow.camera.near = 2;
-    moonDir.shadow.camera.far = 32;
-    moonDir.shadow.camera.left = -12;
-    moonDir.shadow.camera.right = 12;
-    moonDir.shadow.camera.top = 9;
-    moonDir.shadow.camera.bottom = -9;
-    moonDir.shadow.bias = -0.001;
-    this.scene.add(moonDir);
+    const keyDir = new THREE.DirectionalLight(0xfff5e2, 1.25);
+    keyDir.position.set(-5, 14, 9);
+    keyDir.castShadow = true;
+    keyDir.shadow.mapSize.set(1024, 1024);
+    keyDir.shadow.camera.near = 2;
+    keyDir.shadow.camera.far = 34;
+    keyDir.shadow.camera.left = -13;
+    keyDir.shadow.camera.right = 13;
+    keyDir.shadow.camera.top = 9;
+    keyDir.shadow.camera.bottom = -9;
+    keyDir.shadow.bias = -0.001;
+    this.scene.add(keyDir);
 
-    // 2. Oak Tavern Floor & Centerpiece Woven Rug
+    // 2. Honey-Oak Indoor Floor & Vibrant Centerpiece Woven Rug
     const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(20, 12.5),
+      new THREE.PlaneGeometry(23, 12.5),
       new THREE.MeshStandardMaterial({
         map: createWoodFloorTex(),
-        roughness: 0.88,
-        metalness: 0.05,
+        roughness: 0.82,
+        metalness: 0.04,
       }),
     );
     floor.rotation.x = -Math.PI / 2;
@@ -341,45 +348,45 @@ export class HD2DHallEngine {
     this.scene.add(floor);
 
     const rug = new THREE.Mesh(
-      new THREE.PlaneGeometry(5.6, 3.6),
+      new THREE.PlaneGeometry(6.2, 3.8),
       new THREE.MeshStandardMaterial({
         map: createTavernRugTex(),
-        roughness: 0.95,
+        roughness: 0.9,
       }),
     );
     rug.rotation.x = -Math.PI / 2;
-    rug.position.set(0, 0.02, 0.8);
+    rug.position.set(0, 0.02, 0.85);
     rug.receiveShadow = true;
     this.scene.add(rug);
 
     // 3. Back & Side Stone/Timber Walls
     const wallTex = createStoneWallTex();
     const backWall = new THREE.Mesh(
-      new THREE.BoxGeometry(20, 4.4, 0.5),
-      new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.9 }),
+      new THREE.BoxGeometry(23, 4.6, 0.5),
+      new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.86 }),
     );
-    backWall.position.set(0, 2.2, -5.8);
+    backWall.position.set(0, 2.3, -5.8);
     backWall.receiveShadow = true;
     this.scene.add(backWall);
 
-    const sideMat = new THREE.MeshStandardMaterial({ color: 0x2a1f28, roughness: 0.92 });
-    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.5, 4.4, 12.5), sideMat);
-    leftWall.position.set(-9.6, 2.2, 0);
+    const sideMat = new THREE.MeshStandardMaterial({ color: 0x453548, roughness: 0.88 });
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.5, 4.6, 12.5), sideMat);
+    leftWall.position.set(-10.8, 2.3, 0);
     this.scene.add(leftWall);
-    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.5, 4.4, 12.5), sideMat);
-    rightWall.position.set(9.6, 2.2, 0);
+    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.5, 4.6, 12.5), sideMat);
+    rightWall.position.set(10.8, 2.3, 0);
     this.scene.add(rightWall);
 
-    // Warm wall lantern sconces on back wall
-    for (const lx of [-3.1, 3.1]) {
+    // Warm glowing wall lanterns + stained-glass arcade mood lights on back wall
+    for (const lx of [-3.4, 3.4, -8.8, 8.8]) {
       const lantern = new THREE.Mesh(
-        new THREE.BoxGeometry(0.28, 0.42, 0.28),
-        new THREE.MeshBasicMaterial({ color: 0xffd272 }),
+        new THREE.BoxGeometry(0.32, 0.48, 0.28),
+        new THREE.MeshBasicMaterial({ color: 0xffe28a }),
       );
-      lantern.position.set(lx, 2.75, -5.42);
+      lantern.position.set(lx, 2.85, -5.42);
       this.scene.add(lantern);
-      const pl = new THREE.PointLight(0xffb454, 4.5, 9, 1.8);
-      pl.position.set(lx, 2.7, -5.1);
+      const pl = new THREE.PointLight(0xffc970, 5.5, 11, 1.0);
+      pl.position.set(lx, 2.75, -4.9);
       this.scene.add(pl);
     }
 
@@ -388,63 +395,63 @@ export class HD2DHallEngine {
     this.hearthTex1 = createFireplaceTex(1);
     this.hearthMesh = new THREE.Mesh(
       new THREE.BoxGeometry(3.0, 2.3, 0.95),
-      new THREE.MeshStandardMaterial({ map: this.hearthTex0, roughness: 0.85 }),
+      new THREE.MeshStandardMaterial({ map: this.hearthTex0, roughness: 0.82 }),
     );
     this.hearthMesh.position.set(0, 1.15, -5.15);
     this.hearthMesh.castShadow = true;
     this.hearthMesh.receiveShadow = true;
     this.scene.add(this.hearthMesh);
 
-    this.hearthLight = new THREE.PointLight(0xff8c36, 10.5, 13, 1.6);
-    this.hearthLight.position.set(0, 1.35, -4.35);
+    this.hearthLight = new THREE.PointLight(0xff9a44, 11.5, 15, 1.1);
+    this.hearthLight.position.set(0, 1.4, -4.35);
     this.hearthLight.castShadow = true;
     this.scene.add(this.hearthLight);
 
-    // 5. Interactive Walk-Up Stations (Tables, Arcades, Board, Mirror)
+    // 5. Interactive Walk-Up Stations spread cleanly across the widescreen indoor arcade hall!
     this.stations = [
       {
         id: 'liars',
         label: '骗子酒馆',
         sub: '2-6人 · 左轮赌桌',
-        x: -4.4,
-        z: -0.35,
+        x: -4.8,
+        z: -0.25,
         radius: 2.35,
         colHalfW: 1.35,
         colHalfD: 1.1,
-        color: 0xf0c46c,
+        color: 0xf6cf74,
       },
       {
         id: 'doudizhu',
         label: '欢乐斗地主',
         sub: '3人 · 抢地主方桌',
-        x: 4.4,
-        z: -0.35,
+        x: 4.8,
+        z: -0.25,
         radius: 2.35,
         colHalfW: 1.35,
         colHalfD: 1.1,
-        color: 0x5ce09e,
+        color: 0x64ebaa,
       },
       {
         id: 'duel',
         label: '蓄能对决',
         sub: '1V1 · 格斗街机',
-        x: 6.1,
-        z: -4.15,
+        x: 6.8,
+        z: -4.1,
         radius: 1.95,
         colHalfW: 0.9,
         colHalfD: 0.75,
-        color: 0xc592ff,
+        color: 0xd0a2ff,
       },
       {
         id: 'danmaku',
         label: '弹幕试炼机',
         sub: '万级弹幕预览 · 按E体验',
-        x: -6.1,
-        z: -4.15,
+        x: -6.8,
+        z: -4.1,
         radius: 1.95,
         colHalfW: 0.9,
         colHalfD: 0.75,
-        color: 0x6ce8ff,
+        color: 0x76efff,
       },
       {
         id: 'board',
@@ -455,15 +462,15 @@ export class HD2DHallEngine {
         radius: 1.85,
         colHalfW: 1.4,
         colHalfD: 0.5,
-        color: 0xffd26b,
+        color: 0xffd875,
       },
       {
         id: 'mirror',
         label: '换装穿衣镜',
         sub: '修改昵称与像素头像',
-        x: -7.1,
-        z: 2.3,
-        radius: 1.8,
+        x: -7.0,
+        z: 1.85,
+        radius: 1.85,
         colHalfW: 0.75,
         colHalfD: 0.55,
         color: 0x8ef0ff,
@@ -501,8 +508,8 @@ export class HD2DHallEngine {
       // Tavern Card Table
       const feltTex =
         st.id === 'liars'
-          ? createTableFeltTex('#21362c', '#182921', '#d9a84e')
-          : createTableFeltTex('#154a36', '#103b2b', '#66f0b0');
+          ? createTableFeltTex('#2d5945', '#234736', '#f2c766')
+          : createTableFeltTex('#1f6e50', '#17573e', '#76f5b8');
       const top = new THREE.Mesh(
         new THREE.BoxGeometry(2.55, 0.22, 1.9),
         new THREE.MeshStandardMaterial({ map: feltTex, roughness: 0.82 }),
@@ -557,8 +564,8 @@ export class HD2DHallEngine {
       const frontMat = new THREE.MeshStandardMaterial({
         map: tex,
         emissive: new THREE.Color(st.color),
-        emissiveIntensity: 0.22,
-        roughness: 0.65,
+        emissiveIntensity: 0.42,
+        roughness: 0.55,
       });
       const cab = new THREE.Mesh(new THREE.BoxGeometry(1.45, 2.35, 1.15), [
         sideMat, sideMat, sideMat, sideMat, frontMat, sideMat,
@@ -568,7 +575,7 @@ export class HD2DHallEngine {
       cab.receiveShadow = true;
       this.scene.add(cab);
 
-      const glow = new THREE.PointLight(st.color, 6.2, 6.5, 1.7);
+      const glow = new THREE.PointLight(st.color, 8.5, 8.5, 1.0);
       glow.position.set(st.x, 1.7, st.z + 0.9);
       this.scene.add(glow);
     } else if (st.id === 'board') {
@@ -947,6 +954,7 @@ export class HD2DHallEngine {
   private onKeyDown(e: KeyboardEvent) {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (document.querySelector('.modal-backdrop')) return;
     const k = e.key.toLowerCase();
     if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
       this.keys.add(k);
@@ -1312,10 +1320,10 @@ export class HD2DHallEngine {
     const v = new THREE.Vector3();
     for (const st of this.stations) {
       if (!st.labelEl) continue;
-      const yOff = st.id === 'board' ? 3.45 : st.id === 'duel' || st.id === 'danmaku' ? 2.15 : 2.3;
+      const yOff = st.id === 'board' ? 2.55 : st.id === 'duel' || st.id === 'danmaku' ? 2.15 : 2.25;
       v.set(st.x, yOff, st.z).project(this.camera);
-      const px = (v.x * 0.5 + 0.5) * 100;
-      const py = (-v.y * 0.5 + 0.5) * 100;
+      const px = Math.max(7, Math.min(93, (v.x * 0.5 + 0.5) * 100));
+      const py = Math.max(8.5, Math.min(92, (-v.y * 0.5 + 0.5) * 100));
       st.labelEl.style.left = `${px.toFixed(2)}%`;
       st.labelEl.style.top = `${py.toFixed(2)}%`;
     }

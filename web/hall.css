@@ -482,23 +482,36 @@
   font-size: 13px;
 }
 
-/* ---- PERSISTENT HD-2D WALKABLE TAVERN WORLD HOST (ZERO RELOAD ON CHAT!) ---- */
+/* ---- PERSISTENT FULL-WIDTH 1160x584 HD-2D WALKABLE ARCADE TAVERN ---- */
 #hd2d-persistent-host {
   position: absolute;
   left: 0;
   top: 68px;
-  width: 774px;
+  width: 1160px;
   height: 584px;
-  z-index: 20;
+  z-index: 5;
   display: none;
   border: 2px solid var(--gold-dim);
-  background: #120d17;
-  box-shadow: inset 0 0 0 1px rgba(255, 224, 160, 0.14), 0 6px 0 rgba(0, 0, 0, 0.55);
+  background: #231b2b;
+  box-shadow: inset 0 0 0 1px rgba(255, 232, 180, 0.22), 0 6px 0 rgba(0, 0, 0, 0.55);
   overflow: hidden;
 }
 
 #hd2d-persistent-host.visible {
   display: block;
+}
+
+/* Allow clicks to pass straight into the full-width HD-2D hall while keeping topbar, modals & LoL chat clickable on top! */
+#app-shell.hall-hd2d-active {
+  pointer-events: none;
+}
+
+#app-shell.hall-hd2d-active .topbar,
+#app-shell.hall-hd2d-active .modal-backdrop,
+#app-shell.hall-hd2d-active .toast,
+#app-shell.hall-hd2d-active .demo-bar,
+#app-shell.hall-hd2d-active .lol-chat-wrap {
+  pointer-events: auto;
 }
 
 #hd2d-world-mount {
@@ -626,12 +639,91 @@
   bottom: 12px;
   left: 50%;
   transform: translateX(-50%);
-  padding: 4px 10px;
+  padding: 4px 12px;
   font-size: 11px;
-  background: rgba(14, 10, 20, 0.8);
-  border: 1px solid rgba(235, 198, 120, 0.34);
+  background: rgba(18, 13, 24, 0.78);
+  border: 1px solid rgba(240, 204, 126, 0.36);
   color: var(--text);
   white-space: nowrap;
+}
+
+/* ---- LEAGUE-OF-LEGENDS STYLE AUTO-FADING FLOATING CHAT (ENTER TO CALL) ---- */
+.lol-chat-wrap {
+  position: absolute;
+  left: 124px;
+  bottom: 54px;
+  width: 390px;
+  z-index: 34;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.lol-chat-wrap.is-open {
+  pointer-events: auto;
+}
+
+.lol-chat-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  background: rgba(14, 10, 20, 0.62);
+  border: 1px solid rgba(240, 204, 126, 0.22);
+  backdrop-filter: blur(2px);
+  transition: opacity 420ms ease;
+  pointer-events: none;
+}
+
+.lol-chat-wrap.is-open .lol-chat-feed {
+  background: rgba(14, 10, 20, 0.88);
+  border-color: var(--gold-dim);
+  pointer-events: auto;
+}
+
+.lol-chat-feed.is-faded {
+  opacity: 0;
+}
+
+.lol-chat-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: #fff6e6;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
+  word-break: break-word;
+}
+
+.lol-chat-line .lol-name {
+  color: var(--gold-bright);
+  flex-shrink: 0;
+}
+
+.lol-chat-line.is-vfx {
+  color: #dfbeff;
+}
+
+.lol-chat-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  background: rgba(16, 12, 24, 0.94);
+  border: 2px solid var(--gold);
+  box-shadow: 0 6px 0 rgba(0, 0, 0, 0.58);
+}
+
+.lol-chat-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-dim);
 }
 
 .hd2d-quick-actions {
