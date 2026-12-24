@@ -3233,7 +3233,7 @@ function renderTopbar(islandText, islandClass, showRestart) {
   const ledClass = State.netStatus === 'connected' ? '' : (State.netStatus === 'connecting' ? 'warn' : 'err');
   const canInstall = !!State.deferredInstall;
   const saveLabel = canInstall ? '安装应用' : '存到本地';
-  const showSave = location.protocol.startsWith('http');
+  const showSave = location.protocol.startsWith('http') && !window.__QUEUE_DESKTOP_APP__;
 
   return `
     <header class="topbar">

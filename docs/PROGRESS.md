@@ -1,6 +1,6 @@
 # Queue — 实时项目进度追踪 (Live Progress Tracker)
 
-> **最后更新**：2026-12-24（Queue 2.0 · M2.3 已整合第 4 款联机玩法《火力过载》v0.13 合作实时塔防至 `main` 并上线）
+> **最后更新**：2026-12-24（Queue 2.0 · M6 提前完成：Windows `Queue.exe` 升级为轻量原生 WebView2 HD-2D 统一引擎壳，直通 3D 酒馆大厅与全部 4 款游戏）
 > **维护约定**：每完成一个阶段或关键改动，Agent 与协作者必须同步更新本文件，确保任何人随时接手都能 10 秒明确：**目标是什么 → 做到哪一步了 → 下一步干什么**。
 
 ---
@@ -69,5 +69,6 @@
 - [ ] 基于 `THREE.InstancedMesh` 实装可复用的 `DanmakuEngine`（10,000 发弹幕池、螺旋/环形/自机狙/激光发射器、空间网格碰撞、擦弹火花与顿帧），确保 2,000+ 发光像素弹幕稳跑 60 FPS。
 - [ ] 将大厅左上角的「弹幕试炼机」升级为完整可玩、可多人联机比拼生存时间的 **《酒馆弹幕生存试炼》** 卡带，作为后续协作者扩展弹幕类游戏的标准模板。
 
-### Milestone M6 — Windows `Queue.exe` 统一引擎打包（Tauri v2）
-- [ ] 在 GitHub Actions `windows-latest` 接入 Tauri v2，将同一套 Three.js HD-2D 引擎打包为轻量 Windows `Queue.exe`（约 5–8 MB，复用系统 WebView2），让 Windows 独立客户端也能直接体验完整的 HD-2D 自由走动酒馆大厅，并彻底消除双端前端重复维护成本。
+- [x] **M6 — Windows `Queue.exe` 统一 HD-2D 引擎壳（`tao` + `wry` 原生 WebView2）**
+  - 彻底淘汰旧版纯软件渲染客户端，Windows `Queue.exe` 现已升级为极轻量（约 2–3 MB 单文件）的 `tao` + `wry` 原生 WebView2 桌面壳，复用系统硬件加速 WebGL2，**打开即进入完整的 3D HD-2D 漫游游戏大厅、多桌无缝入座等待室以及包含《火力过载》v0.13 在内的全部 4 款联机游戏**。
+  - 启动时自动迁移旧版 `Queue.exe` 的 `device_id` / 昵称 / 头像档案（历史战绩与称号零丢失），并配合 GitHub Actions 每次推送自动新开独立版本号 Release（`v2.0.<构建号>`）。

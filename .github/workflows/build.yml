@@ -24,35 +24,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
-      - name: Run protocol & server tests
-        run: cargo test -p protocol -p pixel-tavern-server
-
-      - name: Run client headless visual render tests
-        run: cargo test -p pixel-tavern -- --nocapture
-
-      - name: Convert headless preview PPMs to PNG
-        shell: pwsh
-        run: |
-          python -c '
-          import glob, os, struct, tempfile, zlib
-          def ppm_to_png(src, dst):
-              data = open(src, "rb").read()
-              nl1 = data.index(b"\n")
-              nl2 = data.index(b"\n", nl1 + 1)
-              nl3 = data.index(b"\n", nl2 + 1)
-              w, h = map(int, data[nl1+1:nl2].split())
-              rgb = data[nl3+1:]
-              raw = b"".join(b"\x00" + rgb[y*w*3:(y+1)*w*3] for y in range(h))
-              def chunk(t, d):
-                  return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
-              png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
-              open(dst, "wb").write(png)
-          os.makedirs("previews", exist_ok=True)
-          for p in glob.glob(os.path.join(tempfile.gettempdir(), "pixel_tavern_previews", "*.ppm")):
-              base = os.path.splitext(os.path.basename(p))[0]
-              ppm_to_png(p, os.path.join("previews", base + ".png"))
-          print("Converted:", sorted(os.listdir("previews")))
-          '
+      - name: Run protocol, server & desktop client tests
+        run: cargo test -p protocol -p pixel-tavern-server -p pixel-tavern
 
       - name: Build release Windows client
         shell: pwsh
@@ -75,12 +48,6 @@ jobs:
         with:
           name: queue-windows-x64
           path: target/release/Queue.exe
-
-      - name: Upload visual previews
-        uses: actions/upload-artifact@v7
-        with:
-          name: pixel-tavern-previews
-          path: previews/
 
   publish-release:
     name: Publish Versioned Release
