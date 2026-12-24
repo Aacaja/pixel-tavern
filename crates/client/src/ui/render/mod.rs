@@ -737,8 +737,8 @@ fn render_game(app: &mut AppState, canvas: &mut Canvas, font: &UiFont, atlas: &C
             render_floating_header(app, canvas, font, &view.banner_text, pal::GOLD, pal::GOLD_HI, true);
             font.draw_centered(
                 canvas,
-                LOGICAL_W / 2,
-                LOGICAL_H / 2 - 12,
+                (LOGICAL_W / 2) as i32,
+                (LOGICAL_H / 2) as i32 - 12,
                 "《火力过载》60FPS 完整版请在网页/浏览器端游玩",
                 16,
                 true,

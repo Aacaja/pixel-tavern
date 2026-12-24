@@ -83,7 +83,7 @@ jobs:
           path: previews/
 
   publish-release:
-    name: Publish Latest Release
+    name: Publish Versioned Release
     needs: [ build-windows-client ]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -92,18 +92,33 @@ jobs:
         with:
           path: release-assets
 
-      - name: Publish rolling latest release
+      - name: Create versioned GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view latest --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            gh release upload latest \
+          TAG="v2.0.${GITHUB_RUN_NUMBER}"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          COMMIT_SUBJECT=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}" --jq '.commit.message | split("\n")[0]')
+          cat > release-notes.md <<EOF
+          ### 本次更新 (${SHORT_SHA})
+          - ${COMMIT_SUBJECT}
+
+          ### 下载说明
+          - **Windows 客户端**：直接下载附件 \`Queue.exe\` 双击运行（已内置服务端地址）。
+          - **网页端 / 手机端**：直接浏览器访问服务端地址，畅玩 HD-2D 多桌互动游戏大厅及全部 4 款联机游戏（骗子酒馆 / 欢乐斗地主 / 蓄能对决 / 火力过载 v0.13）。
+          EOF
+
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" \
               release-assets/queue-windows-x64/Queue.exe \
               --clobber --repo "${GITHUB_REPOSITORY}"
           else
-            gh release create latest \
+            gh release create "${TAG}" \
               release-assets/queue-windows-x64/Queue.exe \
-              --title "Queue Latest Build" \
-              --notes "Auto-built via GitHub Actions: Queue 16:9 modern smoked-glass Inscryption client (Shared Table & Individual Revolver modes)." \
+              --target "${GITHUB_SHA}" \
+              --title "Queue ${TAG} (${SHORT_SHA})" \
+              --notes-file release-notes.md \
+              --generate-notes \
+              --latest \
               --repo "${GITHUB_REPOSITORY}"
           fi
