@@ -1,4 +1,4 @@
-const CACHE_NAME = 'queue-pixel-v5';
+const CACHE_NAME = 'queue-pixel-v6';
 const ASSETS = ['/', '/manifest.webmanifest', '/icon.svg', '/font/unifont16.woff2', '/font/fusion12.woff2'];
 
 self.addEventListener('install', (e) => {

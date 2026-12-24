@@ -124,9 +124,20 @@ function duelEffects(v) {
   if (!v?.last) return;
   if (v.result) Sound.victory(); else if (v.last.damage.some(Boolean)) Sound.cardPlay(); else Sound.flipCard();
   const units = document.querySelectorAll('.dl-unit');
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   units.forEach((el, i) => {
     const action = v.last.moves[i], hit = v.last.damage[1 - i], dir = i ? -1 : 1;
+    const [gx, gy] = PixelVFX.elementCenter(el);
+    const other = units[1 - i];
+    const [tx, ty] = other ? PixelVFX.elementCenter(other) : [gx + 40 * dir, gy];
+    if (action === 'Charge') PixelVFX.chargeAura(gx, gy, '#66f0b0');
+    else if (action === 'Guard') PixelVFX.shieldRing(gx, gy);
+    else if (action === 'Strike') PixelVFX.swordSlash(tx, ty, false);
+    else if (action === 'Heavy') {
+      PixelVFX.swordSlash(tx, ty, true);
+      PixelVFX.fireBurst(tx, ty, 1.0);
+    }
+    if (hit) PixelVFX.floatText(gx, Math.max(20, gy - 18), `-${hit}!`, hit >= 4 ? '#ff6454' : '#ffe082');
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const body = el.querySelector('.dl-body');
     const shift = action === 'Heavy' ? 48 : action === 'Strike' ? 26 : 0;
     body.animate([{ transform: 'none' }, { transform: 'translateX(' + shift * dir + 'px) translateY(-5px)', filter: action === 'Charge' ? 'brightness(2) drop-shadow(0 0 12px #76fdd3)' : 'brightness(1.5)' }, { transform: 'none' }], { duration: 350, easing: 'steps(8)' });
@@ -141,6 +152,10 @@ function duelEffects(v) {
       body.animate([{ filter: 'brightness(3)', transform: 'translateX(' + (-20 * dir) + 'px)' }, { filter: 'none', transform: 'none' }], { delay: 180, duration: 230 });
     }
   });
+  if (v.result) {
+    PixelVFX.magicCircle(PixelVFX.W >> 1, 76, '#f5d27a');
+    PixelVFX.confetti(PixelVFX.W >> 1, 72);
+  }
 }
 
 function makeMockDuelSnapshot(round = 2) {

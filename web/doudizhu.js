@@ -257,18 +257,32 @@ function applyDoudizhuSnapshot(view) {
   if (!e) return;
   switch (e) {
     case 'DEALT': for (let i = 0; i < 4; i++) setTimeout(() => Sound.deal && Sound.deal(), i * 80); break;
-    case 'BID': Sound.bid && Sound.bid(); break;
-    case 'LANDLORD': Sound.challenge && Sound.challenge(); showStampLocal('地 主'); break;
+    case 'BID': Sound.bid && Sound.bid();
+      PixelVFX.floatText(PixelVFX.W >> 1, 58, view.has_caller ? '抢地主 ×2!' : '叫地主!', '#ffe082');
+      break;
+    case 'LANDLORD': Sound.challenge && Sound.challenge();
+      PixelVFX.magicCircle(PixelVFX.W >> 1, 74, '#f5d27a');
+      PixelVFX.floatText(PixelVFX.W >> 1, 52, '地主诞生!', '#ffe082');
+      showStampLocal('地 主'); break;
     case 'PLAY': Sound.cardPlay(); screenRecoil(3, 140); break;
     case 'BOMB': Sound.bomb ? Sound.bomb() : Sound.cardPlay(); screenRecoil(12, 420);
       flashScreen('radial-gradient(circle, rgba(255,244,210,0.75) 0%, rgba(217,59,73,0.7) 55%, rgba(60,8,14,0.85) 100%)', 0.85, 500);
+      PixelVFX.pixelNuke(PixelVFX.W >> 1, 76);
+      PixelVFX.floatText(PixelVFX.W >> 1, 46, '炸弹 ×2!', '#ff9248');
       showStampLocal('炸 弹'); break;
     case 'ROCKET': Sound.bomb ? Sound.bomb() : Sound.cardPlay(); screenRecoil(16, 460);
       flashScreen('radial-gradient(circle, rgba(255,244,210,0.8) 0%, rgba(242,193,90,0.6) 55%, rgba(60,40,10,0.8) 100%)', 0.85, 520);
+      PixelVFX.lightning(PixelVFX.W >> 1, 76);
+      PixelVFX.pixelNuke(PixelVFX.W >> 1, 76);
+      PixelVFX.floatText(PixelVFX.W >> 1, 44, '王炸 ×2!!', '#ffe885');
       showStampLocal('王 炸'); break;
     case 'PASS': Sound.pass ? Sound.pass() : Sound.click(); break;
     case 'REDEAL': showToast('无人叫地主，重新发牌'); break;
-    case 'MATCH_WON': Sound.victory ? Sound.victory() : Sound.challenge(); break;
+    case 'MATCH_WON': Sound.victory ? Sound.victory() : Sound.challenge();
+      PixelVFX.coinRain(PixelVFX.W >> 1, 68);
+      PixelVFX.confetti(PixelVFX.W >> 1, 74);
+      PixelVFX.magicCircle(PixelVFX.W >> 1, 78, '#f5d27a');
+      break;
   }
 }
 

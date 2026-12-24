@@ -3,8 +3,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use protocol::{
-    ActionOutcome, ClientMsg, EmoteKind, EnginePlayer, GameAction, GameEngine, GameMode, GunRule,
-    LogEntry, LogKind, RevolverMode, RoomPhase, RoomSnapshot, SeatInfo, ServerMsg,
+    ActionOutcome, ChatMessage, ClientMsg, EmoteKind, EnginePlayer, GameAction, GameEngine,
+    GameMode, GunRule, LogEntry, LogKind, RevolverMode, RoomPhase, RoomSnapshot, SeatInfo,
+    ServerMsg, StickerKind, VfxKind,
 };
 use tokio::sync::{mpsc, Mutex};
 
@@ -38,6 +39,8 @@ struct Room {
     notice: Option<String>,
     room_log: Vec<LogEntry>,
     room_log_seq: u64,
+    chat_log: Vec<ChatMessage>,
+    chat_seq: u64,
     /// Incremented whenever online count changes; used to cancel stale all-offline cleanup timers.
     offline_epoch: u64,
 }
@@ -55,7 +58,36 @@ impl Room {
             notice: None,
             room_log: Vec::new(),
             room_log_seq: 0,
+            chat_log: Vec::new(),
+            chat_seq: 0,
             offline_epoch: 0,
+        }
+    }
+
+    fn push_chat(
+        &mut self,
+        device_id: &str,
+        name: String,
+        avatar: u8,
+        text: Option<String>,
+        sticker: Option<StickerKind>,
+        vfx: Option<VfxKind>,
+        target_name: Option<String>,
+    ) {
+        self.chat_seq += 1;
+        self.chat_log.push(ChatMessage {
+            seq: self.chat_seq,
+            device_id: device_id.to_string(),
+            name,
+            avatar,
+            text,
+            sticker,
+            vfx,
+            target_name,
+        });
+        if self.chat_log.len() > 40 {
+            let excess = self.chat_log.len() - 40;
+            self.chat_log.drain(0..excess);
         }
     }
 
@@ -256,6 +288,7 @@ impl ServerState {
                         room.engine = None;
                         room.generation += 1;
                         room.members.clear();
+                        room.chat_log.clear();
                         room.notice = None;
                         eprintln!(
                             "[room:{rk}] all players left for {grace_secs}s -> match ended & cleaned up"
@@ -376,6 +409,81 @@ impl ServerState {
             }
             ClientMsg::Emote(emote) => {
                 state.broadcast_emote(room_key, device_id, emote);
+            }
+            ClientMsg::SendChat { text } => {
+                let clean = sanitize_chat_text(&text);
+                if clean.is_empty() {
+                    return;
+                }
+                if let Some(room) = state.rooms.get_mut(room_key) {
+                    let (name, avatar) = room
+                        .members
+                        .iter()
+                        .find(|m| m.device_id == device_id)
+                        .map(|m| (m.name.clone(), m.avatar))
+                        .unwrap_or_else(|| ("酒客".into(), 0));
+                    room.push_chat(device_id, name, avatar, Some(clean), None, None, None);
+                }
+                state.broadcast_room(room_key);
+            }
+            ClientMsg::SendSticker(sticker) => {
+                let mut burst = None;
+                if let Some(room) = state.rooms.get_mut(room_key) {
+                    let (name, avatar) = room
+                        .members
+                        .iter()
+                        .find(|m| m.device_id == device_id)
+                        .map(|m| (m.name.clone(), m.avatar))
+                        .unwrap_or_else(|| ("酒客".into(), 0));
+                    room.push_chat(
+                        device_id,
+                        name.clone(),
+                        avatar,
+                        None,
+                        Some(sticker),
+                        None,
+                        None,
+                    );
+                    burst = Some((name, avatar));
+                }
+                if let Some((name, avatar)) = burst {
+                    state.broadcast_sticker(room_key, device_id, name, avatar, sticker);
+                    state.broadcast_room(room_key);
+                }
+            }
+            ClientMsg::CastVfx {
+                kind,
+                target_device_id,
+            } => {
+                let mut burst = None;
+                if let Some(room) = state.rooms.get_mut(room_key) {
+                    let (from_name, avatar) = room
+                        .members
+                        .iter()
+                        .find(|m| m.device_id == device_id)
+                        .map(|m| (m.name.clone(), m.avatar))
+                        .unwrap_or_else(|| ("酒客".into(), 0));
+                    let target_name = target_device_id.as_deref().and_then(|tid| {
+                        room.members
+                            .iter()
+                            .find(|m| m.device_id == tid)
+                            .map(|m| m.name.clone())
+                    });
+                    room.push_chat(
+                        device_id,
+                        from_name.clone(),
+                        avatar,
+                        None,
+                        None,
+                        Some(kind),
+                        target_name,
+                    );
+                    burst = Some(from_name);
+                }
+                if let Some(from_name) = burst {
+                    state.broadcast_vfx(room_key, device_id, from_name, target_device_id, kind);
+                    state.broadcast_room(room_key);
+                }
             }
             ClientMsg::Action(action) => {
                 state.handle_game_action(state_arc, room_key, device_id, action);
@@ -528,6 +636,50 @@ impl ServerState {
         }
     }
 
+    fn broadcast_sticker(
+        &self,
+        room_key: &str,
+        device_id: &str,
+        name: String,
+        avatar: u8,
+        sticker: StickerKind,
+    ) {
+        if let Some(room) = self.rooms.get(room_key) {
+            for m in &room.members {
+                if let Some(tx) = &m.tx {
+                    let _ = tx.send(ServerMsg::StickerBurst {
+                        device_id: device_id.to_string(),
+                        name: name.clone(),
+                        avatar,
+                        sticker,
+                    });
+                }
+            }
+        }
+    }
+
+    fn broadcast_vfx(
+        &self,
+        room_key: &str,
+        from_id: &str,
+        from_name: String,
+        target_id: Option<String>,
+        kind: VfxKind,
+    ) {
+        if let Some(room) = self.rooms.get(room_key) {
+            for m in &room.members {
+                if let Some(tx) = &m.tx {
+                    let _ = tx.send(ServerMsg::VfxBurst {
+                        from_id: from_id.to_string(),
+                        from_name: from_name.clone(),
+                        target_id: target_id.clone(),
+                        kind,
+                    });
+                }
+            }
+        }
+    }
+
     pub fn broadcast_room(&self, room_key: &str) {
         let Some(room) = self.rooms.get(room_key) else {
             return;
@@ -552,6 +704,7 @@ impl ServerState {
                 leaderboard: leaderboard.clone(),
                 notice: room.notice.clone(),
                 room_log: room.room_log.clone(),
+                chat_log: room.chat_log.clone(),
             };
             let _ = tx.send(ServerMsg::Snapshot(snapshot));
         }
@@ -625,5 +778,40 @@ fn sanitize_room_id(raw: &str) -> String {
         "tavern".to_string()
     } else {
         clean
+    }
+}
+
+fn sanitize_chat_text(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(80)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chat_stickers_and_vfx_cap_at_40_and_sanitize() {
+        let mut room = Room::new("tavern".into());
+        assert_eq!(sanitize_chat_text("  你好\n世界\x07 "), "你好世界");
+        assert_eq!(sanitize_chat_text("   "), "");
+        for i in 0..45 {
+            room.push_chat("dev-1", "老王".into(), 0, Some(format!("msg {i}")), None, None, None);
+        }
+        assert_eq!(room.chat_log.len(), 40);
+        assert_eq!(room.chat_log.first().unwrap().text.as_deref(), Some("msg 5"));
+        room.push_chat(
+            "dev-1",
+            "老王".into(),
+            0,
+            None,
+            Some(StickerKind::Crown),
+            None,
+            None,
+        );
+        assert_eq!(room.chat_log.last().unwrap().sticker, Some(StickerKind::Crown));
     }
 }

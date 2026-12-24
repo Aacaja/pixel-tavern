@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::duel::{Hero, Move};
-use crate::model::{EmoteKind, GameMode, GunRule, RevolverMode, RoomSnapshot};
+use crate::model::{
+    EmoteKind, GameMode, GunRule, RevolverMode, RoomSnapshot, StickerKind, VfxKind,
+};
 
 /// Actions specific to a game cartridge (extensible enum for future games).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -63,6 +65,18 @@ pub enum ClientMsg {
     Action(GameAction),
     /// Broadcast a lightweight pixel taunt bubble above your avatar.
     Emote(EmoteKind),
+    /// Send a chat message in the Game Hall / room tavern chat.
+    SendChat {
+        text: String,
+    },
+    /// Send a rich pixel sticker into tavern chat + trigger its signature VFX.
+    SendSticker(StickerKind),
+    /// Cast a room-synced procedural pixel VFX spell (optionally targeting another player).
+    CastVfx {
+        kind: VfxKind,
+        #[serde(default)]
+        target_device_id: Option<String>,
+    },
     /// Keepalive ping.
     Ping,
 }
@@ -77,6 +91,20 @@ pub enum ServerMsg {
         device_id: String,
         name: String,
         emote: EmoteKind,
+    },
+    /// Transient rich pixel sticker burst + paired VFX across the room.
+    StickerBurst {
+        device_id: String,
+        name: String,
+        avatar: u8,
+        sticker: StickerKind,
+    },
+    /// Transient procedural pixel VFX spell broadcast across the room.
+    VfxBurst {
+        from_id: String,
+        from_name: String,
+        target_id: Option<String>,
+        kind: VfxKind,
     },
     /// Error toast for invalid action.
     Error {

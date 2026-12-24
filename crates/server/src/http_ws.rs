@@ -13,9 +13,12 @@ static INDEX_HTML: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     include_str!("../../../web/index.html")
         .replace("/* DOUDIZHU_CSS */", include_str!("../../../web/doudizhu.css"))
         .replace("/* DUEL_CSS */", include_str!("../../../web/duel.css"))
+        .replace("/* HALL_CSS */", include_str!("../../../web/hall.css"))
+        .replace("/* VFX_JS */", include_str!("../../../web/vfx.js"))
         .replace("/* DOUDIZHU_JS */", include_str!("../../../web/doudizhu.js"))
         .replace("/* DUEL_ART */ null", include_str!("../../../web/duel-art.json"))
         .replace("/* DUEL_JS */", include_str!("../../../web/duel.js"))
+        .replace("/* HALL_JS */", include_str!("../../../web/hall.js"))
 });
 const MANIFEST_JSON: &str = include_str!("../../../web/manifest.webmanifest");
 const SW_JS: &str = include_str!("../../../web/sw.js");

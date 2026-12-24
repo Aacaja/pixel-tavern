@@ -210,6 +210,130 @@ impl EmoteKind {
     }
 }
 
+/// 12 rich procedural pixel stickers for the Game Hall chat & in-game reactions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StickerKind {
+    Laugh, // 笑死
+    Sus,   // 在演!
+    Fire,  // 燃起来了
+    Skull, // 寄了
+    Crown, // 带飞
+    Clown, // 小丑
+    Rage,  // 红温
+    Cry,   // 破防
+    Gg,    // 稳了
+    Hurry, // 搞快点
+    Rich,  // 发财
+    Heart, // 贴贴
+}
+
+impl StickerKind {
+    pub const ALL: [StickerKind; 12] = [
+        StickerKind::Laugh,
+        StickerKind::Sus,
+        StickerKind::Fire,
+        StickerKind::Skull,
+        StickerKind::Crown,
+        StickerKind::Clown,
+        StickerKind::Rage,
+        StickerKind::Cry,
+        StickerKind::Gg,
+        StickerKind::Hurry,
+        StickerKind::Rich,
+        StickerKind::Heart,
+    ];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            StickerKind::Laugh => "笑死",
+            StickerKind::Sus => "在演!",
+            StickerKind::Fire => "燃起来",
+            StickerKind::Skull => "寄了",
+            StickerKind::Crown => "带飞",
+            StickerKind::Clown => "小丑",
+            StickerKind::Rage => "红温",
+            StickerKind::Cry => "破防",
+            StickerKind::Gg => "稳了",
+            StickerKind::Hurry => "搞快点",
+            StickerKind::Rich => "发财",
+            StickerKind::Heart => "贴贴",
+        }
+    }
+
+    pub fn paired_vfx(&self) -> VfxKind {
+        match self {
+            StickerKind::Laugh => VfxKind::Confetti,
+            StickerKind::Sus => VfxKind::MagicCircle,
+            StickerKind::Fire => VfxKind::FireBurst,
+            StickerKind::Skull => VfxKind::PixelNuke,
+            StickerKind::Crown => VfxKind::CoinRain,
+            StickerKind::Clown => VfxKind::Confetti,
+            StickerKind::Rage => VfxKind::FireBurst,
+            StickerKind::Cry => VfxKind::FrostNova,
+            StickerKind::Gg => VfxKind::MagicCircle,
+            StickerKind::Hurry => VfxKind::Lightning,
+            StickerKind::Rich => VfxKind::CoinRain,
+            StickerKind::Heart => VfxKind::Confetti,
+        }
+    }
+}
+
+/// Room-synced procedural pixel VFX spells (inspired by PixelFX procedural categories).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VfxKind {
+    FireBurst,   // 烈焰爆发
+    Lightning,   // 连锁闪电
+    FrostNova,   // 冰霜新星
+    SwordSlash,  // 十字斩击
+    MagicCircle, // 召唤法阵
+    CoinRain,    // 金币雨
+    Confetti,    // 像素彩带
+    PixelNuke,   // 像素核爆
+}
+
+impl VfxKind {
+    pub const ALL: [VfxKind; 8] = [
+        VfxKind::FireBurst,
+        VfxKind::Lightning,
+        VfxKind::FrostNova,
+        VfxKind::SwordSlash,
+        VfxKind::MagicCircle,
+        VfxKind::CoinRain,
+        VfxKind::Confetti,
+        VfxKind::PixelNuke,
+    ];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            VfxKind::FireBurst => "烈焰爆发",
+            VfxKind::Lightning => "连锁闪电",
+            VfxKind::FrostNova => "冰霜新星",
+            VfxKind::SwordSlash => "十字斩击",
+            VfxKind::MagicCircle => "召唤法阵",
+            VfxKind::CoinRain => "金币雨",
+            VfxKind::Confetti => "像素彩带",
+            VfxKind::PixelNuke => "像素核爆",
+        }
+    }
+}
+
+/// A single chat, pixel sticker, or VFX cast entry in the Game Hall tavern chat.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatMessage {
+    pub seq: u64,
+    pub device_id: String,
+    pub name: String,
+    pub avatar: u8,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub sticker: Option<StickerKind>,
+    #[serde(default)]
+    pub vfx: Option<VfxKind>,
+    #[serde(default)]
+    pub target_name: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CardRank {
     Queen,
@@ -291,6 +415,8 @@ pub struct RoomSnapshot {
     pub notice: Option<String>,
     #[serde(default)]
     pub room_log: Vec<LogEntry>,
+    #[serde(default)]
+    pub chat_log: Vec<ChatMessage>,
 }
 
 /// Extensible per-game client view enum.

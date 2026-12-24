@@ -1557,6 +1557,7 @@
   /* Locked 16:9 stage handles all desktop, tablet, and mobile viewports cleanly without vertical scroll! */
 /* DOUDIZHU_CSS */
 /* DUEL_CSS */
+/* HALL_CSS */
 </style>
 </head>
 <body>
@@ -1565,6 +1566,7 @@
 <div id="stage-wrap">
   <div id="stage-scaler">
     <div id="vfx-layer"></div>
+    <canvas id="pixel-vfx-canvas"></canvas>
     <div id="flash-overlay"></div>
     <div id="app-shell"></div>
   </div>
@@ -2874,6 +2876,11 @@ function connectWs() {
         State.emotes = State.emotes.filter((x) => x.until > Date.now());
         render();
       }, 2700);
+    } else if (msg.StickerBurst) {
+      hallOnStickerBurst(msg.StickerBurst);
+      render();
+    } else if (msg.VfxBurst) {
+      hallOnVfxBurst(msg.VfxBurst);
     } else if (msg.Error) {
       showToast(msg.Error.message);
     }
@@ -2922,9 +2929,14 @@ function applySnapshot(snap) {
   const prevStage = State.lastStage;
   const prevPile = State.lastPileCount;
   State.snapshot = snap;
+  hallOnSnapshotChat(snap);
 
   if (State.configured) {
-    State.screen = snap.game_view ? 'game' : 'lobby';
+    if (snap.game_view) {
+      if (State.screen !== 'hall') State.screen = 'game';
+    } else if (State.screen === 'game') {
+      State.screen = 'lobby';
+    }
   }
 
   const dzView = snap.game_view && snap.game_view.Doudizhu;
@@ -2951,6 +2963,8 @@ function applySnapshot(snap) {
 
     if (view.stage === 'Reveal' && prevStage !== 'Reveal') {
       Sound.challenge();
+      PixelVFX.lightning(PixelVFX.W >> 1, 78);
+      PixelVFX.floatText(PixelVFX.W >> 1, 56, '质疑翻牌!', '#8ef0ff');
       State.revealFlipped = false;
       render();
       setTimeout(() => {
@@ -2969,10 +2983,20 @@ function applySnapshot(snap) {
 
     if (view.stage === 'ShotResult' && prevStage !== 'ShotResult' && view.shot_outcome) {
       triggerShotDrama(view.shot_outcome.was_lethal);
+      PixelVFX.revolverBlast(PixelVFX.W >> 1, 76, view.shot_outcome.was_lethal);
+      PixelVFX.floatText(
+        PixelVFX.W >> 1,
+        52,
+        view.shot_outcome.was_lethal ? 'BANG!!' : '空枪逃生!',
+        view.shot_outcome.was_lethal ? '#ff6454' : '#64f0b0'
+      );
     }
 
     if (view.stage === 'MatchOver' && prevStage !== 'MatchOver') {
       Sound.victory();
+      PixelVFX.magicCircle(PixelVFX.W >> 1, 78, '#f5d27a');
+      PixelVFX.coinRain(PixelVFX.W >> 1, 68);
+      PixelVFX.confetti(PixelVFX.W >> 1, 74);
     }
 
     State.lastStage = view.stage;
@@ -3193,6 +3217,14 @@ function renderTopbar(islandText, islandClass, showRestart) {
       ` : '<div></div>'}
 
       <div class="top-actions">
+        ${State.screen === 'lobby'
+          ? `<button class="px-btn" data-act="back-to-hall">← 大厅</button>`
+          : ''
+        }
+        ${State.screen !== 'hall' && State.screen !== 'onboarding'
+          ? `<button class="px-btn ${HallState.showChatModal ? 'gold-active' : ''}" data-act="toggle-chat-modal">聊天${HallState.unreadCount > 0 ? '<span class="unread-dot"></span>' : ''}</button>`
+          : ''
+        }
         ${showRestart
           ? `<button class="px-btn danger" data-act="restart" ${State.snapshot?.game_view?.Duel?.players.some(p => p.online && p.device_id) && !State.snapshot.game_view.Duel.players.some(p => p.device_id === State.deviceId) ? 'disabled' : ''}>${PixelArt.iconImg('restart', 14)}${State.snapshot?.game_mode === 'Duel' ? '回大厅' : '重开'}</button>`
           : `<button class="px-btn" data-act="profile">${PixelArt.iconImg('mask', 14)}档案</button>`
@@ -3286,8 +3318,10 @@ function renderCartridgeBar(snap) {
 }
 
 const duelArt = /* DUEL_ART */ null;
+/* VFX_JS */
 /* DOUDIZHU_JS */
 /* DUEL_JS */
+/* HALL_JS */
 
 function renderLobbyScreen() {
   const snap = State.snapshot || { game_mode: 'LiarsDeck', seats: [], revolver_mode: 'Classic6', gun_rule: 'SharedTable', room_log: [] };
@@ -3862,21 +3896,29 @@ function renderLeaderboardModal() {
 }
 
 function render() {
+  const prevInp = document.getElementById('hall-chat-inp');
+  const hadChatFocus = prevInp && document.activeElement === prevInp;
+  const selStart = hadChatFocus ? prevInp.selectionStart : null;
+  if (prevInp) HallState.draft = prevInp.value;
+
   const shell = document.getElementById('app-shell');
   let html = '';
   if (State.screen === 'onboarding') html = renderProfileScreen();
+  else if (State.screen === 'hall') html = renderGameHallScreen();
   else if (State.screen === 'lobby') html = renderLobbyScreen();
   else html = renderGameScreen();
 
   if (State.showRules) html += renderRulesModal();
   if (State.showLeaderboard) html += renderLeaderboardModal();
+  html += renderChatModalOverlay();
   if (State.toast) html += `<div class="toast">${esc(State.toast)}</div>`;
 
   if (DEMO_MODE && !HIDE_DEMO_BAR) {
     html += `
       <div class="demo-bar">
+        <button data-act="demo" data-val="hall">游戏大厅</button>
         <button data-act="demo" data-val="profile">档案</button>
-        <button data-act="demo" data-val="lobby">大厅</button>
+        <button data-act="demo" data-val="lobby">备战室</button>
         <button data-act="demo" data-val="ingame">对局</button>
         <button data-act="demo" data-val="reveal">翻牌</button>
         <button data-act="demo" data-val="revolver">左轮</button>
@@ -3891,9 +3933,21 @@ function render() {
 
   shell.innerHTML = html;
   paintLiveRevolverCanvases();
+  PixelVFX.ensureCanvas();
 
   const logEl = document.getElementById('chronicle-scroll');
   if (logEl) logEl.scrollTop = logEl.scrollHeight;
+
+  const chatFeed = document.getElementById('hall-chat-feed');
+  if (chatFeed) chatFeed.scrollTop = chatFeed.scrollHeight;
+
+  const nextInp = document.getElementById('hall-chat-inp');
+  if (nextInp && hadChatFocus) {
+    nextInp.focus();
+    if (selStart !== null) {
+      try { nextInp.setSelectionRange(selStart, selStart); } catch {}
+    }
+  }
 }
 
 /* ============================================================================
@@ -3903,6 +3957,7 @@ document.getElementById('app-shell').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-act]');
   if (!btn || btn.disabled) return;
   if (e.target.closest('.modal-box') && btn.classList.contains('modal-backdrop')) return;
+  PixelVFX.clickSpark(e.clientX, e.clientY);
   const act = btn.dataset.act;
   const val = btn.dataset.val;
 
@@ -3928,8 +3983,80 @@ document.getElementById('app-shell').addEventListener('click', (e) => {
       localStorage.setItem('queue_avatar', String(State.avatar));
       localStorage.setItem('queue_configured', '1');
       Sound.cardSelect();
-      State.screen = 'lobby';
-      connectWs();
+      PixelVFX.pixelWipe(() => {
+        State.screen = 'hall';
+        connectWs();
+        render();
+      });
+      break;
+    }
+
+    case 'enter-game-room': {
+      const targetMode = val;
+      const snap = State.snapshot;
+      Sound.cardPlay();
+      PixelVFX.pixelWipe(() => {
+        HallState.showChatModal = false;
+        if (snap && snap.game_view) {
+          State.screen = 'game';
+        } else {
+          State.screen = 'lobby';
+          if (!snap || snap.game_mode !== targetMode) {
+            sendMsg({
+              ConfigureLobby: {
+                game_mode: targetMode,
+                revolver_mode: (snap && snap.revolver_mode) || 'Classic6',
+                gun_rule: (snap && snap.gun_rule) || 'SharedTable',
+              }
+            });
+          }
+        }
+        render();
+      });
+      break;
+    }
+
+    case 'back-to-hall':
+      Sound.click();
+      PixelVFX.pixelWipe(() => {
+        HallState.unreadCount = 0;
+        HallState.showChatModal = false;
+        State.screen = 'hall';
+        render();
+      });
+      break;
+
+    case 'toggle-chat-modal':
+      Sound.click();
+      HallState.showChatModal = !HallState.showChatModal;
+      if (HallState.showChatModal) HallState.unreadCount = 0;
+      render();
+      break;
+
+    case 'hall-tray':
+      Sound.click();
+      HallState.tray = HallState.tray === val ? 'none' : val;
+      render();
+      break;
+
+    case 'hall-sticker':
+      sendHallSticker(val);
+      render();
+      break;
+
+    case 'hall-vfx':
+      sendHallVfx(val);
+      break;
+
+    case 'hall-send-chat':
+      sendHallChat();
+      break;
+
+    case 'hall-poke-seat': {
+      HallState.targetId = HallState.targetId === val ? null : val;
+      const cycle = ['FireBurst', 'Lightning', 'FrostNova', 'SwordSlash', 'CoinRain', 'Confetti'];
+      const pick = cycle[Math.floor(Math.random() * cycle.length)];
+      sendHallVfx(pick, val);
       render();
       break;
     }
@@ -4210,14 +4337,19 @@ function updateHandFanTransforms() {
 
 document.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') {
+    if (e.key === 'Enter' && e.target.id === 'hall-chat-inp') {
+      e.preventDefault();
+      sendHallChat();
+      return;
+    }
     if (e.key === 'Enter' && State.screen === 'onboarding') {
       document.querySelector('[data-act="confirm-profile"]')?.click();
     }
     return;
   }
   if (e.key === 'Escape') {
-    if (State.showRules || State.showLeaderboard) {
-      State.showRules = false; State.showLeaderboard = false; render();
+    if (State.showRules || State.showLeaderboard || HallState.showChatModal) {
+      State.showRules = false; State.showLeaderboard = false; HallState.showChatModal = false; render();
     }
     return;
   }
@@ -4339,7 +4471,16 @@ function loadDemo(mode) {
   State.showLeaderboard = false;
   State.emotes = [{ device_id: 'dev-b', text: '在演!', until: Date.now() + 999999 }];
 
-  if (mode === 'profile') {
+  if (mode === 'hall') {
+    State.snapshot = makeMockHallSnapshot();
+    HallState.tray = 'stickers';
+    State.screen = 'hall';
+    render();
+    setTimeout(() => {
+      PixelVFX.lightning(215, 72);
+      PixelVFX.confetti(110, 66);
+    }, 120);
+  } else if (mode === 'profile') {
     State.screen = 'onboarding';
     render();
   } else if (mode === 'lobby') {
@@ -4466,10 +4607,12 @@ function fitStage16x9() {
   if (isPortraitPhone) {
     const scale = Math.min((vh - padY * 2) / 1160, (vw - padX * 2) / 652);
     scaler.style.transform = `rotate(90deg) scale(${scale.toFixed(4)})`;
+    scaler.classList.add('is-rotated');
     document.body.dataset.stageRotated = '1';
   } else {
     const scale = Math.min(1, (vw - padX * 2) / 1160, (vh - padY * 2) / 652);
     scaler.style.transform = scale < 0.999 ? `scale(${scale.toFixed(4)})` : '';
+    scaler.classList.remove('is-rotated');
     document.body.dataset.stageRotated = '0';
   }
 }
@@ -4519,7 +4662,7 @@ document.addEventListener('pointercancel', () => { dzDrag.active = false; dzDrag
 if (DEMO_MODE) {
   loadDemo(DEMO_MODE);
 } else if (State.configured && State.name) {
-  State.screen = 'lobby';
+  State.screen = 'hall';
   render();
   connectWs();
 } else {
