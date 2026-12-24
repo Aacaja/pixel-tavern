@@ -117,6 +117,7 @@ pub fn table_id_for_mode(mode: GameMode) -> &'static str {
         GameMode::LiarsDeck => "liars",
         GameMode::Doudizhu => "doudizhu",
         GameMode::Duel => "duel",
+        GameMode::Firepower => "firepower",
     }
 }
 
@@ -153,6 +154,16 @@ fn stool_world_pos(table_id: &str, seat_idx: usize) -> (f32, f32, u8) {
             ];
             SLOTS[seat_idx % SLOTS.len()]
         }
+        "firepower" => {
+            // Center tactical war-table (0.0, -0.35)
+            const SLOTS: [(f32, f32, u8); 4] = [
+                (-1.45, -0.35, 3), // 甲 left facing right
+                (1.45, -0.35, 2),  // 乙 right facing left
+                (-0.65, 0.90, 1),  // 丙 front-left facing up
+                (0.65, 0.90, 1),   // 丁 front-right facing up
+            ];
+            SLOTS[seat_idx % SLOTS.len()]
+        }
         _ => (0.0, 1.8, 1),
     }
 }
@@ -162,6 +173,7 @@ fn standup_world_pos(table_id: &str) -> (f32, f32) {
         "liars" => (-4.8, 2.05),
         "doudizhu" => (4.8, 2.05),
         "duel" => (6.6, -2.15),
+        "firepower" => (0.0, 1.95),
         _ => (0.0, 2.0),
     }
 }
@@ -174,6 +186,7 @@ impl Room {
                 GameTable::new("liars", GameMode::LiarsDeck),
                 GameTable::new("doudizhu", GameMode::Doudizhu),
                 GameTable::new("duel", GameMode::Duel),
+                GameTable::new("firepower", GameMode::Firepower),
             ],
             members: Vec::new(),
             notice: None,
@@ -819,6 +832,7 @@ impl ServerState {
                     state.broadcast_room(room_key);
                     state.broadcast_hall_sync(room_key);
                     schedule_auto_beat(state_arc, state, room_key, &table_id);
+                    schedule_realtime_loop(state_arc, state, room_key, &table_id);
                 }
             }
             // Legacy compatibility (e.g. native Windows Queue.exe v1): maps to per-table ops!
@@ -874,6 +888,7 @@ impl ServerState {
                     state.broadcast_room(room_key);
                     state.broadcast_hall_sync(room_key);
                     schedule_auto_beat(state_arc, state, room_key, &tid);
+                    schedule_realtime_loop(state_arc, state, room_key, &tid);
                 }
             }
             ClientMsg::RestartToLobby => {
@@ -1063,6 +1078,21 @@ impl ServerState {
                 let cz = clamp_finite(z, -5.6, 5.6);
                 state.broadcast_hall_action(room_key, device_id, kind, cx, cz);
             }
+            ClientMsg::FirepowerAim { active, x, y } => {
+                let cx = clamp_finite(x, 0.0, 24.0);
+                let cy = clamp_finite(y, 0.0, 12.0);
+                if let Some(room) = state.rooms.get_mut(room_key) {
+                    if let Some(t) = room
+                        .tables
+                        .iter_mut()
+                        .find(|t| t.is_playing() && t.seat_of(device_id).is_some())
+                    {
+                        if let Some(eng) = &mut t.engine {
+                            eng.handle_aim(device_id, active, cx, cy);
+                        }
+                    }
+                }
+            }
             ClientMsg::Action(action) => {
                 state.handle_game_action(state_arc, room_key, device_id, action);
             }
@@ -1120,8 +1150,11 @@ impl ServerState {
             if !mode.supports_practice() {
                 return Some("该游戏暂不支持单人陪练".into());
             }
-            if seated_ids.len() != 1 {
+            if mode == GameMode::Duel && seated_ids.len() != 1 {
                 return Some("蓄能对决单人打AI需本桌仅 1 人就座".into());
+            }
+            if seated_ids.is_empty() {
+                return Some("请先入座后再开启对局".into());
             }
         } else if seated_ids.len() < min_seats {
             return Some(format!(
@@ -1340,6 +1373,25 @@ impl ServerState {
         }
     }
 
+    fn broadcast_table_frame(&self, room_key: &str, table_id: &str, frame: protocol::FpBattleFrame) {
+        let Some(room) = self.rooms.get(room_key) else {
+            return;
+        };
+        let Some(table) = room.table(table_id) else {
+            return;
+        };
+        for m in &room.members {
+            if !m.online {
+                continue;
+            }
+            if table.seat_of(&m.device_id).is_some() || table.is_spectating(&m.device_id) {
+                if let Some(tx) = &m.tx {
+                    let _ = tx.send(ServerMsg::FirepowerFrame(frame.clone()));
+                }
+            }
+        }
+    }
+
     pub fn broadcast_room(&self, room_key: &str) {
         let Some(room) = self.rooms.get(room_key) else {
             return;
@@ -1471,6 +1523,66 @@ fn spawn_auto_beat(
         if let Some((next_seq, next_delay)) = next {
             drop(guard);
             spawn_auto_beat(arc, room_key, table_id, generation, next_seq, next_delay);
+        }
+    });
+}
+
+/// Spawn a dedicated real-time 20Hz authoritative tick loop for cartridges like Firepower Overload.
+/// Guarded by `(room_key, table_id, table.generation)` so resetting or ending a match stops it cleanly.
+fn schedule_realtime_loop(
+    state_arc: &SharedState,
+    state: &ServerState,
+    room_key: &str,
+    table_id: &str,
+) {
+    let info = state
+        .rooms
+        .get(room_key)
+        .and_then(|r| r.table(table_id))
+        .and_then(|t| {
+            let interval = t.engine.as_ref()?.realtime_tick_interval()?;
+            Some((t.generation, interval))
+        });
+    let Some((generation, interval)) = info else {
+        return;
+    };
+    let arc = Arc::clone(state_arc);
+    let room_key = room_key.to_string();
+    let table_id = table_id.to_string();
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(interval);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let dt_secs = interval.as_secs_f32();
+        loop {
+            ticker.tick().await;
+            let mut guard = arc.lock().await;
+            let tick_res = guard
+                .rooms
+                .get_mut(&room_key)
+                .and_then(|r| r.table_mut(&table_id))
+                .filter(|t| t.generation == generation)
+                .and_then(|t| t.engine.as_mut())
+                .map(|e| {
+                    let res = e.tick_realtime(dt_secs);
+                    let keep_going = e.realtime_tick_interval().is_some();
+                    (res, keep_going)
+                });
+
+            let Some(((need_snap, frame_opt, outcome_opt), keep_going)) = tick_res else {
+                break;
+            };
+            if let Some(outcome) = outcome_opt {
+                guard.apply_outcome(&room_key, &outcome);
+            }
+            if need_snap {
+                guard.broadcast_room(&room_key);
+            }
+            if let Some(frame) = frame_opt {
+                guard.broadcast_table_frame(&room_key, &table_id, frame);
+            }
+            if !keep_going {
+                break;
+            }
         }
     });
 }

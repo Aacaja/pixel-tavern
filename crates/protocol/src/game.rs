@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use crate::firepower::FpBattleFrame;
 use crate::model::{GameMode, GameView, PlayerStats};
 use crate::wire::GameAction;
 
@@ -90,4 +91,17 @@ pub trait GameEngine: Send + Sync {
     fn auto_advance_if_seq(&mut self, _expected_seq: u64) -> Option<ActionOutcome> {
         None
     }
+
+    /// Optional high-frequency real-time loop interval (e.g. 50ms / 20Hz for Firepower Overload).
+    fn realtime_tick_interval(&self) -> Option<Duration> {
+        None
+    }
+
+    /// Advance one real-time tick. Returns `(needs_full_room_snapshot, optional_lightweight_frame, optional_outcome)`.
+    fn tick_realtime(&mut self, _dt_secs: f32) -> (bool, Option<FpBattleFrame>, Option<ActionOutcome>) {
+        (false, None, None)
+    }
+
+    /// Lightweight continuous aim input for real-time shooters (no room snapshot broadcast).
+    fn handle_aim(&mut self, _actor_id: &str, _active: bool, _x: f32, _y: f32) {}
 }

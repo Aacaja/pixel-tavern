@@ -14,6 +14,7 @@ static INDEX_HTML: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         .replace("/* DOUDIZHU_CSS */", include_str!("../../../web/doudizhu.css"))
         .replace("/* DUEL_CSS */", include_str!("../../../web/duel.css"))
         .replace("/* HALL_CSS */", include_str!("../../../web/hall.css"))
+        .replace("/* FIREPOWER_CSS */", include_str!("../../../web/firepower.css"))
         .replace("/* VFX_JS */", include_str!("../../../web/vfx.js"))
         .replace("/* DOUDIZHU_JS */", include_str!("../../../web/doudizhu.js"))
         .replace("/* DUEL_ART */ null", include_str!("../../../web/duel-art.json"))

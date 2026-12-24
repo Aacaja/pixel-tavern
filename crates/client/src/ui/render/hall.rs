@@ -154,6 +154,9 @@ pub fn render_hall(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
                 draw_sticker_sprite(canvas, StickerKind::Fire, cx - 34, cy - 22, 3);
                 draw_sticker_sprite(canvas, StickerKind::Hurry, cx - 4, cy - 22, 3);
             }
+            GameMode::Firepower => {
+                draw_sticker_sprite(canvas, StickerKind::Fire, cx - 20, cy - 22, 3);
+            }
         }
 
         font.draw_clean(canvas, r.x + 12, r.y + 128, mode.display_name(), 16, pal::GOLD_HI);

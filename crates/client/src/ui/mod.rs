@@ -280,6 +280,7 @@ impl AppState {
                         .iter()
                         .any(|p| p.device_id == self.config.device_id && !p.locked)
             }
+            Some(GameView::Firepower(_)) => false,
             None => false,
         }
     }
@@ -608,6 +609,10 @@ impl AppState {
                         }
                     }
                 }
+            }
+            Some(GameView::Firepower(_)) => {
+                self.selected_cards.clear();
+                self.dz_selected.clear();
             }
             None => {
                 self.selected_cards.clear();

@@ -717,6 +717,7 @@ fn render_lobby(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
                 liars_deck::render_lobby(app, canvas, font);
             }
         }
+        GameMode::Firepower => liars_deck::render_lobby(app, canvas, font),
     }
 }
 
@@ -732,6 +733,19 @@ fn render_game(app: &mut AppState, canvas: &mut Canvas, font: &UiFont, atlas: &C
         }
         Some(GameView::Doudizhu(view)) => doudizhu::render_game(app, canvas, font, &snap, &view),
         Some(GameView::Duel(view)) => duel::render_game(app, canvas, font, &view, &snap),
+        Some(GameView::Firepower(view)) => {
+            render_floating_header(app, canvas, font, &view.banner_text, pal::GOLD, pal::GOLD_HI, true);
+            font.draw_centered(
+                canvas,
+                LOGICAL_W / 2,
+                LOGICAL_H / 2 - 12,
+                "《火力过载》60FPS 完整版请在网页/浏览器端游玩",
+                16,
+                true,
+                pal::GOLD_HI,
+                true,
+            );
+        }
         None => render_lobby(app, canvas, font),
     }
 }
@@ -931,6 +945,16 @@ fn render_rules_modal(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
                 ("5. 剑客与刺客", "剑客命中两次回 1 能，含重击。刺客能量上限 4，其余为 3。刺客重击遇防御总计造成 6 点伤害。"),
                 ("6. 骑士与时间旅者", "骑士格挡普攻回 1 能。时间旅者同招两次回 1 能，双方储能不计。被动可跨回合累计，溢出的能量不保留。"),
                 ("7. 观战与陪练", "最先入座的两人对决，其余人观战。单人房可与陪练交手。退出会结束本局，全房返回大厅。"),
+            ],
+        ),
+        GameMode::Firepower => (
+            vec![
+                ("1. 一炮位一准星", "1-4 人合作守卫 100 耐久城墙。默认全自动开火，战场按住左键接管整座炮台朝向准星射击，松手恢复自动。"),
+                ("2. 27 建筑邻接联动", "4→12 格卡组栏，节拍器、弹道计数器、脉冲钟、聚焦镜等装置与相邻建筑实时联动。"),
+            ],
+            vec![
+                ("3. 20 模块与油火水雷", "油+火触发爆燃连锁，水+雷触发导电弹跳；加工台可用零件和专材自由合成并免费换装。"),
+                ("4. 三幕 18 战", "12 普通 + 3 精英 + 3 首领（铆钉母车/风箱巨兽/双轨熔炉），支持单人AI补位与四人联机。"),
             ],
         ),
     };

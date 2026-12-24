@@ -1,5 +1,6 @@
 pub mod doudizhu;
 pub mod duel;
+pub mod firepower;
 pub mod liars_deck;
 
 use protocol::{EnginePlayer, GameEngine, GameMode, GunRule, RevolverMode};
@@ -26,5 +27,6 @@ pub fn create_engine(
         )),
         GameMode::Doudizhu => Box::new(doudizhu::DoudizhuEngine::new(participants)),
         GameMode::Duel => Box::new(duel::Duel::new(participants)),
+        GameMode::Firepower => Box::new(firepower::FirepowerEngine::new(participants)),
     }
 }
