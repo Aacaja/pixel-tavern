@@ -131,7 +131,8 @@ impl QueueApp {
             return;
         }
         if self.state.has_fast_animation() {
-            let next = Instant::now() + Duration::from_millis(33);
+            // Strict 60 FPS ceiling during active animations (0% CPU when idle/unfocused).
+            let next = Instant::now() + Duration::from_micros(16_667);
             self.next_anim_frame = Some(next);
             event_loop.set_control_flow(ControlFlow::WaitUntil(next));
         } else if let Some(wake) = self.state.next_idle_wakeup() {
@@ -184,6 +185,19 @@ impl ApplicationHandler<AppEvent> for QueueApp {
                 } => {
                     self.state.push_emote(device_id, emote);
                 }
+                ServerMsg::StickerBurst {
+                    device_id,
+                    name,
+                    sticker,
+                    ..
+                } => {
+                    self.state
+                        .push_sticker_burst(device_id, name, sticker, &self.sound);
+                }
+                ServerMsg::VfxBurst { kind, .. } => {
+                    self.state.push_vfx_burst(kind, &self.sound);
+                }
+                ServerMsg::HallSync { .. } | ServerMsg::HallActionBurst { .. } => return,
                 ServerMsg::Error { message } => {
                     self.state.push_toast(message);
                 }
@@ -267,6 +281,7 @@ impl ApplicationHandler<AppEvent> for QueueApp {
                                 InputField::Name => InputField::Room,
                                 InputField::Room => InputField::Server,
                                 InputField::Server => InputField::Name,
+                                InputField::HallChat => InputField::Name,
                             };
                         }
                         Key::Named(NamedKey::Enter) => {
@@ -283,12 +298,38 @@ impl ApplicationHandler<AppEvent> for QueueApp {
                     return;
                 }
 
+                // Hall / floating chat input handling
+                if self.state.is_text_input_active() {
+                    match &event.logical_key {
+                        Key::Named(NamedKey::Backspace) => self.state.backspace(),
+                        Key::Named(NamedKey::Enter) => {
+                            self.trigger_ui_action(UiAction::SendChat);
+                            return;
+                        }
+                        Key::Named(NamedKey::Escape) => {
+                            self.state.show_chat_modal = false;
+                            self.state.active_field = InputField::Name;
+                        }
+                        _ => {
+                            if let Some(txt) = &event.text {
+                                self.state.append_text(txt.as_str());
+                            }
+                        }
+                    }
+                    self.mark_dirty();
+                    return;
+                }
+
                 // Global modal shortcuts
                 match &event.logical_key {
                     Key::Named(NamedKey::Escape) => {
-                        if self.state.show_leaderboard || self.state.show_rules {
+                        if self.state.show_leaderboard
+                            || self.state.show_rules
+                            || self.state.show_chat_modal
+                        {
                             self.state.show_leaderboard = false;
                             self.state.show_rules = false;
+                            self.state.show_chat_modal = false;
                             self.mark_dirty();
                         }
                         return;
@@ -558,7 +599,56 @@ mod visual_tests {
                 LogEntry { seq: 2, kind: LogKind::System, text: "阿强 进入房间".into() },
                 LogEntry { seq: 3, kind: LogKind::System, text: "骗子酒馆 · 桌面共枪 / 6发弹仓".into() },
             ],
+            chat_log: vec![
+                protocol::ChatMessage {
+                    seq: 1,
+                    device_id: "dev-2".into(),
+                    name: "阿强".into(),
+                    avatar: 5,
+                    text: Some("排位还要等 5 分钟，来把斗地主！".into()),
+                    sticker: None,
+                    vfx: None,
+                    target_name: None,
+                },
+                protocol::ChatMessage {
+                    seq: 2,
+                    device_id: "dev-3".into(),
+                    name: "小白".into(),
+                    avatar: 1,
+                    text: None,
+                    sticker: Some(protocol::StickerKind::Laugh),
+                    vfx: None,
+                    target_name: None,
+                },
+                protocol::ChatMessage {
+                    seq: 3,
+                    device_id: "dev-me".into(),
+                    name: "老王".into(),
+                    avatar: 0,
+                    text: None,
+                    sticker: None,
+                    vfx: Some(protocol::VfxKind::Lightning),
+                    target_name: Some("阿强".into()),
+                },
+            ],
+            hall_actors: vec![],
+            tables: vec![],
+            my_table_id: None,
+            my_seat_idx: None,
         };
+
+        // 1b. Game Hall (Frontpage Lounge + Chat + Pixel Stickers + VFX!)
+        let mut hall_app = AppState::new(cfg.clone());
+        hall_app.net_status = crate::net::NetStatus::Connected;
+        hall_app.screen = Screen::Hall;
+        hall_app.hall_tray = crate::ui::HallTray::Stickers;
+        hall_app.snapshot = Some(base_lobby.clone());
+        hall_app.vfx.lightning(240.0, 260.0);
+        hall_app.vfx.confetti(420.0, 220.0);
+        render_frame(&mut hall_app, &mut canvas, &font, &atlas);
+        write_ppm_1x(&out_dir.join("00_game_hall.ppm"), &canvas);
+
+        app2.screen = Screen::Lobby;
         app2.snapshot = Some(base_lobby.clone());
         render_frame(&mut app2, &mut canvas, &font, &atlas);
         write_ppm_1x(&out_dir.join("02_lobby_liars.ppm"), &canvas);
@@ -566,6 +656,7 @@ mod visual_tests {
         // 3. Doudizhu Lobby & Active Game
         let mut dz_app = AppState::new(cfg.clone());
         dz_app.net_status = crate::net::NetStatus::Connected;
+        dz_app.screen = Screen::Lobby;
         let mut dz_snap = base_lobby.clone();
         dz_snap.game_mode = GameMode::Doudizhu;
         dz_app.snapshot = Some(dz_snap.clone());
@@ -681,6 +772,7 @@ mod visual_tests {
         // 4. Energy Duel Lobby, Blind Draft & Battle
         let mut duel_app = AppState::new(cfg.clone());
         duel_app.net_status = crate::net::NetStatus::Connected;
+        duel_app.screen = Screen::Lobby;
         let mut ds = base_lobby.clone();
         ds.game_mode = GameMode::Duel;
         duel_app.snapshot = Some(ds.clone());
@@ -765,6 +857,11 @@ mod visual_tests {
             leaderboard: sample_lb,
             notice: None,
             room_log: vec![],
+            chat_log: vec![],
+            hall_actors: vec![],
+            tables: vec![],
+            my_table_id: None,
+            my_seat_idx: None,
             game_view: Some(GameView::LiarsDeck(LiarsDeckView {
                 hand_number: 2,
                 deck_size: 20,

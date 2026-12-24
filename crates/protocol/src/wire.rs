@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::duel::{Hero, Move};
-use crate::model::{EmoteKind, GameMode, GunRule, RevolverMode, RoomSnapshot};
+use crate::model::{
+    EmoteKind, GameMode, GunRule, HallActionKind, HallActor, HallAnimKind, RevolverMode,
+    RoomSnapshot, StickerKind, VfxKind,
+};
 
 /// Actions specific to a game cartridge (extensible enum for future games).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -63,6 +66,57 @@ pub enum ClientMsg {
     Action(GameAction),
     /// Broadcast a lightweight pixel taunt bubble above your avatar.
     Emote(EmoteKind),
+    /// Send a chat message in the Game Hall / room tavern chat.
+    SendChat {
+        text: String,
+    },
+    /// Send a rich pixel sticker into tavern chat + trigger its signature VFX.
+    SendSticker(StickerKind),
+    /// Cast a room-synced procedural pixel VFX spell (optionally targeting another player).
+    CastVfx {
+        kind: VfxKind,
+        #[serde(default)]
+        target_device_id: Option<String>,
+    },
+    /// Lightweight real-time position/velocity/animation update in the walkable HD-2D Hall.
+    HallMove {
+        x: f32,
+        z: f32,
+        vx: f32,
+        vz: f32,
+        facing: u8,
+        #[serde(default)]
+        anim: HallAnimKind,
+        #[serde(default)]
+        station: Option<String>,
+    },
+    /// Broadcast a fun physical micro-action (dash burst, hop, wave, kick barrel, table slam, toast) in the Hall.
+    HallAction {
+        kind: HallActionKind,
+        x: f32,
+        z: f32,
+    },
+    /// Sit down at an independent game table / arcade machine (or spectate if already playing).
+    SitAtTable {
+        table_id: String,
+        #[serde(default)]
+        seat_idx: Option<u8>,
+    },
+    /// Stand up from the current game table (or stop spectating) and return to roaming the Hall.
+    LeaveTable,
+    /// Adjust table-specific rule options without affecting any other table.
+    ConfigureTable {
+        table_id: String,
+        revolver_mode: RevolverMode,
+        #[serde(default)]
+        gun_rule: GunRule,
+    },
+    /// Start a match ONLY for the specified table (auto-seats clicker if an open seat exists).
+    StartTable {
+        table_id: String,
+        #[serde(default)]
+        practice: bool,
+    },
     /// Keepalive ping.
     Ping,
 }
@@ -77,6 +131,32 @@ pub enum ServerMsg {
         device_id: String,
         name: String,
         emote: EmoteKind,
+    },
+    /// Transient rich pixel sticker burst + paired VFX across the room.
+    StickerBurst {
+        device_id: String,
+        name: String,
+        avatar: u8,
+        sticker: StickerKind,
+    },
+    /// Transient procedural pixel VFX spell broadcast across the room.
+    VfxBurst {
+        from_id: String,
+        from_name: String,
+        target_id: Option<String>,
+        kind: VfxKind,
+    },
+    /// Lightweight spatial state sync of all walking actors in the HD-2D Hall.
+    HallSync {
+        actors: Vec<HallActor>,
+    },
+    /// Transient physical micro-action burst in the HD-2D Hall.
+    HallActionBurst {
+        device_id: String,
+        name: String,
+        kind: HallActionKind,
+        x: f32,
+        z: f32,
     },
     /// Error toast for invalid action.
     Error {

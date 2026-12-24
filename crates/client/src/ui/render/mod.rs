@@ -1,5 +1,6 @@
 mod doudizhu;
 mod duel;
+mod hall;
 mod liars_deck;
 
 use protocol::{AVATAR_COUNT, CardRank, GameMode, GameView, LogEntry, LogKind};
@@ -37,17 +38,20 @@ pub fn render_frame(
 
     match app.screen {
         Screen::Onboarding => render_title_profile(app, canvas, font, atlas),
+        Screen::Hall => hall::render_hall(app, canvas, font),
         Screen::Lobby => render_lobby(app, canvas, font),
         Screen::Game => render_game(app, canvas, font, atlas),
     }
 
-    if app.show_rules || app.show_leaderboard {
+    if app.show_rules || app.show_leaderboard || app.show_chat_modal {
         app.hitboxes.clear();
     }
     if app.show_rules {
         render_rules_modal(app, canvas, font);
     } else if app.show_leaderboard {
         render_leaderboard_modal(app, canvas, font);
+    } else if app.show_chat_modal && app.screen != Screen::Hall {
+        hall::render_chat_modal(app, canvas, font);
     }
 
     // Stepped pixel shockwaves
@@ -69,6 +73,9 @@ pub fn render_frame(
             alpha,
         );
     }
+
+    // Procedural PixelFX layer (lightning, slashes, magic circles, coins, popups, pixel wipe)
+    app.vfx.render(canvas, font);
 
     // Cinema crimson flash on lethal gunshot / bomb
     if app.red_flash > 0.0 {
@@ -406,6 +413,47 @@ pub(super) fn render_floating_header(
             BtnStyle::PixelGlass,
             false,
             UiAction::OpenProfileEdit,
+        );
+    }
+
+    if app.screen != Screen::Hall && app.screen != Screen::Onboarding {
+        rx -= 7;
+        let chat_w = 56;
+        rx -= chat_w;
+        let chat_label = if app.unread_chat > 0 { "聊天*" } else { "聊天" };
+        push_btn(
+            app,
+            canvas,
+            font,
+            Rect::new(rx, 13, chat_w, 32),
+            None,
+            chat_label,
+            12,
+            if app.show_chat_modal || app.unread_chat > 0 {
+                BtnStyle::GoldActive
+            } else {
+                BtnStyle::PixelGlass
+            },
+            false,
+            UiAction::ToggleChatModal,
+        );
+    }
+
+    if app.screen == Screen::Lobby {
+        rx -= 7;
+        let hall_w = 56;
+        rx -= hall_w;
+        push_btn(
+            app,
+            canvas,
+            font,
+            Rect::new(rx, 13, hall_w, 32),
+            None,
+            "←大厅",
+            12,
+            BtnStyle::PixelGlass,
+            false,
+            UiAction::BackToHall,
         );
     }
 }

@@ -1,5 +1,5 @@
-const CACHE_NAME = 'queue-pixel-v5';
-const ASSETS = ['/', '/manifest.webmanifest', '/icon.svg', '/font/unifont16.woff2', '/font/fusion12.woff2'];
+const CACHE_NAME = 'queue-pixel-v9';
+const ASSETS = ['/', '/hd2d-hall.js', '/manifest.webmanifest', '/icon.svg', '/font/unifont16.woff2', '/font/fusion12.woff2'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));

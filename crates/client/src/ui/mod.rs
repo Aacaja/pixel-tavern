@@ -2,23 +2,26 @@ pub mod canvas;
 pub mod font;
 pub mod render;
 pub mod sprites;
+pub mod vfx;
 
 use std::time::{Duration, Instant};
 
 use protocol::{
     combo_beats, gen_candidates, AVATAR_COUNT, ClientMsg, DoudizhuEventKind, DoudizhuStage,
     EmoteKind, GameAction, GameMode, GameView, GunRule, LiarsEventKind, LiarsStage, RevolverMode,
-    RoomPhase, RoomSnapshot,
+    RoomPhase, RoomSnapshot, StickerKind, VfxKind,
 };
 
 use crate::audio::{Sfx, SoundBank};
 use crate::config::LocalConfig;
 use crate::net::NetStatus;
 use crate::ui::canvas::{pal, Rect};
+use crate::ui::vfx::VfxEngine;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
     Onboarding,
+    Hall,
     Lobby,
     Game,
 }
@@ -28,6 +31,14 @@ pub enum InputField {
     Name,
     Server,
     Room,
+    HallChat,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HallTray {
+    None,
+    Stickers,
+    Vfx,
 }
 
 #[derive(Debug, Clone)]
@@ -40,6 +51,15 @@ pub enum UiAction {
     ToggleRules,
     ScrollLog(i32),
     ToggleMute,
+    // Game Hall, Chat, Stickers & VFX
+    EnterGameRoom(GameMode),
+    BackToHall,
+    ToggleChatModal,
+    SetHallTray(HallTray),
+    SendChat,
+    SendSticker(StickerKind),
+    CastVfx(VfxKind),
+    PokeHallSeat(String, i32, i32),
     // Unified cartridge & lobby controls
     SetGameMode(GameMode),
     SetRevolverMode(RevolverMode),
@@ -104,6 +124,12 @@ pub struct AppState {
     pub snapshot: Option<RoomSnapshot>,
     pub show_leaderboard: bool,
     pub show_rules: bool,
+    pub show_chat_modal: bool,
+    pub unread_chat: usize,
+    pub last_chat_seq: u64,
+    pub hall_tray: HallTray,
+    pub hall_target: Option<String>,
+    pub draft_chat: String,
     pub log_scroll: usize,
     pub exit_duel_until: Option<(u32, Instant)>,
 
@@ -151,6 +177,7 @@ pub struct AppState {
     pub dry_spark: f32,
     pub particles: Vec<Particle>,
     pub shockwaves: Vec<Shockwave>,
+    pub vfx: VfxEngine,
     pub emotes: Vec<FloatingEmote>,
     pub toast: Option<(String, Instant)>,
     pub rng_state: u32,
@@ -159,7 +186,7 @@ pub struct AppState {
 impl AppState {
     pub fn new(config: LocalConfig) -> Self {
         let screen = if config.configured && !config.name.trim().is_empty() {
-            Screen::Lobby
+            Screen::Hall
         } else {
             Screen::Onboarding
         };
@@ -175,6 +202,12 @@ impl AppState {
             snapshot: None,
             show_leaderboard: false,
             show_rules: false,
+            show_chat_modal: false,
+            unread_chat: 0,
+            last_chat_seq: 0,
+            hall_tray: HallTray::None,
+            hall_target: None,
+            draft_chat: String::new(),
             log_scroll: 0,
             exit_duel_until: None,
             active_field: InputField::Name,
@@ -212,6 +245,7 @@ impl AppState {
             dry_spark: 0.0,
             particles: Vec::new(),
             shockwaves: Vec::new(),
+            vfx: VfxEngine::new(),
             emotes: Vec::new(),
             toast: None,
             rng_state: 0x1234_5678,
@@ -271,12 +305,79 @@ impl AppState {
         });
     }
 
+    pub fn push_sticker_burst(
+        &mut self,
+        device_id: String,
+        name: String,
+        sticker: StickerKind,
+        sound: &SoundBank,
+    ) {
+        self.emotes.retain(|e| e.device_id != device_id);
+        self.emotes.push(FloatingEmote {
+            device_id,
+            text: sticker.label().to_string(),
+            expires_at: Instant::now() + Duration::from_millis(3200),
+        });
+        self.vfx.cast(sticker.paired_vfx(), 320.0, 260.0);
+        self.vfx
+            .float_text(320.0, 220.0, sticker.label(), pal::GOLD_HI);
+        sound.play(Sfx::Play);
+        if self.screen != Screen::Hall && !self.show_chat_modal {
+            self.push_toast(format!("{name} 发送表情「{}」", sticker.label()));
+        }
+    }
+
+    pub fn push_vfx_burst(&mut self, kind: VfxKind, sound: &SoundBank) {
+        self.vfx.cast(kind, 320.0, 270.0);
+        self.vfx.float_text(320.0, 224.0, kind.label(), 0xD8A8FF);
+        match kind {
+            VfxKind::PixelNuke | VfxKind::Lightning => {
+                self.shake_time = 0.32;
+                self.shake_amp = 8.0;
+                sound.play(Sfx::Bang);
+            }
+            VfxKind::SwordSlash | VfxKind::FireBurst => sound.play(Sfx::Challenge),
+            _ => sound.play(Sfx::Victory),
+        }
+    }
+
     pub fn apply_snapshot(&mut self, snap: RoomSnapshot, sound: &SoundBank) {
+        if let Some(last) = snap.chat_log.last() {
+            if last.seq > self.last_chat_seq {
+                if let Some(txt) = &last.text {
+                    self.emotes.retain(|e| e.device_id != last.device_id);
+                    self.emotes.push(FloatingEmote {
+                        device_id: last.device_id.clone(),
+                        text: txt.clone(),
+                        expires_at: Instant::now() + Duration::from_millis(3200),
+                    });
+                }
+                if self.screen != Screen::Hall
+                    && !self.show_chat_modal
+                    && last.device_id != self.config.device_id
+                {
+                    self.unread_chat = self.unread_chat.saturating_add(1);
+                }
+                if self.screen == Screen::Hall || self.show_chat_modal {
+                    self.unread_chat = 0;
+                }
+                self.last_chat_seq = last.seq;
+            }
+        }
+
         if self.screen != Screen::Onboarding {
-            self.screen = match snap.phase {
-                RoomPhase::Lobby => Screen::Lobby,
-                RoomPhase::InGame => Screen::Game,
-            };
+            match snap.phase {
+                RoomPhase::InGame => {
+                    if self.screen != Screen::Hall {
+                        self.screen = Screen::Game;
+                    }
+                }
+                RoomPhase::Lobby => {
+                    if self.screen == Screen::Game {
+                        self.screen = Screen::Lobby;
+                    }
+                }
+            }
         }
 
         match &snap.game_view {
@@ -316,6 +417,8 @@ impl AppState {
                                 self.reveal_t = 0.0;
                                 self.shake_time = 0.28;
                                 self.shake_amp = 5.0;
+                                self.vfx.lightning(356.0, 240.0);
+                                self.vfx.float_text(356.0, 196.0, "质疑翻牌!", 0x8EF0FF);
                                 self.shockwaves.push(Shockwave {
                                     cx: 356.0,
                                     cy: 256.0,
@@ -339,6 +442,8 @@ impl AppState {
                                 self.shake_time = 0.16;
                                 self.shake_amp = 3.5;
                                 self.spawn_smoke(352.0, 232.0);
+                                self.vfx.shield_ring(352.0, 232.0);
+                                self.vfx.float_text(352.0, 188.0, "空枪逃生!", pal::JADE_HI);
                                 self.shockwaves.push(Shockwave {
                                     cx: 352.0,
                                     cy: 232.0,
@@ -357,6 +462,8 @@ impl AppState {
                                 self.shake_amp = 13.0;
                                 self.red_flash = 0.85;
                                 self.spawn_explosion(352.0, 224.0);
+                                self.vfx.pixel_nuke(352.0, 228.0);
+                                self.vfx.float_text(352.0, 182.0, "BANG!!", pal::CRIMSON_HI);
                                 self.shockwaves.push(Shockwave {
                                     cx: 352.0,
                                     cy: 232.0,
@@ -371,6 +478,8 @@ impl AppState {
                                 self.shake_amp = 6.5;
                                 self.red_flash = 0.45;
                                 self.spawn_confetti(356.0, 236.0);
+                                self.vfx.magic_circle(356.0, 240.0, pal::GOLD_HI);
+                                self.vfx.coin_rain(356.0, 210.0);
                             }
                         }
                     }
@@ -395,9 +504,11 @@ impl AppState {
                             }
                             DoudizhuEventKind::Landlord => {
                                 sound.play(Sfx::Challenge);
+                                self.vfx.magic_circle(480.0, 232.0, pal::GOLD_HI);
+                                self.vfx.float_text(480.0, 186.0, "地主诞生!", pal::GOLD_HI);
                                 self.shockwaves.push(Shockwave {
-                                    cx: 352.0,
-                                    cy: 248.0,
+                                    cx: 480.0,
+                                    cy: 232.0,
                                     radius: 20.0,
                                     max_radius: 120.0,
                                     color: pal::GOLD_HI,
@@ -413,10 +524,17 @@ impl AppState {
                                 self.shake_time = 0.42;
                                 self.shake_amp = 10.0;
                                 self.red_flash = 0.65;
-                                self.spawn_explosion(352.0, 240.0);
+                                self.spawn_explosion(480.0, 236.0);
+                                if ev == DoudizhuEventKind::Rocket {
+                                    self.vfx.lightning(480.0, 236.0);
+                                    self.vfx.float_text(480.0, 180.0, "王炸 ×2!!", pal::GOLD_HI);
+                                } else {
+                                    self.vfx.float_text(480.0, 180.0, "炸弹 ×2!", 0xFF9248);
+                                }
+                                self.vfx.pixel_nuke(480.0, 236.0);
                                 self.shockwaves.push(Shockwave {
-                                    cx: 352.0,
-                                    cy: 240.0,
+                                    cx: 480.0,
+                                    cy: 236.0,
                                     radius: 22.0,
                                     max_radius: 170.0,
                                     color: if ev == DoudizhuEventKind::Rocket {
@@ -427,12 +545,14 @@ impl AppState {
                                 });
                             }
                             DoudizhuEventKind::Redeal => {
-                                self.push_toast("无人叫分，重新发牌");
+                                self.push_toast("无人叫地主，重新发牌");
                                 sound.play(Sfx::Deal);
                             }
                             DoudizhuEventKind::MatchWon => {
                                 sound.play(Sfx::Victory);
-                                self.spawn_confetti(352.0, 236.0);
+                                self.spawn_confetti(480.0, 236.0);
+                                self.vfx.coin_rain(480.0, 220.0);
+                                self.vfx.magic_circle(480.0, 236.0, pal::GOLD_HI);
                             }
                         }
                     }
@@ -454,9 +574,37 @@ impl AppState {
                         } else {
                             Sfx::Play
                         });
-                        if v.last.as_ref().is_some_and(|a| a.damage != [0, 0]) {
-                            self.shake_time = 0.16;
-                            self.shake_amp = 4.0;
+                        if let Some(cl) = &v.last {
+                            for i in 0..2 {
+                                let sx = if i == 0 { 220.0 } else { 490.0 };
+                                let tx = if i == 0 { 490.0 } else { 220.0 };
+                                match cl.moves[i] {
+                                    protocol::Move::Charge => self.vfx.charge_aura(sx, 270.0),
+                                    protocol::Move::Guard => self.vfx.shield_ring(sx, 270.0),
+                                    protocol::Move::Strike => self.vfx.sword_slash(tx, 270.0, false),
+                                    protocol::Move::Heavy => {
+                                        self.vfx.sword_slash(tx, 270.0, true);
+                                        self.vfx.fire_burst(tx, 270.0, 1.0);
+                                    }
+                                }
+                                let hit = cl.damage[1 - i];
+                                if hit > 0 {
+                                    self.vfx.float_text(
+                                        sx,
+                                        215.0,
+                                        format!("-{hit}!"),
+                                        if hit >= 4 { pal::CRIMSON_HI } else { pal::GOLD_HI },
+                                    );
+                                }
+                            }
+                            if cl.damage != [0, 0] {
+                                self.shake_time = 0.20;
+                                self.shake_amp = 5.5;
+                            }
+                        }
+                        if v.result.is_some() {
+                            self.vfx.magic_circle(355.0, 260.0, pal::GOLD_HI);
+                            self.vfx.confetti(355.0, 230.0);
                         }
                     }
                 }
@@ -515,6 +663,7 @@ impl AppState {
             || self.revolver_spin_vel > 0.12
             || !self.particles.is_empty()
             || !self.shockwaves.is_empty()
+            || self.vfx.is_active()
             || self.cards_animating()
             || self.snapshot.as_ref().is_some_and(|s| {
                 matches!(
@@ -618,6 +767,7 @@ impl AppState {
             p.life -= dt;
         }
         self.particles.retain(|p| p.life > 0.0);
+        self.vfx.step(dt);
         self.emotes.retain(|e| e.expires_at > now);
         if let Some((_, exp)) = &self.toast {
             if *exp <= now {
@@ -631,17 +781,25 @@ impl AppState {
             InputField::Name => &mut self.draft_name,
             InputField::Server => &mut self.draft_server,
             InputField::Room => &mut self.draft_room,
+            InputField::HallChat => &mut self.draft_chat,
         }
     }
 
+    pub fn is_text_input_active(&self) -> bool {
+        self.screen == Screen::Onboarding
+            || ((self.screen == Screen::Hall || self.show_chat_modal)
+                && self.active_field == InputField::HallChat)
+    }
+
     pub fn append_text(&mut self, text: &str) {
-        if self.screen != Screen::Onboarding {
+        if !self.is_text_input_active() {
             return;
         }
         let max_len = match self.active_field {
             InputField::Name => 12,
             InputField::Server => 48,
             InputField::Room => 20,
+            InputField::HallChat => 80,
         };
         let field = self.active_input_mut();
         for ch in text.chars() {
@@ -655,7 +813,7 @@ impl AppState {
     }
 
     pub fn backspace(&mut self) {
-        if self.screen != Screen::Onboarding {
+        if !self.is_text_input_active() {
             return;
         }
         self.active_input_mut().pop();
@@ -725,8 +883,9 @@ impl AppState {
 
                 self.screen = match self.snapshot.as_ref().map(|s| s.phase) {
                     Some(RoomPhase::InGame) if !reconnect => Screen::Game,
-                    _ => Screen::Lobby,
+                    _ => Screen::Hall,
                 };
+                self.vfx.trigger_wipe();
                 sound.play(Sfx::Deal);
 
                 if reconnect {
@@ -775,6 +934,97 @@ impl AppState {
                 self.config.muted = !self.config.muted;
                 self.config.save();
                 Some(ClientActionRequest::SyncMute(self.config.muted))
+            }
+            UiAction::EnterGameRoom(mode) => {
+                self.show_chat_modal = false;
+                self.vfx.trigger_wipe();
+                sound.play(Sfx::Play);
+                let in_game = self
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|s| s.game_view.is_some());
+                if in_game {
+                    self.screen = Screen::Game;
+                    None
+                } else {
+                    self.screen = Screen::Lobby;
+                    let cur_mode = self.snapshot.as_ref().map(|s| s.game_mode);
+                    if cur_mode != Some(mode) {
+                        Some(ClientActionRequest::Send(ClientMsg::ConfigureLobby {
+                            game_mode: mode,
+                            revolver_mode: cur_rev,
+                            gun_rule: cur_gun,
+                        }))
+                    } else {
+                        None
+                    }
+                }
+            }
+            UiAction::BackToHall => {
+                self.show_chat_modal = false;
+                self.unread_chat = 0;
+                self.vfx.trigger_wipe();
+                self.screen = Screen::Hall;
+                sound.play(Sfx::Select);
+                None
+            }
+            UiAction::ToggleChatModal => {
+                self.show_chat_modal = !self.show_chat_modal;
+                if self.show_chat_modal {
+                    self.show_rules = false;
+                    self.show_leaderboard = false;
+                    self.unread_chat = 0;
+                    self.active_field = InputField::HallChat;
+                }
+                sound.play(Sfx::Select);
+                None
+            }
+            UiAction::SetHallTray(tray) => {
+                self.hall_tray = if self.hall_tray == tray {
+                    HallTray::None
+                } else {
+                    tray
+                };
+                sound.play(Sfx::Select);
+                None
+            }
+            UiAction::SendChat => {
+                let text = self.draft_chat.trim().to_string();
+                self.draft_chat.clear();
+                self.ime_preedit.clear();
+                if text.is_empty() {
+                    return None;
+                }
+                sound.play(Sfx::Select);
+                Some(ClientActionRequest::Send(ClientMsg::SendChat { text }))
+            }
+            UiAction::SendSticker(st) => {
+                self.hall_tray = HallTray::None;
+                sound.play(Sfx::Play);
+                Some(ClientActionRequest::Send(ClientMsg::SendSticker(st)))
+            }
+            UiAction::CastVfx(kind) => {
+                sound.play(Sfx::Challenge);
+                Some(ClientActionRequest::Send(ClientMsg::CastVfx {
+                    kind,
+                    target_device_id: self.hall_target.clone(),
+                }))
+            }
+            UiAction::PokeHallSeat(target_id, sx, sy) => {
+                self.hall_target = if self.hall_target.as_deref() == Some(target_id.as_str()) {
+                    None
+                } else {
+                    Some(target_id.clone())
+                };
+                let idx = (self.next_rand() * VfxKind::ALL.len() as f32) as usize
+                    % VfxKind::ALL.len();
+                let kind = VfxKind::ALL[idx];
+                self.vfx.cast(kind, sx as f32, sy as f32);
+                sound.play(Sfx::Challenge);
+                Some(ClientActionRequest::Send(ClientMsg::CastVfx {
+                    kind,
+                    target_device_id: Some(target_id),
+                }))
             }
             UiAction::SetGameMode(mode) => {
                 sound.play(Sfx::Select);
@@ -973,6 +1223,7 @@ impl AppState {
             .rev()
             .find(|h| h.rect.contains(x, y))
             .map(|h| h.action.clone())?;
+        self.vfx.click_spark(x as f32, y as f32);
         self.handle_ui_action(found, sound)
     }
 
