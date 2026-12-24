@@ -126,7 +126,18 @@ pub fn render_hall(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
         let cy = st.y + 62;
         match mode {
             GameMode::LiarsDeck => {
-                draw_pixel_revolver(canvas, cx, cy, 34, 6, 1, app.ambient_phase as f32 * 0.25, 0.0);
+                draw_pixel_revolver(
+                    canvas,
+                    cx,
+                    cy,
+                    34,
+                    6,
+                    1,
+                    app.ambient_phase as f32 * 0.25,
+                    0.0,
+                    0.0,
+                    0.0,
+                );
             }
             GameMode::Doudizhu => {
                 // Mini pixel double-joker cards
@@ -212,7 +223,15 @@ pub fn render_hall(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
                 pal::RIM
             };
             canvas.draw_pixel_panel(sr, 0x15111B, bcol, if is_tgt { Some(pal::JADE_HI) } else { None });
-            draw_avatar_medallion(canvas, s.avatar, sr.x + 8, sr.y + 14, 44, true, is_me);
+            draw_avatar_medallion(
+                canvas,
+                sr.x + 30,
+                sr.y + 36,
+                44,
+                s.avatar,
+                if is_me { Some(pal::GOLD) } else { None },
+                false,
+            );
             let nm = truncate_chars(&s.name, 6);
             font.draw_clean(canvas, sr.x + 58, sr.y + 18, &nm, 12, if is_me { pal::GOLD_HI } else { pal::TEXT });
             let tt = truncate_chars(&s.title, 5);
@@ -347,7 +366,15 @@ fn render_chat_dock(
                 break;
             }
             let is_me = m.device_id == app.config.device_id;
-            draw_avatar_medallion(canvas, m.avatar, feed_r.x + 6, cursor_y + 2, 24, true, is_me);
+            draw_avatar_medallion(
+                canvas,
+                feed_r.x + 18,
+                cursor_y + 14,
+                24,
+                m.avatar,
+                if is_me { Some(pal::GOLD) } else { None },
+                false,
+            );
             let sender_col = if is_me { pal::GOLD_HI } else { pal::TEXT_DIM };
             font.draw_clean(canvas, feed_r.x + 36, cursor_y, &truncate_chars(&m.name, 10), 12, sender_col);
 

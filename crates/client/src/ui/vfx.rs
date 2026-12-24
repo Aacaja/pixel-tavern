@@ -171,9 +171,11 @@ impl VfxEngine {
             let spd = (40.0 + self.next_f32() * 145.0) * scale;
             let sz = if self.next_f32() < 0.45 { 8 } else { 5 };
             let ml = 0.35 + self.next_f32() * 0.42;
+            let px = x + (self.next_f32() - 0.5) * 24.0;
+            let py = y + (self.next_f32() - 0.5) * 18.0;
             self.push_part(VfxParticle {
-                x: x + (self.next_f32() - 0.5) * 24.0,
-                y: y + (self.next_f32() - 0.5) * 18.0,
+                x: px,
+                y: py,
                 vx: ang.cos() * spd,
                 vy: ang.sin() * spd - 70.0 * scale,
                 g: -115.0,
