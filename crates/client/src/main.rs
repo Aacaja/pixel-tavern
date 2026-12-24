@@ -95,7 +95,7 @@ fn main() -> wry::Result<()> {
         .expect("failed to create Queue window");
 
     let mut web_context = WebContext::new(Some(data_dir));
-    let _webview = WebViewBuilder::new_with_web_context(&mut web_context)
+    let _webview = WebViewBuilder::with_web_context(&mut web_context)
         .with_url(&url)
         .with_background_color((11, 9, 13, 255))
         .with_autoplay(true)
