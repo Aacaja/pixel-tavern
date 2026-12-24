@@ -73,7 +73,7 @@ pub fn render_hall(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
         (
             GameMode::Duel,
             "1V1",
-            "盲选英雄对决 · 单人可打Bot",
+            "盲选英雄对决 · 支持人机陪练",
             0xC592FF,
             0x241933,
         ),
@@ -129,8 +129,8 @@ pub fn render_hall(app: &mut AppState, canvas: &mut Canvas, font: &UiFont) {
                 draw_pixel_revolver(
                     canvas,
                     cx,
-                    cy,
-                    34,
+                    cy + 2,
+                    22,
                     6,
                     1,
                     app.ambient_phase as f32 * 0.25,
