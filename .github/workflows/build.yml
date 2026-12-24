@@ -57,6 +57,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
+          name: queue-windows-x64
           path: release-assets
 
       - name: Create versioned GitHub Release
@@ -71,17 +72,17 @@ jobs:
           - ${COMMIT_SUBJECT}
 
           ### 下载说明
-          - **Windows 客户端**：直接下载附件 \`Queue.exe\` 双击运行（已内置服务端地址）。
+          - **Windows 客户端**：直接下载附件 \`Queue.exe\` 双击运行（原生 WebView2 硬件加速壳，内置服务端地址，直通 3D HD-2D 大厅与全部 4 款游戏）。
           - **网页端 / 手机端**：直接浏览器访问服务端地址，畅玩 HD-2D 多桌互动游戏大厅及全部 4 款联机游戏（骗子酒馆 / 欢乐斗地主 / 蓄能对决 / 火力过载 v0.13）。
           EOF
 
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "${TAG}" \
-              release-assets/queue-windows-x64/Queue.exe \
+              release-assets/Queue.exe \
               --clobber --repo "${GITHUB_REPOSITORY}"
           else
             gh release create "${TAG}" \
-              release-assets/queue-windows-x64/Queue.exe \
+              release-assets/Queue.exe \
               --target "${GITHUB_SHA}" \
               --title "Queue ${TAG} (${SHORT_SHA})" \
               --notes-file release-notes.md \
