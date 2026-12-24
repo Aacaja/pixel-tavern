@@ -1572,7 +1572,7 @@
     <div id="hd2d-persistent-host">
       <div id="hd2d-world-mount"></div>
       <div class="hd2d-controls-bar">
-        <div class="hd2d-hint-pill">WASD / 摇杆 / 点击地板行走 · Space 冲刺 · J 跳跃 · E 走近桌子开局 · Enter 聊天吹牛</div>
+        <div class="hd2d-hint-pill">WASD / 摇杆 / 点击地板行走 · Space 冲刺 · J 跳跃 · E 走近桌子入座 · Enter 聊天吹牛</div>
         <div class="hd2d-quick-actions">
           <button class="hd2d-mini-btn" id="btn-hd2d-toggle-mode" title="切换卡片视图">卡片视图</button>
         </div>
@@ -2956,11 +2956,15 @@ function applySnapshot(snap) {
   State.snapshot = snap;
   hallOnSnapshotChat(snap);
 
-  if (State.configured) {
+  if (State.configured && State.screen !== 'onboarding') {
     if (snap.game_view) {
-      if (State.screen !== 'hall') State.screen = 'game';
-    } else if (State.screen === 'game') {
-      State.screen = 'lobby';
+      if (State.screen !== 'game') {
+        State.screen = 'game';
+        Sound.cardPlay();
+      }
+    } else if (State.screen === 'game' || State.screen === 'lobby') {
+      // Seamless return straight into the HD-2D Hall (still seated at the table!)
+      State.screen = 'hall';
     }
   }
 
@@ -4023,32 +4027,59 @@ document.getElementById('app-shell').addEventListener('click', (e) => {
     }
 
     case 'enter-game-room': {
-      const targetMode = val;
-      const snap = State.snapshot;
-      Sound.cardPlay();
-      PixelVFX.pixelWipe(() => {
-        HallState.showChatModal = false;
-        if (snap && snap.game_view) {
-          State.screen = 'game';
-        } else {
-          State.screen = 'lobby';
-          if (!snap || snap.game_mode !== targetMode) {
-            sendMsg({
-              ConfigureLobby: {
-                game_mode: targetMode,
-                revolver_mode: (snap && snap.revolver_mode) || 'Classic6',
-                gun_rule: (snap && snap.gun_rule) || 'SharedTable',
-              }
-            });
-          }
-        }
-        render();
-      });
+      sitAtHallTable(tableIdForGameMode(val));
       break;
     }
 
+    case 'table-sit':
+      sitAtHallTable(val, null);
+      break;
+
+    case 'table-sit-slot': {
+      const [tid, slotStr] = (val || '').split(':');
+      sitAtHallTable(tid, parseInt(slotStr, 10));
+      break;
+    }
+
+    case 'table-leave':
+      leaveHallTable();
+      break;
+
+    case 'table-gun-rule': {
+      const t = getMyWaitingTable(State.snapshot);
+      if (t) configureHallTable(t.table_id, t.revolver_mode || 'Classic6', val);
+      break;
+    }
+
+    case 'table-rev-mode': {
+      const t = getMyWaitingTable(State.snapshot);
+      if (t) configureHallTable(t.table_id, val, t.gun_rule || 'SharedTable');
+      break;
+    }
+
+    case 'table-start':
+      startHallTable(val, false);
+      break;
+
+    case 'table-practice':
+      startHallTable(val, true);
+      break;
+
+    case 'table-emote':
+      window.QueueHD2D?.triggerTableAction(val);
+      break;
+
+    case 'table-open-chat':
+      Sound.click();
+      openLolChat('stickers');
+      break;
+
     case 'back-to-hall':
       Sound.click();
+      if (State.snapshot && State.snapshot.game_view && State.snapshot.my_seat_idx == null) {
+        // Spectator leaves watching this table cleanly without affecting active players
+        sendMsg('LeaveTable');
+      }
       PixelVFX.pixelWipe(() => {
         HallState.unreadCount = 0;
         HallState.showChatModal = false;
@@ -4403,6 +4434,8 @@ document.addEventListener('keydown', (e) => {
     if (State.showRules || State.showLeaderboard || HallState.showChatModal || HallState.lolOpen) {
       State.showRules = false; State.showLeaderboard = false; HallState.showChatModal = false;
       if (HallState.lolOpen) closeLolChat(); else render();
+    } else if (State.screen === 'hall' && getMyWaitingTable(State.snapshot)) {
+      leaveHallTable();
     }
     return;
   }
@@ -4524,8 +4557,9 @@ function loadDemo(mode) {
   State.showLeaderboard = false;
   State.emotes = [{ device_id: 'dev-b', text: '在演!', until: Date.now() + 999999 }];
 
-  if (mode === 'hall' || mode === 'hall-lb') {
-    State.snapshot = makeMockHallSnapshot();
+  if (mode === 'hall' || mode === 'hall-lb' || mode === 'hall-seated') {
+    const seatedTid = mode === 'hall-seated' ? 'liars' : null;
+    State.snapshot = makeMockHallSnapshot(seatedTid);
     State.snapshot.leaderboard = makeMockSnapshot('Playing').leaderboard;
     State.screen = 'hall';
     HallState.lolFeedVisible = true;
@@ -4534,11 +4568,16 @@ function loadDemo(mode) {
     render();
     setTimeout(() => {
       if (!HallState.useCardFallback && window.QueueHD2D) {
-        window.QueueHD2D.onChatBubble('dev-b', '来把左轮赌桌？', null);
-        window.QueueHD2D.onStickerBurst({ device_id: 'dev-c', sticker: 'Laugh', vfxKind: 'Confetti', label: '笑死' });
-        window.QueueHD2D.onVfxBurst({ from_id: State.deviceId, target_id: 'dev-b', kind: 'Lightning' });
+        if (mode === 'hall-seated') {
+          window.QueueHD2D.onChatBubble('dev-b', '我都坐好了，点开局！', null);
+          window.QueueHD2D.triggerTableAction('Toast');
+        } else {
+          window.QueueHD2D.onChatBubble('dev-b', '来把左轮赌桌？', null);
+          window.QueueHD2D.onStickerBurst({ device_id: 'dev-c', sticker: 'Laugh', vfxKind: 'Confetti', label: '笑死' });
+          window.QueueHD2D.onVfxBurst({ from_id: State.deviceId, target_id: 'dev-b', kind: 'Lightning' });
+        }
       }
-    }, 240);
+    }, 260);
   } else if (mode === 'profile') {
     State.screen = 'onboarding';
     render();

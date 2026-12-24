@@ -26,6 +26,37 @@ export interface HallActorData {
   station?: string | null;
 }
 
+export interface TableSeatData {
+  seat_idx: number;
+  device_id: string;
+  name: string;
+  avatar: number;
+  title: string;
+  online: boolean;
+}
+
+export interface TableSummaryData {
+  table_id: string;
+  game_mode: string;
+  phase: string;
+  max_seats: number;
+  min_players: number;
+  revolver_mode: string;
+  gun_rule: string;
+  seats: TableSeatData[];
+  spectators: string[];
+}
+
+export type HallActionType =
+  | 'Dash'
+  | 'Hop'
+  | 'Wave'
+  | 'KickProp'
+  | 'TableSlam'
+  | 'Toast'
+  | 'SitDown'
+  | 'StandUp';
+
 export interface HallCallbacks {
   onMove: (payload: {
     x: number;
@@ -36,13 +67,15 @@ export interface HallCallbacks {
     anim: string;
     station: string | null;
   }) => void;
-  onAction: (kind: 'Dash' | 'Hop' | 'Wave' | 'KickProp', x: number, z: number) => void;
+  onAction: (kind: HallActionType, x: number, z: number) => void;
+  onSitTable: (tableId: string, seatIdx?: number) => void;
+  onLeaveTable: () => void;
   onEnterGame: (gameMode: 'LiarsDeck' | 'Doudizhu' | 'Duel') => void;
   onOpenLeaderboard: () => void;
   onOpenProfile: () => void;
   onPokePlayer: (targetDeviceId: string) => void;
   onToast: (msg: string) => void;
-  onSound: (kind: 'step' | 'dash' | 'hop' | 'interact' | 'spell') => void;
+  onSound: (kind: 'step' | 'dash' | 'hop' | 'interact' | 'spell' | 'slam') => void;
   getStickerHtml?: (stickerId: string) => string;
 }
 
@@ -91,6 +124,38 @@ interface ActorEntity {
   bubbleText: string | null;
   bubbleSticker: string | null;
   bubbleUntil: number;
+  seatedTable: string | null;
+  seatIdx: number | null;
+}
+
+function stoolWorldPos(tableId: string, seatIdx: number): [number, number, number] {
+  if (tableId === 'liars') {
+    const slots: [number, number, number][] = [
+      [-6.4, -0.25, 3],
+      [-3.2, -0.25, 2],
+      [-4.8, 1.05, 1],
+      [-4.8, -1.55, 0],
+      [-6.05, 0.9, 3],
+      [-3.55, 0.9, 2],
+    ];
+    return slots[seatIdx % slots.length];
+  }
+  if (tableId === 'doudizhu') {
+    const slots: [number, number, number][] = [
+      [3.25, 0.0, 3],
+      [6.35, 0.0, 2],
+      [4.8, -1.5, 0],
+    ];
+    return slots[seatIdx % slots.length];
+  }
+  if (tableId === 'duel') {
+    const slots: [number, number, number][] = [
+      [6.3, -2.95, 1],
+      [7.3, -2.95, 1],
+    ];
+    return slots[seatIdx % slots.length];
+  }
+  return [0, 1.8, 1];
 }
 
 interface BarrelProp {
@@ -201,6 +266,11 @@ export class HD2DHallEngine {
   private currentRoomMode = 'LiarsDeck';
   private isRoomPlaying = false;
   private onlineCount = 1;
+  private tables: TableSummaryData[] = [];
+  private myTableId: string | null = null;
+  private mySeatIdx: number | null = null;
+  private seatGraceTimer = 0;
+  private moveOutAccum = 0;
 
   // Controls & Movement
   private keys = new Set<string>();
@@ -524,10 +594,10 @@ export class HD2DHallEngine {
       base.castShadow = true;
       this.scene.add(base);
 
-      // Wooden stools around the table
+      // Wooden stools around the table (matches server stool_world_pos 1:1!)
       const offsets =
         st.id === 'liars'
-          ? [[-1.6, 0], [1.6, 0], [0, -1.25], [0, 1.25]]
+          ? [[-1.6, 0], [1.6, 0], [0, 1.3], [0, -1.3], [-1.25, 1.15], [1.25, 1.15]]
           : [[-1.55, 0.25], [1.55, 0.25], [0, -1.25]];
       for (const [ox, oz] of offsets) {
         const stool = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.24, 0.48, 8), stoolMat);
@@ -733,6 +803,8 @@ export class HD2DHallEngine {
       bubbleText: null,
       bubbleSticker: null,
       bubbleUntil: 0,
+      seatedTable: null,
+      seatIdx: null,
     };
   }
 
@@ -742,9 +814,14 @@ export class HD2DHallEngine {
     this.isRoomPlaying = !!snap.game_view;
     const onlineSeats = (snap.seats || []).filter((s: any) => s.online);
     this.onlineCount = Math.max(1, onlineSeats.length);
+    this.tables = Array.isArray(snap.tables) ? snap.tables : [];
+
+    const prevTable = this.myTableId;
+    const prevSeat = this.mySeatIdx;
+    this.myTableId = snap.my_table_id || null;
+    this.mySeatIdx = typeof snap.my_seat_idx === 'number' ? snap.my_seat_idx : null;
 
     let list: HallActorData[] = snap.hall_actors || [];
-    // Fallback if connecting to older/mock snapshot without hall_actors
     if (!list.length && onlineSeats.length) {
       list = onlineSeats.map((s: any, i: number) => ({
         device_id: s.device_id,
@@ -761,6 +838,59 @@ export class HD2DHallEngine {
       }));
     }
     this.syncActors(list);
+
+    // Map authoritative per-table seats onto every 3D actor so players physically sit on stools!
+    const seatByDevice = new Map<string, { tableId: string; seatIdx: number }>();
+    for (const t of this.tables) {
+      for (const s of t.seats || []) {
+        seatByDevice.set(s.device_id, { tableId: t.table_id, seatIdx: s.seat_idx });
+      }
+    }
+    for (const [id, ent] of this.actors.entries()) {
+      const seat = seatByDevice.get(id);
+      if (seat) {
+        const [sx, sz, facing] = stoolWorldPos(seat.tableId, seat.seatIdx);
+        const justChanged = ent.seatedTable !== seat.tableId || ent.seatIdx !== seat.seatIdx;
+        ent.seatedTable = seat.tableId;
+        ent.seatIdx = seat.seatIdx;
+        ent.tx = sx;
+        ent.tz = sz;
+        ent.facing = facing;
+        ent.anim = 'Sit';
+        if (justChanged) {
+          ent.vy = Math.max(ent.vy, 4.1);
+          ent.squashX = 0.84;
+          ent.squashY = 1.24;
+          if (ent.isMe) {
+            this.seatGraceTimer = 0.48;
+            this.moveOutAccum = 0;
+            this.waypoint = null;
+            this.waypointMesh.visible = false;
+            this.vfx.spawnFootstepDust(sx, sz);
+          }
+        }
+      } else {
+        const wasSeated = ent.seatedTable !== null;
+        ent.seatedTable = null;
+        ent.seatIdx = null;
+        if (wasSeated) {
+          ent.anim = 'Idle';
+          ent.vy = Math.max(ent.vy, 3.6);
+          if (ent.isMe) {
+            const d = list.find((a) => a.device_id === id);
+            if (d) {
+              ent.x = d.x;
+              ent.z = d.z;
+            }
+          }
+        }
+      }
+    }
+
+    if (prevTable !== this.myTableId || prevSeat !== this.mySeatIdx) {
+      this.moveOutAccum = 0;
+    }
+
     this.updateStationBadges();
   }
 
@@ -799,25 +929,29 @@ export class HD2DHallEngine {
   }
 
   private updateStationBadges() {
-    const mapMode: Record<string, string> = {
-      liars: 'LiarsDeck',
-      doudizhu: 'Doudizhu',
-      duel: 'Duel',
-    };
+    const byId = new Map<string, TableSummaryData>();
+    for (const t of this.tables) byId.set(t.table_id, t);
+
     for (const st of this.stations) {
       const subEl = st.labelEl?.querySelector('.st-sub');
       if (!subEl) continue;
-      const gm = mapMode[st.id];
-      if (!gm) continue;
-      if (this.isRoomPlaying && this.currentRoomMode === gm) {
-        subEl.textContent = '对局中 · 按 E 观战';
-        st.labelEl?.classList.add('is-live');
-      } else if (this.currentRoomMode === gm) {
-        subEl.textContent = `当前桌 · ${this.onlineCount}人 · 按 E 进入`;
+      const t = byId.get(st.id);
+      if (!t) continue;
+      const count = (t.seats || []).length;
+      st.labelEl?.classList.remove('is-live', 'is-playing');
+      if (t.phase === 'InGame') {
+        subEl.textContent = `对局中 (${count}/${t.max_seats}) · 按 E 观战`;
+        st.labelEl?.classList.add('is-playing');
+      } else if (count > 0) {
+        const names = (t.seats || [])
+          .slice(0, 2)
+          .map((s) => s.name)
+          .join('、');
+        const extra = count > 2 ? `等${count}人` : '';
+        subEl.textContent = `等待中 (${count}/${t.max_seats}) · ${names}${extra}`;
         st.labelEl?.classList.add('is-live');
       } else {
-        subEl.textContent = st.sub;
-        st.labelEl?.classList.remove('is-live');
+        subEl.textContent = `${st.sub} · 按 E 坐下`;
       }
     }
   }
@@ -873,7 +1007,60 @@ export class HD2DHallEngine {
     } else if (ev.kind === 'KickProp') {
       this.vfx.spawnFootstepDust(ev.x, ev.z);
       this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.22);
+    } else if (ev.kind === 'Wave') {
+      this.vfx.castSpell('MagicCircle', ev.x, ev.z);
+      if (ent) {
+        ent.vy = 4.6;
+        ent.squashX = 0.85;
+        ent.squashY = 1.25;
+        this.onChatBubble(ev.device_id, '招手！快来坐！', null);
+      }
+    } else if (ev.kind === 'TableSlam') {
+      this.vfx.castSpell('FireBurst', ev.x, ev.z);
+      this.hitStopTimer = 0.032;
+      this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.42);
+      if (ent) {
+        ent.vy = 3.8;
+        ent.squashX = 1.42;
+        ent.squashY = 0.68;
+        ent.flashTimer = 0.12;
+        this.onChatBubble(ev.device_id, '拍桌！搞快点！', null);
+      }
+    } else if (ev.kind === 'Toast') {
+      this.vfx.castSpell('CoinRain', ev.x, ev.z);
+      this.vfx.castSpell('Confetti', ev.x, ev.z);
+      if (ent) {
+        ent.vy = 5.0;
+        ent.squashX = 0.86;
+        ent.squashY = 1.24;
+        this.onChatBubble(ev.device_id, '干杯！这把必赢！', null);
+      }
+    } else if (ev.kind === 'SitDown') {
+      this.vfx.spawnFootstepDust(ev.x, ev.z);
+      if (ent) {
+        ent.vy = Math.max(ent.vy, 3.8);
+        ent.squashX = 1.24;
+        ent.squashY = 0.8;
+        this.onChatBubble(ev.device_id, '入座！', null);
+      }
+    } else if (ev.kind === 'StandUp') {
+      this.vfx.spawnFootstepDust(ev.x, ev.z);
+      if (ent) {
+        ent.vy = Math.max(ent.vy, 3.6);
+        ent.squashX = 0.86;
+        ent.squashY = 1.22;
+      }
     }
+  }
+
+  public triggerTableAction(kind: 'Wave' | 'TableSlam' | 'Toast') {
+    const me = this.actors.get(this.myId);
+    const st = this.myTableId ? this.stations.find((s) => s.id === this.myTableId) : null;
+    const fxX = kind === 'Wave' ? (me?.x ?? 0) : (st?.x ?? me?.x ?? 0);
+    const fxZ = kind === 'Wave' ? (me?.z ?? 0) : (st?.z ?? me?.z ?? 0);
+    this.onActionBurst({ device_id: this.myId, kind, x: fxX, z: fxZ });
+    this.cb.onSound(kind === 'TableSlam' ? 'slam' : kind === 'Toast' ? 'spell' : 'hop');
+    this.cb.onAction(kind, fxX, fxZ);
   }
 
   private refreshBubbleDom(ent: ActorEntity) {
@@ -903,6 +1090,10 @@ export class HD2DHallEngine {
   public triggerDash() {
     const me = this.actors.get(this.myId);
     if (!me || me.dashCd > 0) return;
+    if (me.seatedTable) {
+      this.triggerHop();
+      return;
+    }
     me.dashTimer = 0.18;
     me.dashCd = 0.55;
     me.squashX = 1.36;
@@ -938,10 +1129,9 @@ export class HD2DHallEngine {
 
   private activateStation(st: StationDef) {
     this.cb.onSound('interact');
-    if (st.id === 'liars') this.cb.onEnterGame('LiarsDeck');
-    else if (st.id === 'doudizhu') this.cb.onEnterGame('Doudizhu');
-    else if (st.id === 'duel') this.cb.onEnterGame('Duel');
-    else if (st.id === 'board') this.cb.onOpenLeaderboard();
+    if (st.id === 'liars' || st.id === 'doudizhu' || st.id === 'duel') {
+      this.cb.onSitTable(st.id);
+    } else if (st.id === 'board') this.cb.onOpenLeaderboard();
     else if (st.id === 'mirror') this.cb.onOpenProfile();
     else if (st.id === 'danmaku') {
       this.vfx.spawnDanmakuPreview(st.x, st.z + 1.0);
@@ -976,6 +1166,8 @@ export class HD2DHallEngine {
   }
 
   private onCanvasClick(e: PointerEvent) {
+    // When seated at a table, ignore floor waypoints so camera & character stay comfortably perched.
+    if (this.myTableId) return;
     // Raycast click onto floor plane (handles 0deg & 90deg rotated mobile viewports!)
     const rect = this.renderer.domElement.getBoundingClientRect();
     const scaler = document.getElementById('stage-scaler');
@@ -1044,6 +1236,30 @@ export class HD2DHallEngine {
     if (this.keys.has('s') || this.keys.has('arrowdown')) iz += 1;
     if (this.keys.has('a') || this.keys.has('arrowleft')) ix -= 1;
     if (this.keys.has('d') || this.keys.has('arrowright')) ix += 1;
+
+    // When seated at a table, stay perched smoothly on our stool!
+    // Holding movement keys/joystick for 0.28s smoothly stands up and leaves the table.
+    if (me.seatedTable) {
+      if (this.seatGraceTimer > 0) {
+        this.seatGraceTimer = Math.max(0, this.seatGraceTimer - dt);
+      } else if (Math.hypot(ix, iz) > 0.35) {
+        this.moveOutAccum += dt;
+        if (this.moveOutAccum > 0.28) {
+          this.moveOutAccum = 0;
+          this.cb.onLeaveTable();
+        }
+      } else {
+        this.moveOutAccum = 0;
+      }
+      const k = 1 - Math.exp(-15 * dt);
+      me.x += (me.tx - me.x) * k;
+      me.z += (me.tz - me.z) * k;
+      me.vx = 0;
+      me.vz = 0;
+      me.anim = 'Sit';
+      this.nearestStation = this.stations.find((s) => s.id === me.seatedTable) || null;
+      return;
+    }
 
     if (Math.hypot(ix, iz) < 0.08 && this.waypoint) {
       const dx = this.waypoint.x - me.x;
@@ -1209,10 +1425,13 @@ export class HD2DHallEngine {
         }
       }
 
-      // Flip horizontally when facing left
+      // Flip horizontally when facing left; perched smoothly on stool when seated!
+      const isSeated = a.seatedTable !== null;
+      const sitBoost = isSeated ? (a.seatedTable === 'duel' ? 0.04 : 0.26) : 0;
+      const sitBob = isSeated && a.y < 0.02 ? Math.sin(this.elapsed * 3.4 + (a.seatIdx || 0) * 1.4) * 0.035 : 0;
       const flip = a.facing === 2 ? -1 : 1;
       a.group.position.set(a.x, 0, a.z);
-      a.spriteMesh.position.y = 0.72 * a.squashY + a.y;
+      a.spriteMesh.position.y = 0.72 * a.squashY + a.y + sitBoost + sitBob;
       a.spriteMesh.scale.set(a.squashX * flip, a.squashY, 1);
 
       // Expire chat/sticker bubble
@@ -1279,7 +1498,7 @@ export class HD2DHallEngine {
         st.emblemMesh.position.y = baseY + Math.sin(this.elapsed * 3.0 + st.x) * 0.1;
       }
       if (st.labelEl) {
-        st.labelEl.classList.toggle('is-near', isNear);
+        st.labelEl.classList.toggle('is-near', isNear && this.myTableId !== st.id);
       }
     }
 
@@ -1290,11 +1509,30 @@ export class HD2DHallEngine {
 
   private stepCamera(dt: number) {
     const me = this.actors.get(this.myId);
-    const focusX = me ? me.x * 0.42 : 0;
-    const focusZ = me ? me.z * 0.34 : 0;
-    const zoom = this.nearestStation ? -0.9 : 0;
+    let targetPos: THREE.Vector3;
+    let lookTarget: THREE.Vector3;
 
-    const targetPos = new THREE.Vector3(focusX, 9.8 + zoom * 0.45, 12.5 + focusZ + zoom * 0.75);
+    const seatedSt = this.myTableId
+      ? this.stations.find((s) => s.id === this.myTableId) || null
+      : null;
+
+    if (seatedSt) {
+      // Cinematic HD-2D close-up table framing! Keeps the lively game hall in soft bokeh behind.
+      if (seatedSt.id === 'duel') {
+        targetPos = new THREE.Vector3(seatedSt.x - 0.15, 5.2, seatedSt.z + 6.4);
+        lookTarget = new THREE.Vector3(seatedSt.x - 0.15, 0.85, seatedSt.z + 0.55);
+      } else {
+        targetPos = new THREE.Vector3(seatedSt.x, 6.1, seatedSt.z + 7.2);
+        lookTarget = new THREE.Vector3(seatedSt.x, 0.35, seatedSt.z + 0.55);
+      }
+    } else {
+      const focusX = me ? me.x * 0.42 : 0;
+      const focusZ = me ? me.z * 0.34 : 0;
+      const zoom = this.nearestStation ? -0.9 : 0;
+      targetPos = new THREE.Vector3(focusX, 9.8 + zoom * 0.45, 12.5 + focusZ + zoom * 0.75);
+      lookTarget = new THREE.Vector3(focusX, 0.35, focusZ - 0.65);
+    }
+
     const k = 1 - Math.exp(-5.5 * dt);
     this.camera.position.lerp(targetPos, k);
 
@@ -1303,7 +1541,7 @@ export class HD2DHallEngine {
     const shake = this.cameraTrauma * this.cameraTrauma;
     const sx = (Math.random() - 0.5) * shake * 0.55;
     const sy = (Math.random() - 0.5) * shake * 0.45;
-    this.camera.lookAt(focusX + sx, 0.35 + sy, focusZ - 0.65);
+    this.camera.lookAt(lookTarget.x + sx, lookTarget.y + sy, lookTarget.z);
 
     this.postMat.uniforms.uTime.value = this.elapsed;
     this.postMat.uniforms.uTrauma.value = shake;
@@ -1320,15 +1558,31 @@ export class HD2DHallEngine {
     const v = new THREE.Vector3();
     for (const st of this.stations) {
       if (!st.labelEl) continue;
+      // When zoomed in seated at a table, hide other stations' nameplates so focus stays crystal-clear on our table!
+      if (this.myTableId && st.id !== this.myTableId) {
+        st.labelEl.style.display = 'none';
+        continue;
+      }
       const yOff = st.id === 'board' ? 2.55 : st.id === 'duel' || st.id === 'danmaku' ? 2.15 : 2.25;
       v.set(st.x, yOff, st.z).project(this.camera);
+      if (v.z > 1) {
+        st.labelEl.style.display = 'none';
+        continue;
+      }
+      st.labelEl.style.display = '';
       const px = Math.max(7, Math.min(93, (v.x * 0.5 + 0.5) * 100));
       const py = Math.max(8.5, Math.min(92, (-v.y * 0.5 + 0.5) * 100));
       st.labelEl.style.left = `${px.toFixed(2)}%`;
       st.labelEl.style.top = `${py.toFixed(2)}%`;
     }
     for (const a of this.actors.values()) {
-      v.set(a.x, 1.65 + a.y, a.z).project(this.camera);
+      const sitBoost = a.seatedTable ? (a.seatedTable === 'duel' ? 0.04 : 0.26) : 0;
+      v.set(a.x, 1.65 + a.y + sitBoost, a.z).project(this.camera);
+      if (v.z > 1 || v.x < -1.15 || v.x > 1.15 || v.y < -1.15 || v.y > 1.15) {
+        a.labelEl.style.display = 'none';
+        continue;
+      }
+      a.labelEl.style.display = '';
       const px = (v.x * 0.5 + 0.5) * 100;
       const py = (-v.y * 0.5 + 0.5) * 100;
       a.labelEl.style.left = `${px.toFixed(2)}%`;

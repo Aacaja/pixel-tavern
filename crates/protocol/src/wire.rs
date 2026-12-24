@@ -90,11 +90,32 @@ pub enum ClientMsg {
         #[serde(default)]
         station: Option<String>,
     },
-    /// Broadcast a fun physical micro-action (dash burst, hop, wave, kick barrel) in the Hall.
+    /// Broadcast a fun physical micro-action (dash burst, hop, wave, kick barrel, table slam, toast) in the Hall.
     HallAction {
         kind: HallActionKind,
         x: f32,
         z: f32,
+    },
+    /// Sit down at an independent game table / arcade machine (or spectate if already playing).
+    SitAtTable {
+        table_id: String,
+        #[serde(default)]
+        seat_idx: Option<u8>,
+    },
+    /// Stand up from the current game table (or stop spectating) and return to roaming the Hall.
+    LeaveTable,
+    /// Adjust table-specific rule options without affecting any other table.
+    ConfigureTable {
+        table_id: String,
+        revolver_mode: RevolverMode,
+        #[serde(default)]
+        gun_rule: GunRule,
+    },
+    /// Start a match ONLY for the specified table (auto-seats clicker if an open seat exists).
+    StartTable {
+        table_id: String,
+        #[serde(default)]
+        practice: bool,
     },
     /// Keepalive ping.
     Ping,

@@ -632,6 +632,9 @@ mod visual_tests {
                 },
             ],
             hall_actors: vec![],
+            tables: vec![],
+            my_table_id: None,
+            my_seat_idx: None,
         };
 
         // 1b. Game Hall (Frontpage Lounge + Chat + Pixel Stickers + VFX!)
@@ -856,6 +859,9 @@ mod visual_tests {
             room_log: vec![],
             chat_log: vec![],
             hall_actors: vec![],
+            tables: vec![],
+            my_table_id: None,
+            my_seat_idx: None,
             game_view: Some(GameView::LiarsDeck(LiarsDeckView {
                 hand_number: 2,
                 deck_size: 20,

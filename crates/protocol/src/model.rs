@@ -336,6 +336,10 @@ pub enum HallActionKind {
     Hop,
     Wave,
     KickProp,
+    TableSlam,
+    Toast,
+    SitDown,
+    StandUp,
 }
 
 /// Authoritative spatial state of an online player walking around the HD-2D tavern hall.
@@ -440,6 +444,34 @@ pub struct LogEntry {
     pub text: String,
 }
 
+/// A player seated at a specific physical stool/slot around an arcade table in the Hall.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TableSeatView {
+    pub seat_idx: u8,
+    pub device_id: String,
+    pub name: String,
+    pub avatar: u8,
+    pub title: String,
+    pub online: bool,
+}
+
+/// Live summary of an independent game table / arcade machine inside the Hall.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TableSummary {
+    pub table_id: String,
+    pub game_mode: GameMode,
+    pub phase: RoomPhase,
+    pub max_seats: u8,
+    pub min_players: u8,
+    pub revolver_mode: RevolverMode,
+    #[serde(default)]
+    pub gun_rule: GunRule,
+    #[serde(default)]
+    pub seats: Vec<TableSeatView>,
+    #[serde(default)]
+    pub spectators: Vec<String>,
+}
+
 /// Complete per-player room snapshot broadcast by the server.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RoomSnapshot {
@@ -459,6 +491,12 @@ pub struct RoomSnapshot {
     pub chat_log: Vec<ChatMessage>,
     #[serde(default)]
     pub hall_actors: Vec<HallActor>,
+    #[serde(default)]
+    pub tables: Vec<TableSummary>,
+    #[serde(default)]
+    pub my_table_id: Option<String>,
+    #[serde(default)]
+    pub my_seat_idx: Option<u8>,
 }
 
 /// Extensible per-game client view enum.

@@ -60,3 +60,7 @@ export function triggerHop() {
 export function triggerInteract() {
   instance?.triggerInteract();
 }
+
+export function triggerTableAction(kind: 'Wave' | 'TableSlam' | 'Toast') {
+  instance?.triggerTableAction(kind);
+}

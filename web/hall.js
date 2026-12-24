@@ -53,17 +53,118 @@ function closeLolChat() {
   render();
 }
 
+function getTableById(snap, tableId) {
+  if (!snap || !Array.isArray(snap.tables)) return null;
+  return snap.tables.find((t) => t.table_id === tableId) || null;
+}
+
+function getMyWaitingTable(snap) {
+  if (!snap || snap.game_view || !snap.my_table_id) return null;
+  return getTableById(snap, snap.my_table_id);
+}
+
+function tableIdForGameMode(mode) {
+  if (mode === 'Doudizhu') return 'doudizhu';
+  if (mode === 'Duel') return 'duel';
+  return 'liars';
+}
+
+function sitAtHallTable(tableId, seatIdx = null) {
+  Sound.cardSelect();
+  if (DEMO_MODE) {
+    const snap = State.snapshot;
+    if (!snap) return;
+    snap.tables = snap.tables || makeMockTables();
+    // Clear previous mock seat for local user
+    for (const t of snap.tables) {
+      t.seats = (t.seats || []).filter((s) => s.device_id !== State.deviceId);
+    }
+    const target = getTableById(snap, tableId);
+    if (!target) return;
+    if (target.phase === 'InGame') {
+      if (tableId === 'doudizhu') loadDemo('doudizhu');
+      else if (tableId === 'duel') loadDemo('duel');
+      else loadDemo('ingame');
+      return;
+    }
+    const used = new Set((target.seats || []).map((s) => s.seat_idx));
+    let slot = seatIdx !== null && !used.has(seatIdx) ? seatIdx : 0;
+    if (seatIdx === null || used.has(seatIdx)) {
+      for (let i = 0; i < target.max_seats; i++) {
+        if (!used.has(i)) { slot = i; break; }
+      }
+    }
+    target.seats.push({
+      seat_idx: slot,
+      device_id: State.deviceId,
+      name: State.name || '老王',
+      avatar: State.avatar || 0,
+      title: '老影帝',
+      online: true,
+    });
+    target.seats.sort((a, b) => a.seat_idx - b.seat_idx);
+    snap.my_table_id = tableId;
+    snap.my_seat_idx = slot;
+    snap.game_mode = target.game_mode;
+    render();
+    return;
+  }
+  sendMsg({ SitAtTable: { table_id: tableId, seat_idx: seatIdx } });
+}
+
+function leaveHallTable() {
+  Sound.click();
+  if (DEMO_MODE) {
+    const snap = State.snapshot;
+    if (!snap) return;
+    for (const t of snap.tables || []) {
+      t.seats = (t.seats || []).filter((s) => s.device_id !== State.deviceId);
+    }
+    snap.my_table_id = null;
+    snap.my_seat_idx = null;
+    render();
+    return;
+  }
+  sendMsg('LeaveTable');
+}
+
+function configureHallTable(tableId, revolverMode, gunRule) {
+  Sound.click();
+  if (DEMO_MODE) {
+    const t = getTableById(State.snapshot, tableId);
+    if (t) {
+      t.revolver_mode = revolverMode;
+      t.gun_rule = gunRule;
+      render();
+    }
+    return;
+  }
+  sendMsg({ ConfigureTable: { table_id: tableId, revolver_mode: revolverMode, gun_rule: gunRule } });
+}
+
+function startHallTable(tableId, practice = false) {
+  Sound.cardPlay();
+  if (DEMO_MODE) {
+    if (tableId === 'doudizhu') loadDemo('doudizhu');
+    else if (tableId === 'duel') loadDemo('duel');
+    else loadDemo('ingame');
+    return;
+  }
+  sendMsg({ StartTable: { table_id: tableId, practice } });
+}
+
 function syncHD2DHost() {
   const host = document.getElementById('hd2d-persistent-host');
   const mountEl = document.getElementById('hd2d-world-mount');
   if (!host || !mountEl) return;
   const wantHD2D = State.screen === 'hall' && !HallState.useCardFallback && typeof window.QueueHD2D !== 'undefined';
   if (!wantHD2D) {
-    host.classList.remove('visible');
+    host.classList.remove('visible', 'is-seated');
     if (typeof window.QueueHD2D !== 'undefined') window.QueueHD2D.unmount();
     return;
   }
   host.classList.add('visible');
+  host.classList.toggle('is-seated', !!getMyWaitingTable(State.snapshot));
   try {
     window.QueueHD2D.mount(mountEl, {
       onMove: (p) => {
@@ -72,27 +173,14 @@ function syncHD2DHost() {
       onAction: (kind, x, z) => {
         if (!DEMO_MODE) sendMsg({ HallAction: { kind, x, z } });
       },
+      onSitTable: (tableId, seatIdx) => {
+        sitAtHallTable(tableId, seatIdx ?? null);
+      },
+      onLeaveTable: () => {
+        leaveHallTable();
+      },
       onEnterGame: (gameMode) => {
-        const snap = State.snapshot;
-        Sound.cardPlay();
-        PixelVFX.pixelWipe(() => {
-          HallState.showChatModal = false;
-          if (snap && snap.game_view) {
-            State.screen = 'game';
-          } else {
-            State.screen = 'lobby';
-            if (!snap || snap.game_mode !== gameMode) {
-              sendMsg({
-                ConfigureLobby: {
-                  game_mode: gameMode,
-                  revolver_mode: (snap && snap.revolver_mode) || 'Classic6',
-                  gun_rule: (snap && snap.gun_rule) || 'SharedTable',
-                }
-              });
-            }
-          }
-          render();
-        });
+        sitAtHallTable(tableIdForGameMode(gameMode));
       },
       onOpenLeaderboard: () => {
         Sound.click();
@@ -112,7 +200,9 @@ function syncHD2DHost() {
       },
       onToast: (msg) => showToast(msg),
       onSound: (kind) => {
-        if (kind === 'dash' || kind === 'interact') Sound.cardPlay();
+        if (kind === 'slam') Sound.bomb();
+        else if (kind === 'spell') Sound.victory();
+        else if (kind === 'dash' || kind === 'interact') Sound.cardPlay();
         else if (kind === 'hop') Sound.flipCard();
         else Sound.click();
       },
@@ -124,7 +214,7 @@ function syncHD2DHost() {
   } catch (err) {
     console.warn('HD-2D WebGL2 unavailable, falling back to card Hall:', err);
     HallState.useCardFallback = true;
-    host.classList.remove('visible');
+    host.classList.remove('visible', 'is-seated');
     render();
   }
 }
@@ -365,7 +455,7 @@ function renderChatDockContent(snap, isModal = false) {
   `;
 }
 
-function renderLolChatOverlay(snap) {
+function renderLolChatOverlay(snap, isSeated = false) {
   const chat = (snap.chat_log || []).slice(-6);
   const showFeed = HallState.lolOpen || (HallState.lolFeedVisible && chat.length > 0);
   const feedLines = chat.map((m) => {
@@ -413,9 +503,101 @@ function renderLolChatOverlay(snap) {
 
   if (!showFeed && !HallState.lolOpen) return '';
   return `
-    <div class="lol-chat-wrap ${HallState.lolOpen ? 'is-open' : ''}">
+    <div class="lol-chat-wrap ${HallState.lolOpen ? 'is-open' : ''} ${isSeated ? 'is-seated' : ''}">
       ${chat.length ? `<div class="lol-chat-feed ${showFeed ? '' : 'is-faded'}" id="lol-chat-feed">${feedLines}</div>` : ''}
       ${inputPanel}
+    </div>
+  `;
+}
+
+function renderSeatedTableHud(snap, table) {
+  const names = {
+    liars: '骗子酒馆赌桌',
+    doudizhu: '欢乐斗地主方桌',
+    duel: '蓄能对决街机',
+  };
+  const title = names[table.table_id] || table.table_id;
+  const seats = table.seats || [];
+  const count = seats.length;
+  const ready = count >= table.min_players;
+  const need = Math.max(0, table.min_players - count);
+  const bySlot = new Map(seats.map((s) => [s.seat_idx, s]));
+
+  let optsHtml = '';
+  if (table.table_id === 'liars') {
+    optsHtml = `
+      <div class="table-dock-opts">
+        <button class="table-opt-pill ${table.gun_rule === 'SharedTable' ? 'active' : ''}" data-act="table-gun-rule" data-val="SharedTable">桌面共枪</button>
+        <button class="table-opt-pill ${table.gun_rule === 'Individual' ? 'active' : ''}" data-act="table-gun-rule" data-val="Individual">各自持枪</button>
+        <button class="table-opt-pill ${table.revolver_mode === 'Classic6' ? 'active' : ''}" data-act="table-rev-mode" data-val="Classic6">6发弹仓</button>
+        <button class="table-opt-pill ${table.revolver_mode === 'Fast4' ? 'active' : ''}" data-act="table-rev-mode" data-val="Fast4">4发快局</button>
+      </div>
+    `;
+  } else if (table.table_id === 'doudizhu') {
+    optsHtml = `<div class="table-dock-opts"><span class="table-opt-pill active">欢乐斗地主 · 叫抢翻倍 · 3人开局</span></div>`;
+  } else if (table.table_id === 'duel') {
+    optsHtml = `<div class="table-dock-opts"><span class="table-opt-pill active">1V1 盲选对决 · 支持单人练手AI</span></div>`;
+  }
+
+  let seatsHtml = '';
+  for (let i = 0; i < table.max_seats; i++) {
+    const s = bySlot.get(i);
+    if (s) {
+      const isMe = s.device_id === State.deviceId;
+      seatsHtml += `
+        <div class="table-seat-chip occupied ${isMe ? 'me' : ''}">
+          <div class="avatar-box ${isMe ? 'gold' : ''}" style="width:28px;height:28px;flex-shrink:0">
+            ${PixelArt.avatarImg(s.avatar, 22, false)}
+          </div>
+          <div class="table-seat-meta">
+            <span class="table-seat-name">${esc(s.name)}${isMe ? ' (你)' : ''}</span>
+            <span class="table-seat-slot">${i + 1}号席 · ${esc(s.title || '酒馆常客')}</span>
+          </div>
+        </div>
+      `;
+    } else {
+      seatsHtml += `
+        <button class="table-seat-chip empty" data-act="table-sit-slot" data-val="${table.table_id}:${i}" title="点击换到 ${i + 1} 号位">
+          + ${i + 1}号空位
+        </button>
+      `;
+    }
+  }
+
+  const practiceBtn = table.table_id === 'duel' && count === 1
+    ? `<button class="px-btn primary" data-act="table-practice" data-val="${table.table_id}">单人打 AI 练手</button>`
+    : '';
+  const startLabel = ready
+    ? `开始对局 (${count}/${table.max_seats})`
+    : `等待入座 (还差 ${need} 人)`;
+
+  return `
+    <div class="hd2d-table-dock">
+      <div class="table-dock-head">
+        <div class="table-dock-title-wrap">
+          <span class="table-dock-title">◆ ${title}</span>
+          <span class="table-dock-badge ${ready ? '' : 'waiting'}">
+            ${ready ? `${count}/${table.max_seats} 已就座 · 任意人可开局` : `${count}/${table.max_seats} 已入座 · 等队友中`}
+          </span>
+        </div>
+        ${optsHtml}
+        <button class="px-btn" data-act="table-leave">离开座位 (Esc)</button>
+      </div>
+      <div class="table-dock-seats">${seatsHtml}</div>
+      <div class="table-dock-actions">
+        <div class="table-emote-row">
+          <button class="table-act-btn" data-act="table-emote" data-val="Wave">招手呼人</button>
+          <button class="table-act-btn" data-act="table-emote" data-val="TableSlam">拍桌催促</button>
+          <button class="table-act-btn" data-act="table-emote" data-val="Toast">举杯干杯</button>
+          <button class="table-act-btn" data-act="table-open-chat">表情 / 聊天</button>
+        </div>
+        <div class="table-launch-row">
+          ${practiceBtn}
+          <button class="px-btn ${ready ? 'primary' : ''}" ${ready ? '' : 'disabled'} data-act="table-start" data-val="${table.table_id}">
+            ${startLabel}
+          </button>
+        </div>
+      </div>
     </div>
   `;
 }
@@ -423,25 +605,30 @@ function renderLolChatOverlay(snap) {
 function renderGameHallScreen() {
   const snap = State.snapshot || {
     room_id: State.roomId, game_mode: 'LiarsDeck', phase: 'Lobby',
-    seats: [], chat_log: [], room_log: [],
+    seats: [], chat_log: [], room_log: [], tables: [],
   };
   const onlineSeats = (snap.seats || []).filter((s) => s.online);
-  const inGameMode = snap.game_view ? snap.game_mode : null;
+  const myTable = getMyWaitingTable(snap);
+  const playingTables = (snap.tables || []).filter((t) => t.phase === 'InGame').length;
 
   const islandText = State.netStatus === 'connected'
-    ? `#${State.roomId} · HD-2D 酒馆大厅 · ${onlineSeats.length} 人在线`
+    ? (myTable
+        ? `#${State.roomId} · 已入座 ${myTable.table_id === 'liars' ? '骗子酒馆' : myTable.table_id === 'doudizhu' ? '欢乐斗地主' : '蓄能对决'} · ${(myTable.seats || []).length}/${myTable.max_seats} 人`
+        : `#${State.roomId} · HD-2D 游戏大厅 · ${onlineSeats.length} 人在线${playingTables ? ` · ${playingTables} 桌对局中` : ''}`)
     : (State.netStatus === 'connecting' ? `正在连接 ${State.serverHost}...` : '连接已断开，点击重连');
 
   if (!HallState.useCardFallback && typeof window.QueueHD2D !== 'undefined') {
     return `
-      ${renderTopbar(islandText, inGameMode ? 'turn' : '', false)}
-      ${renderLolChatOverlay(snap)}
+      ${renderTopbar(islandText, myTable ? 'turn' : '', false)}
+      ${renderLolChatOverlay(snap, !!myTable)}
+      ${myTable ? renderSeatedTableHud(snap, myTable) : ''}
     `;
   }
 
   const cardSpecs = [
     {
       id: 'LiarsDeck',
+      tableId: 'liars',
       name: '骗子酒馆',
       tag: '2-6人',
       accent: '#f0c46c',
@@ -453,6 +640,7 @@ function renderGameHallScreen() {
     },
     {
       id: 'Doudizhu',
+      tableId: 'doudizhu',
       name: '欢乐斗地主',
       tag: '3人',
       accent: '#5ce09e',
@@ -464,6 +652,7 @@ function renderGameHallScreen() {
     },
     {
       id: 'Duel',
+      tableId: 'duel',
       name: '蓄能对决',
       tag: '1V1',
       accent: '#c592ff',
@@ -476,14 +665,16 @@ function renderGameHallScreen() {
   ];
 
   const cardsHtml = cardSpecs.map((c) => {
-    const isCurrent = snap.game_mode === c.id;
-    const isPlaying = inGameMode === c.id;
+    const tbl = getTableById(snap, c.tableId);
+    const seatCount = tbl ? (tbl.seats || []).length : 0;
+    const isPlaying = tbl ? tbl.phase === 'InGame' : false;
+    const isSeatedHere = snap.my_table_id === c.tableId;
     const liveBadge = isPlaying
-      ? `<span class="hall-card-live playing">对局中</span>`
-      : (isCurrent && onlineSeats.length > 0 ? `<span class="hall-card-live">当前桌 · ${onlineSeats.length}人</span>` : '');
-    const btnLabel = isPlaying ? '进入观战 / 牌桌' : (isCurrent ? '进入备战室' : '切换并进入');
+      ? `<span class="hall-card-live playing">对局中 · ${seatCount}人</span>`
+      : (seatCount > 0 ? `<span class="hall-card-live">等开局 · ${seatCount}/${tbl.max_seats}</span>` : '');
+    const btnLabel = isPlaying ? '进入观战' : (isSeatedHere ? '已入座 (点击离座)' : '入座等开局');
     return `
-      <div class="hall-card ${isCurrent ? 'current-room' : ''}" style="--card-accent:${c.accent};--card-glow:${c.glow}">
+      <div class="hall-card ${isSeatedHere ? 'current-room' : ''}" style="--card-accent:${c.accent};--card-glow:${c.glow}">
         <div>
           <div class="hall-card-stage ${c.stageCls}">
             <span class="hall-card-badge">${c.tag}</span>
@@ -494,7 +685,7 @@ function renderGameHallScreen() {
           <div class="hall-card-desc">${c.desc}</div>
           <div class="hall-card-tags">${c.pills.map((p) => `<span class="hall-tag">${p}</span>`).join('')}</div>
         </div>
-        <button class="px-btn ${isCurrent || isPlaying ? 'primary' : ''}" data-act="enter-game-room" data-val="${c.id}">
+        <button class="px-btn ${isSeatedHere || seatCount > 0 ? 'primary' : ''}" data-act="${isSeatedHere ? 'table-leave' : 'table-sit'}" data-val="${c.tableId}">
           ${btnLabel}
         </button>
       </div>
@@ -525,7 +716,7 @@ function renderGameHallScreen() {
     : `<div style="font-size:12px;color:var(--text-dim);padding:10px">等待牌友入座…</div>`;
 
   return `
-    ${renderTopbar(islandText, inGameMode ? 'turn' : '', false)}
+    ${renderTopbar(islandText, myTable ? 'turn' : '', false)}
     <div class="hall-layout">
       <div class="hall-left">
         <div class="hall-hero-bar">
@@ -545,6 +736,7 @@ function renderGameHallScreen() {
       </div>
       <aside class="hall-chat-dock">${renderChatDockContent(snap, false)}</aside>
     </div>
+    ${myTable ? renderSeatedTableHud(snap, myTable) : ''}
   `;
 }
 
@@ -560,30 +752,74 @@ function renderChatModalOverlay() {
   `;
 }
 
-function makeMockHallSnapshot() {
+function makeMockTables(seatedTableId = null) {
+  const meSeat = { seat_idx: 0, device_id: State.deviceId, name: '老王', avatar: 0, title: '老影帝', online: true };
+  const bSeat = { seat_idx: 1, device_id: 'dev-b', name: '阿强', avatar: 5, title: '大冤种', online: true };
+  const cSeat = { seat_idx: 0, device_id: 'dev-c', name: '小白', avatar: 1, title: '防弹衣', online: true };
+  return [
+    {
+      table_id: 'liars',
+      game_mode: 'LiarsDeck',
+      phase: 'Lobby',
+      max_seats: 6,
+      min_players: 2,
+      revolver_mode: 'Classic6',
+      gun_rule: 'SharedTable',
+      seats: seatedTableId === 'liars' ? [meSeat, bSeat] : [bSeat],
+      spectators: [],
+    },
+    {
+      table_id: 'doudizhu',
+      game_mode: 'Doudizhu',
+      phase: 'Lobby',
+      max_seats: 3,
+      min_players: 3,
+      revolver_mode: 'Classic6',
+      gun_rule: 'SharedTable',
+      seats: seatedTableId === 'doudizhu' ? [meSeat, { ...cSeat, seat_idx: 1 }] : [cSeat],
+      spectators: [],
+    },
+    {
+      table_id: 'duel',
+      game_mode: 'Duel',
+      phase: 'Lobby',
+      max_seats: 2,
+      min_players: 2,
+      revolver_mode: 'Classic6',
+      gun_rule: 'SharedTable',
+      seats: seatedTableId === 'duel' ? [meSeat] : [],
+      spectators: [],
+    },
+  ];
+}
+
+function makeMockHallSnapshot(seatedTableId = null) {
   return {
     room_id: 'tavern',
-    game_mode: 'Doudizhu',
+    game_mode: seatedTableId === 'doudizhu' ? 'Doudizhu' : seatedTableId === 'duel' ? 'Duel' : 'LiarsDeck',
     phase: 'Lobby',
     revolver_mode: 'Classic6',
     gun_rule: 'SharedTable',
+    my_table_id: seatedTableId,
+    my_seat_idx: seatedTableId ? 0 : null,
+    tables: makeMockTables(seatedTableId),
     seats: [
       { device_id: State.deviceId, name: '老王', avatar: 0, online: true, title: '老影帝', is_spectator: false, join_next_round: true },
       { device_id: 'dev-b', name: '阿强', avatar: 5, online: true, title: '大冤种', is_spectator: false, join_next_round: true },
       { device_id: 'dev-c', name: '小白', avatar: 1, online: true, title: '防弹衣', is_spectator: false, join_next_round: true },
     ],
     leaderboard: [],
-    room_log: [{ seq: 1, kind: 'System', text: '欢迎来到 Queue 酒馆大厅' }],
+    room_log: [{ seq: 1, kind: 'System', text: '欢迎来到 Queue 游戏大厅' }],
     chat_log: [
-      { seq: 1, device_id: 'dev-b', name: '阿强', avatar: 5, text: '排位还要等 5 分钟，速来把欢乐斗地主！' },
+      { seq: 1, device_id: 'dev-b', name: '阿强', avatar: 5, text: '我在骗子酒馆赌桌坐好了，速来！' },
       { seq: 2, device_id: 'dev-c', name: '小白', avatar: 1, sticker: 'Laugh' },
       { seq: 3, device_id: State.deviceId, name: '老王', avatar: 0, vfx: 'Lightning', target_name: '阿强' },
-      { seq: 4, device_id: 'dev-b', name: '阿强', avatar: 5, text: '别劈我，这把地主我抢定了！' },
+      { seq: 4, device_id: 'dev-b', name: '阿强', avatar: 5, text: '快坐下点开局，小白你在斗地主桌别跑！' },
     ],
     hall_actors: [
-      { device_id: State.deviceId, name: '老王', avatar: 0, title: '老影帝', x: 0.0, z: 1.9, vx: 0, vz: 0, facing: 1, anim: 'Idle', station: null },
-      { device_id: 'dev-b', name: '阿强', avatar: 5, title: '大冤种', x: -3.2, z: 0.8, vx: 0, vz: 0, facing: 3, anim: 'Idle', station: 'liars' },
-      { device_id: 'dev-c', name: '小白', avatar: 1, title: '防弹衣', x: 3.1, z: 0.7, vx: 0, vz: 0, facing: 2, anim: 'Idle', station: 'doudizhu' },
+      { device_id: State.deviceId, name: '老王', avatar: 0, title: '老影帝', x: seatedTableId === 'liars' ? -6.4 : 0.0, z: seatedTableId === 'liars' ? -0.25 : 1.9, vx: 0, vz: 0, facing: seatedTableId === 'liars' ? 3 : 1, anim: seatedTableId ? 'Sit' : 'Idle', station: seatedTableId },
+      { device_id: 'dev-b', name: '阿强', avatar: 5, title: '大冤种', x: -3.2, z: -0.25, vx: 0, vz: 0, facing: 2, anim: 'Sit', station: 'liars' },
+      { device_id: 'dev-c', name: '小白', avatar: 1, title: '防弹衣', x: 3.25, z: 0.0, vx: 0, vz: 0, facing: 3, anim: 'Sit', station: 'doudizhu' },
     ],
     game_view: null,
   };
