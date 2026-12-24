@@ -49,6 +49,7 @@ impl LocalConfig {
         }
     }
 
+    #[allow(dead_code)]
     pub fn save(&self) {
         let path = config_path();
         if let Some(parent) = path.parent() {
