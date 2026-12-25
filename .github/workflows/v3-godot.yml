@@ -23,8 +23,19 @@ env:
   GODOT_VERSION: "4.4.1-stable"
 
 jobs:
+  test-rust-dedicated:
+    name: Test Rust server_core & dedicated_v3
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run headless server_core & dedicated_v3 tests
+        run: cargo test -p server_core -p pixel-tavern-dedicated
+
   verify-and-export:
     name: Headless Verify & Export Godot 4.4 (Windows + macOS)
+    needs: [ test-rust-dedicated ]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

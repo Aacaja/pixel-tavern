@@ -6,10 +6,13 @@ extends Control
 signal quality_button_pressed
 signal grayscale_button_pressed
 signal wipe_preview_pressed
+signal connect_button_pressed
 
 var _roster_bar: HBoxContainer
 var _quality_btn: Button
 var _gray_btn: Button
+var _net_pill: Label
+var _connect_btn: Button
 
 
 func _ready() -> void:
@@ -34,17 +37,22 @@ func _ready() -> void:
 	brand.add_theme_color_override("font_color", AppConstants.UI_ACCENT_AMBER)
 	top_hbox.add_child(brand)
 
-	var pill := Label.new()
-	pill.text = "MODERN HD-2D · 10P GREYBOX"
-	pill.add_theme_font_override("font", ModernTheme.get_bold_font())
-	pill.add_theme_font_size_override("font_size", 11)
-	pill.add_theme_color_override("font_color", AppConstants.UI_ACCENT_CYAN)
-	top_hbox.add_child(pill)
+	_net_pill = Label.new()
+	_net_pill.text = "离线 10P 灰盒"
+	_net_pill.add_theme_font_override("font", ModernTheme.get_tabular_font())
+	_net_pill.add_theme_font_size_override("font_size", 11)
+	_net_pill.add_theme_color_override("font_color", AppConstants.UI_ACCENT_CYAN)
+	top_hbox.add_child(_net_pill)
 
 	_roster_bar = HBoxContainer.new()
 	_roster_bar.add_theme_constant_override("separation", 4)
 	top_hbox.add_child(_roster_bar)
 	_refresh_roster_chips()
+
+	_connect_btn = Button.new()
+	_connect_btn.text = "联机专服 [F2]"
+	_connect_btn.pressed.connect(func(): connect_button_pressed.emit())
+	top_hbox.add_child(_connect_btn)
 
 	# ---- BOTTOM-CENTER: Sleek Controls & Quick QA Toolbar ----
 	var bottom_anchor := Control.new()
@@ -91,6 +99,17 @@ func _ready() -> void:
 	QualityManager.quality_changed.connect(_on_quality_changed)
 	GlobalPresentationBus.grayscale_toggled.connect(_on_grayscale_toggled)
 	PlayerRegistry.roster_changed.connect(_refresh_roster_chips)
+	NetworkManager.connection_state_changed.connect(_on_net_state_changed)
+
+
+func _on_net_state_changed(is_online: bool, status_text: String) -> void:
+	if _net_pill != null:
+		var rtt_suffix := (" · %dms" % NetworkManager.rtt_ms) if is_online and NetworkManager.rtt_ms > 0 else ""
+		_net_pill.text = status_text + rtt_suffix
+		_net_pill.add_theme_color_override(
+			"font_color",
+			AppConstants.UI_ACCENT_CYAN if is_online else AppConstants.UI_TEXT_MUTED
+		)
 
 
 func _refresh_roster_chips() -> void:

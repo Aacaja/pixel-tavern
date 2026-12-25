@@ -18,8 +18,10 @@
     - 渲染与角色：`modern_hd2d_surface.gdshader`（UV1 Nearest PBR + UV2 线性 Lightmap + ReflectionProbe）、`hd2d_lit_sprite.gdshader`（全实时受光 + 42% 法线抬升防面部发黑 + Alpha Scissor 轮廓影 + 实例级 10 色调色板 + 1/cos(28°) 俯视压扁补偿 + 8–12 FPS 像素步进对比 60 FPS 位移）、`ModernVfxManager`（窗外雨丝 + 漂浮微尘 + 对象池化高清彩纸/火花）。
     - 现代派对 UI：`ModernTheme`（现代无衬线字体链 + `tnum` 等宽数字、深色磨砂毛玻璃、8–12px 圆角）、`PillBubblePool`（对象池化现代胶囊气泡 + 108%→100% 弹簧动效）、`LobbyHud`、`PerfHud`（实时 FPS/帧耗时/Draw Call/光源池/UV2 红线监控）。
   - **CI 与自动化验证**：新增隔离工作流 `.github/workflows/v3-godot.yml`（仅监听 `v3/**`，支持人工触发独立 `v3.0.x` 预发布且脚本强拒覆盖任何现有或 `v2.*` Release）；已在 OrbStack Docker 官方 **Godot 4.4.1** 容器中实测 `--import` 与 `Phase1SmokeTest.tscn` **13/13 项检查 100% PASS**。
-- [ ] **Phase 2 — 家用独立无头专服 (`crates/server_core`) 与 10 人联机骨架打通**
-  - 抽离零渲染/零 IO 依赖的 `crates/server_core` + `NetworkTransport` trait（预留 Stage 2 房主托管）；实装 20Hz 固定 Tick 合并快照 + WebSocket 二进制定点数 `PlayerStatePacket` + 房间码鉴权 + 10 人硬上限 + 全局连接限额 + 完整 Room GC + Godot 端 `WebSocketDedicatedTransport` 与 60 FPS 平滑插值。
+- [x] **Phase 2 — 家用独立无头专服 (`crates/server_core` + `crates/dedicated_v3`) 与 10 人联机骨架打通**
+  - **纯无头 `crates/server_core`**（零渲染/零 IO/零异步运行时依赖）：抽象 `NetworkTransport` trait（含内存 `LoopbackTransport`，天然支持 Stage 2 进程内房主托管）；实装小端定点数二进制协议（10 人 20Hz 快照仅 **124 字节/帧** ≈ 2.48 KB/s 单客户端）；实现房间邀请码 + `SERVER_AUTH_KEY` 鉴权、单房硬上限 10 人、全局房间/连接上限、防洪限流、15s 心跳超时、断线重连槽位恢复，以及真正从 `HashMap` 删除空房间的 60s 僵尸房 Room GC。
+  - **超轻量家用专服 (`crates/dedicated_v3` + `Dockerfile.v3` + `docker-compose.v3.yml`)**：零外部 HTTP/WS 依赖的 RFC 6455 文本+二进制 WebSocket 专服（开启 `TCP_NODELAY` 与 `/health` 探针），静态 musl 编译进 `FROM scratch` 容器仅 **657 KB**（内存限制 32 MB）。
+  - **Godot 4.4 联机接入与真机 E2E 验收**：实装 `BinaryCodec.gd`、`WebSocketDedicatedTransport.gd`（内置可调模拟延迟队列用于弱网压测）、`NetworkManager.gd`、`ConnectOverlay.gd`（`F2` 现代毛玻璃连接弹窗 + `Enter` 气泡聊天条）及 60 FPS 弹簧插值；已在 OrbStack Docker 中实测 657 KB Rust 专服与多 Godot 4.4.1 客户端在 **150ms 模拟外网延迟**下跑通鉴权拒绝、20Hz 二进制同步、跨端气泡与断线重连（`Phase2NetSmokeTest.tscn` **7/7 PASS**）。
 - [ ] **Phase 3 — 三层大整合 + 现代大厅微玩具 + 首个 60 秒高频玩法闭环（《高压霓虹炸弹》）**
 - [ ] **Phase 4 — 正式现代写实 PBR 美术精修 + Blender Cycles 烘焙管线 + 玩法扩充与旧卡带按需整合**
 

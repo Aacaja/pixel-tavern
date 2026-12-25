@@ -14,6 +14,7 @@ var _post_mat: ShaderMaterial
 var _bubble_pool: PillBubblePool
 var _lobby_hud: LobbyHud
 var _perf_hud: PerfHud
+var _connect_overlay: ConnectOverlay
 
 
 func _ready() -> void:
@@ -57,6 +58,7 @@ func _ready() -> void:
 	_lobby_hud.quality_button_pressed.connect(func(): QualityManager.cycle_tier())
 	_lobby_hud.grayscale_button_pressed.connect(func(): GlobalPresentationBus.toggle_grayscale())
 	_lobby_hud.wipe_preview_pressed.connect(func(): GlobalPresentationBus.play_geometric_wipe())
+	_lobby_hud.connect_button_pressed.connect(func(): _connect_overlay.show_modal())
 	_ui_layer.add_child(_lobby_hud)
 
 	_perf_hud = PerfHud.new()
@@ -67,8 +69,28 @@ func _ready() -> void:
 	_perf_hud.offset_right = -18
 	_ui_layer.add_child(_perf_hud)
 
+	_connect_overlay = ConnectOverlay.new()
+	_connect_overlay.name = "ConnectOverlay"
+	_connect_overlay.connect_submitted.connect(func(url: String, code: String, key: String, pname: String, style: int):
+		NetworkManager.connect_dedicated(url, code, key, pname, style)
+	)
+	_connect_overlay.disconnect_requested.connect(func():
+		NetworkManager.disconnect_dedicated()
+		PlayerRegistry.seed_greybox_roster()
+		if _active_scene is SceneTavernLobby:
+			(_active_scene as SceneTavernLobby).rebuild_actors(PlayerRegistry.get_all_profiles())
+	)
+	_connect_overlay.chat_submitted.connect(_on_local_chat_submitted)
+	_ui_layer.add_child(_connect_overlay)
+
 	GlobalPresentationBus.grayscale_toggled.connect(_on_grayscale_toggled)
 	GlobalPresentationBus.wipe_progress_changed.connect(_on_wipe_progress)
+
+	NetworkManager.welcome_received.connect(_on_server_snapshot)
+	NetworkManager.full_snapshot_received.connect(_on_server_snapshot)
+	NetworkManager.world_binary_snapshot.connect(_on_binary_world_snapshot)
+	NetworkManager.chat_bubble_received.connect(_on_server_chat_bubble)
+	NetworkManager.server_error.connect(_on_server_error)
 
 	mount_scene(LOBBY_SCENE)
 
@@ -87,6 +109,9 @@ func mount_scene(packed_scene: PackedScene, match_config: Dictionary = {}) -> vo
 	if inst is SceneTavernLobby:
 		var lobby := inst as SceneTavernLobby
 		_bubble_pool.setup(lobby.camera, lobby.actors)
+		lobby.actors_roster_rebuilt.connect(func(new_actors: Array[ModernCharacterActor]):
+			_bubble_pool.setup(lobby.camera, new_actors)
+		)
 		lobby.actor_chat_requested.connect(func(actor: ModernCharacterActor, txt: String):
 			_bubble_pool.show_bubble(actor, txt)
 		)
@@ -99,6 +124,49 @@ func mount_scene(packed_scene: PackedScene, match_config: Dictionary = {}) -> vo
 		)
 
 
+func _on_server_snapshot(snapshot: Dictionary) -> void:
+	_connect_overlay.hide_modal()
+	PlayerRegistry.apply_server_snapshot(snapshot)
+	var pos_map: Dictionary = {}
+	for item in snapshot.get("players", []):
+		if item is Dictionary:
+			pos_map[int(item.get("slot", 0))] = Vector3(
+				float(item.get("x", 0.0)),
+				float(item.get("y", 0.0)),
+				float(item.get("z", 0.0))
+			)
+	if _active_scene is SceneTavernLobby:
+		(_active_scene as SceneTavernLobby).rebuild_actors(PlayerRegistry.get_all_profiles(), pos_map)
+
+
+func _on_binary_world_snapshot(_seq_tick: int, players: Array) -> void:
+	if _active_scene is SceneTavernLobby:
+		(_active_scene as SceneTavernLobby).apply_binary_world_snapshot(players)
+
+
+func _on_server_chat_bubble(slot: int, _display_name: String, text: String) -> void:
+	if _active_scene is SceneTavernLobby:
+		(_active_scene as SceneTavernLobby).show_slot_chat(slot, text)
+
+
+func _on_server_error(_code: String, message: String) -> void:
+	_connect_overlay.show_error(message)
+
+
+func _on_local_chat_submitted(text: String) -> void:
+	if NetworkManager.is_authed:
+		NetworkManager.send_chat(text)
+	elif _active_scene is SceneTavernLobby:
+		var lobby := _active_scene as SceneTavernLobby
+		if lobby.local_actor != null:
+			lobby.local_actor.trigger_wave_and_chat(text)
+
+
+func _process(_delta: float) -> void:
+	if _active_scene is SceneTavernLobby:
+		(_active_scene as SceneTavernLobby).input_blocked = _connect_overlay.is_typing()
+
+
 func _on_grayscale_toggled(enabled: bool) -> void:
 	_post_mat.set_shader_parameter("grayscale_amount", 1.0 if enabled else 0.0)
 
@@ -108,6 +176,27 @@ func _on_wipe_progress(p: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		var key := (event as InputEventKey).keycode
+		if key == KEY_F2:
+			if _connect_overlay.is_typing():
+				_connect_overlay.hide_modal()
+			else:
+				_connect_overlay.show_modal()
+			return
+		elif key == KEY_ENTER or key == KEY_KP_ENTER:
+			if not _connect_overlay.is_typing():
+				_connect_overlay.open_chat()
+				return
+		elif key == KEY_ESCAPE:
+			if _connect_overlay.is_typing():
+				_connect_overlay.hide_modal()
+				_connect_overlay.close_chat()
+				return
+
+	if _connect_overlay.is_typing():
+		return
+
 	if event.is_action_pressed("toggle_perf"):
 		_perf_hud.visible = not _perf_hud.visible
 	elif event.is_action_pressed("toggle_grayscale"):

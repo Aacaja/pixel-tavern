@@ -4,6 +4,8 @@ members = [
     "crates/protocol",
     "crates/server",
     "crates/client",
+    "crates/server_core",
+    "crates/dedicated_v3",
 ]
 
 [workspace.package]

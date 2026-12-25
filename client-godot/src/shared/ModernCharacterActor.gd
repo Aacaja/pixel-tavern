@@ -26,7 +26,12 @@ var accent_color: Color = Color.WHITE
 var outfit_style: int = 0
 var is_local: bool = false
 var is_ai: bool = true
+var is_remote_net: bool = false
 var is_mvp: bool = false
+var held_item_id: int = 0
+
+var _net_target_pos: Vector3 = Vector3.ZERO
+var _net_anim_state: int = 0
 
 var velocity: Vector3 = Vector3.ZERO
 var facing_left: bool = false
@@ -92,8 +97,10 @@ func configure(profile: PlayerProfile, spawn_pos: Vector3) -> void:
 	outfit_style = profile.outfit_style % ATLAS_ROWS
 	is_local = profile.is_local
 	is_ai = profile.is_ai
+	is_remote_net = (not profile.is_local) and (not profile.is_ai)
 	is_mvp = profile.is_mvp
 	position = spawn_pos
+	_net_target_pos = spawn_pos
 	_ai_target = spawn_pos
 	_ai_chat_timer = randf_range(1.2, 5.5)
 	_ai_dash_timer = randf_range(2.5, 6.5)
@@ -198,6 +205,29 @@ func trigger_hit_flash(duration: float = 0.14) -> void:
 	squash = Vector2(1.30, 0.75)
 
 
+func apply_network_state(target_pos: Vector3, facing_dir: int, anim_state: int, item_id: int, hit_flash: bool) -> void:
+	_net_target_pos = target_pos
+	facing_left = (facing_dir == 2 or facing_dir == 5 or facing_dir == 6)
+	_net_anim_state = anim_state
+	held_item_id = item_id
+	if hit_flash and hit_flash_timer <= 0.02:
+		trigger_hit_flash(0.14)
+
+
+func get_network_anim_state() -> int:
+	if wave_timer > 0.0:
+		return 5
+	if dash_timer > 0.0:
+		return 2
+	if Vector2(velocity.x, velocity.z).length() > 0.35:
+		return 1
+	return 0
+
+
+func get_facing_dir() -> int:
+	return 2 if facing_left else 3
+
+
 func step_simulation(delta: float, input_dir: Vector2, bounds_min: Vector2, bounds_max: Vector2) -> void:
 	if dash_cooldown > 0.0:
 		dash_cooldown = maxf(0.0, dash_cooldown - delta)
@@ -205,6 +235,46 @@ func step_simulation(delta: float, input_dir: Vector2, bounds_min: Vector2, boun
 		dash_timer = maxf(0.0, dash_timer - delta)
 	if wave_timer > 0.0:
 		wave_timer = maxf(0.0, wave_timer - delta)
+
+	if is_remote_net:
+		# Smooth 60 FPS spring interpolation absorbs 150-200ms WAN jitter cleanly without rubber-banding!
+		var diff := _net_target_pos - position
+		var dist := Vector2(diff.x, diff.z).length()
+		if dist > 4.2:
+			position = _net_target_pos
+			velocity = Vector3.ZERO
+		else:
+			var k := 1.0 - exp(-15.0 * delta)
+			var prev := position
+			position.x = lerpf(position.x, _net_target_pos.x, k)
+			position.z = lerpf(position.z, _net_target_pos.z, k)
+			hop_y = lerpf(hop_y, _net_target_pos.y, k)
+			velocity = (position - prev) / maxf(0.001, delta)
+		var sk_net := 1.0 - exp(-13.0 * delta)
+		squash = squash.lerp(Vector2.ONE, sk_net)
+		var net_col := 0
+		if _net_anim_state == 5:
+			net_col = 5
+		elif _net_anim_state == 2:
+			net_col = 4
+		elif _net_anim_state == 1 or Vector2(velocity.x, velocity.z).length() > 0.35:
+			anim_clock += delta * AppConstants.CHAR_ANIM_WALK_FPS
+			net_col = 2 + (int(anim_clock) % 2)
+		else:
+			anim_clock += delta * AppConstants.CHAR_ANIM_IDLE_FPS
+			net_col = int(anim_clock) % 2
+		if net_col != current_col:
+			current_col = net_col
+			_update_frame_rect(current_col)
+		if hit_flash_timer > 0.0:
+			hit_flash_timer = maxf(0.0, hit_flash_timer - delta)
+			_sprite_mesh.set_instance_shader_parameter("hit_flash", clampf(hit_flash_timer / 0.14, 0.0, 1.0))
+		else:
+			_sprite_mesh.set_instance_shader_parameter("hit_flash", 0.0)
+		_sprite_mesh.set_instance_shader_parameter("flip_x", 1.0 if facing_left else 0.0)
+		_sprite_mesh.scale = Vector3(squash.x, squash.y, 1.0)
+		_sprite_mesh.position.y = (_shared_quad.size.y * 0.5) * squash.y + hop_y
+		return
 
 	var move_dir := input_dir
 	if is_ai:

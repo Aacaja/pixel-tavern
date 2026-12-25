@@ -47,3 +47,28 @@ func set_mvp(slot: int) -> void:
 	for p in _players.values():
 		p.is_mvp = (p.slot == slot)
 	roster_changed.emit()
+
+
+func apply_server_snapshot(snapshot: Dictionary) -> void:
+	_players.clear()
+	local_slot = int(snapshot.get("your_slot", 0))
+	var list: Array = snapshot.get("players", [])
+	for item in list:
+		if not (item is Dictionary):
+			continue
+		if not bool(item.get("online", true)):
+			continue
+		var s := int(item.get("slot", 0))
+		var p := PlayerProfile.new()
+		p.slot = s
+		p.player_id = str(item.get("player_id", "slot_%02d" % s))
+		p.display_name = str(item.get("display_name", "P%d" % (s + 1)))
+		p.primary_color = AppConstants.get_player_color(s)
+		p.accent_color = AppConstants.get_player_color((s + 3) % AppConstants.MAX_PLAYERS)
+		p.outfit_style = int(item.get("outfit_style", 0)) % 4
+		p.score = int(item.get("score", 0))
+		p.is_mvp = bool(item.get("is_mvp", false))
+		p.is_local = (s == local_slot)
+		p.is_ai = false
+		_players[s] = p
+	roster_changed.emit()

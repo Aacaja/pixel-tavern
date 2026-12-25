@@ -28,21 +28,31 @@ func setup(camera: Camera3D, actors: Array[ModernCharacterActor]) -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 
-	# Pre-allocate exactly 10 sleek nameplates
+	# Clear any previous nameplates cleanly when roster/scene refreshes
+	for np in _nameplates:
+		if is_instance_valid(np.root):
+			np.root.queue_free()
+	_nameplates.clear()
+	if _bubble_pool != null:
+		_active_bubbles.clear()
+		_bubble_pool.release_all()
+
+	# Pre-allocate sleek nameplates for current actors
 	for actor in actors:
 		var np := _create_nameplate(actor)
 		_nameplates.append(np)
 
-	# Prewarm object pool of 12 modern pill chat bubbles (reused across all 10 players)
-	_bubble_pool = ObjectPool.new(
-		func(): return _create_bubble_slot(),
-		func(slot: BubbleSlot):
-			slot.actor = null
-			slot.ttl = 0.0
-			slot.root.visible = false,
-		12,
-		16
-	)
+	# Prewarm object pool of 12 modern pill chat bubbles once
+	if _bubble_pool == null:
+		_bubble_pool = ObjectPool.new(
+			func(): return _create_bubble_slot(),
+			func(slot: BubbleSlot):
+				slot.actor = null
+				slot.ttl = 0.0
+				slot.root.visible = false,
+			12,
+			16
+		)
 
 
 func _create_nameplate(actor: ModernCharacterActor) -> NameplateSlot:

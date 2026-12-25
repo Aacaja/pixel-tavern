@@ -23,13 +23,18 @@ var vfx_mgr: ModernVfxManager
 var glb_loader: GlbDualUvLoader
 
 var actors: Array[ModernCharacterActor] = []
+var actors_by_slot: Dictionary = {} # slot (int) -> ModernCharacterActor
+var _actors_root: Node3D = null
 var local_actor: ModernCharacterActor = null
 var _gather_ring: MeshInstance3D = null
 var _gather_mat: StandardMaterial3D = null
 var _elapsed: float = 0.0
+var _net_send_accum: float = 0.0
 var _base_cam_pos: Vector3 = Vector3(0.0, 7.6, 12.2)
+var input_blocked: bool = false
 
 signal actor_chat_requested(actor: ModernCharacterActor, text: String)
+signal actors_roster_rebuilt(actors: Array[ModernCharacterActor])
 
 
 func get_scene_id() -> String:
@@ -192,27 +197,73 @@ func _setup_vfx_and_actors(player_list: Array) -> void:
 	add_child(vfx_mgr)
 	vfx_mgr.setup(light_pool)
 
-	var actors_root := Node3D.new()
-	actors_root.name = "Players10"
-	add_child(actors_root)
+	_actors_root = Node3D.new()
+	_actors_root.name = "Players10"
+	add_child(_actors_root)
+
+	rebuild_actors(player_list)
+
+
+func rebuild_actors(player_list: Array, server_positions: Dictionary = {}) -> void:
+	if _actors_root == null:
+		return
+	for c in _actors_root.get_children():
+		c.queue_free()
+	actors.clear()
+	actors_by_slot.clear()
+	local_actor = null
 
 	for i in range(player_list.size()):
 		var profile: PlayerProfile = player_list[i]
 		var actor := ModernCharacterActor.new()
 		actor.name = "Player_%02d" % profile.slot
-		var angle := (float(i) / maxf(1.0, float(player_list.size()))) * TAU
-		var radius := 0.0 if i == 0 else randf_range(2.2, 4.4)
-		var spawn := Vector3(cos(angle) * radius, 0.0, 0.75 + sin(angle) * radius * 0.55)
+		var spawn: Vector3
+		if server_positions.has(profile.slot):
+			spawn = server_positions[profile.slot]
+		else:
+			var angle := (float(i) / maxf(1.0, float(player_list.size()))) * TAU
+			var radius := 0.0 if i == 0 else randf_range(2.2, 4.4)
+			spawn = Vector3(cos(angle) * radius, 0.0, 0.75 + sin(angle) * radius * 0.55)
 		spawn.x = clampf(spawn.x, WALK_MIN.x, WALK_MAX.x)
 		spawn.z = clampf(spawn.z, WALK_MIN.y, WALK_MAX.y)
 
-		actors_root.add_child(actor)
+		_actors_root.add_child(actor)
 		actor.configure(profile, spawn)
 		actor.request_chat_bubble.connect(_on_actor_chat)
 		actor.request_party_burst.connect(_on_actor_burst)
 		actors.append(actor)
+		actors_by_slot[profile.slot] = actor
 		if profile.is_local:
 			local_actor = actor
+
+	actors_roster_rebuilt.emit(actors)
+
+
+func apply_binary_world_snapshot(players_data: Array) -> void:
+	for p in players_data:
+		var sl := int(p["slot"])
+		var actor: ModernCharacterActor = actors_by_slot.get(sl, null)
+		if actor == null:
+			continue
+		if actor.is_local:
+			if bool(p["hit_flash"]):
+				actor.trigger_hit_flash(0.14)
+			continue
+		actor.apply_network_state(
+			p["pos"],
+			int(p["facing_dir"]),
+			int(p["anim_state"]),
+			int(p["held_item_id"]),
+			bool(p["hit_flash"])
+		)
+
+
+func show_slot_chat(slot: int, text: String) -> void:
+	var actor: ModernCharacterActor = actors_by_slot.get(slot, null)
+	if actor != null:
+		actor_chat_requested.emit(actor, text)
+		actor.wave_timer = 0.55
+		vfx_mgr.spawn_party_burst(actor.global_position, actor.primary_color, false)
 
 
 func _on_actor_chat(actor: ModernCharacterActor, text: String) -> void:
@@ -234,18 +285,26 @@ func _on_quality_changed(_tier: int) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if local_actor == null:
+	if local_actor == null or input_blocked:
 		return
 	if event.is_action_pressed("dash"):
 		local_actor.trigger_dash()
 		GlobalPresentationBus.add_trauma(0.14)
+		if NetworkManager.is_authed:
+			NetworkManager.send_lobby_action("dash", local_actor.position.x, local_actor.position.z)
 	elif event.is_action_pressed("interact"):
 		local_actor.trigger_hit_flash(0.14)
 		vfx_mgr.spawn_party_burst(local_actor.global_position, local_actor.primary_color, false)
 		GlobalPresentationBus.add_trauma(0.30)
 		GlobalPresentationBus.trigger_hit_stop(0.045)
+		if NetworkManager.is_authed:
+			var aim_x := local_actor.position.x + (-2.5 if local_actor.facing_left else 2.5)
+			NetworkManager.send_lobby_action("throw_mug", aim_x, local_actor.position.z)
 	elif event.is_action_pressed("emote"):
-		local_actor.trigger_wave_and_chat("现代写实 HD-2D · 60 FPS 拉满！")
+		if NetworkManager.is_authed:
+			NetworkManager.send_chat("现代写实 HD-2D · 60 FPS 拉满！")
+		else:
+			local_actor.trigger_wave_and_chat("现代写实 HD-2D · 60 FPS 拉满！")
 
 
 func _process(delta: float) -> void:
@@ -256,17 +315,30 @@ func _process(delta: float) -> void:
 
 	# Local player movement input (WASD / Arrows)
 	var move_in := Vector2.ZERO
-	if Input.is_action_pressed("move_left"):
-		move_in.x -= 1.0
-	if Input.is_action_pressed("move_right"):
-		move_in.x += 1.0
-	if Input.is_action_pressed("move_up"):
-		move_in.y -= 1.0
-	if Input.is_action_pressed("move_down"):
-		move_in.y += 1.0
+	if not input_blocked:
+		if Input.is_action_pressed("move_left"):
+			move_in.x -= 1.0
+		if Input.is_action_pressed("move_right"):
+			move_in.x += 1.0
+		if Input.is_action_pressed("move_up"):
+			move_in.y -= 1.0
+		if Input.is_action_pressed("move_down"):
+			move_in.y += 1.0
 
 	for actor in actors:
 		actor.step_simulation(delta, move_in if actor.is_local else Vector2.ZERO, WALK_MIN, WALK_MAX)
+
+	# 20Hz compact binary local position upload to Dedicated Server when authenticated
+	if NetworkManager.is_authed and local_actor != null:
+		_net_send_accum += delta
+		if _net_send_accum >= 0.05:
+			_net_send_accum = 0.0
+			NetworkManager.send_player_input(
+				Vector3(local_actor.position.x, local_actor.hop_y, local_actor.position.z),
+				local_actor.get_facing_dir(),
+				local_actor.get_network_anim_state(),
+				local_actor.held_item_id
+			)
 
 	# Subtle priority-0 dynamic TV wall shimmer & DJ neon pulse inside LightPool (evicted immediately by VFX!)
 	if light_pool != null:
