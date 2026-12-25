@@ -319,7 +319,10 @@ export class FirepowerController {
       this.battle ? null : this.seat,
       view.personal,
       view.won,
+      view.advanced,
+      view.can_set_difficulty,
       view.wave,
+      view.wave_hp,
     ]);
     if (this.lastKey === key) {
       const squad = this.top.querySelector<HTMLElement>('.fp-squad');
@@ -361,7 +364,7 @@ export class FirepowerController {
     put('wall', frame.wall);
     put('count', frame.enemies.length);
     const boss = frame.enemies.find((e) => e.kind >= 5);
-    if (boss) put('boss', boss.hp + ' / ' + boss.max_hp);
+    put('boss', boss ? boss.hp + ' / ' + boss.max_hp : '已击破');
     const fill = this.top.querySelector<HTMLElement>('.fp-life i');
     if (fill) fill.style.width = Math.max(0, frame.wall) + '%';
     const me = frame.turrets.find((t) => t.seat === this.seat.seat_idx);
@@ -375,6 +378,39 @@ export class FirepowerController {
     if (totals) totals.innerHTML = rollStats(frame, this.seat);
   }
 
+  private difficulty() {
+    const { advanced, can_set_difficulty } = this.view;
+    if (typeof advanced !== 'boolean') return '';
+    const mode = advanced ? '进阶' : '普通';
+    const change = can_set_difficulty === true;
+    const title =
+      mode + '难度' +
+      (change ? ' · 点击切换至' + (advanced ? '普通' : '进阶') : '') +
+      '。进阶第 4 夜起增强，蜂后和巨像带护卫。开局者可在首日无人就绪时切换。';
+    const badge = icon(advanced ? 'boltUp' : 'rune') + (this.battle ? '' : mode);
+    const tint = advanced
+      ? 'color:#ffb473;border-color:#ba6b42;background:#492c29'
+      : 'color:#89e2ff;border-color:#427ca1;background:#15374b';
+    const attr = ' data-difficulty="' + (advanced ? 'advanced' : 'normal') + '"';
+    if (change)
+      return btn(
+        'difficulty',
+        badge + '<span style="font-size:13px">' + icon('refresh') + '</span>',
+        title,
+        '',
+        attr + ' style="gap:6px;padding:5px 10px;' + tint + '"',
+      );
+    return (
+      '<span tabindex="0" class="fp-row"' +
+      attr +
+      hint(title) +
+      'style="gap:5px;padding:5px;border:1px solid;border-radius:5px;' +
+      tint +
+      '">' +
+      badge +
+      '</span>'
+    );
+  }
   private header() {
     const v = this.view,
       wall = v.wall,
@@ -426,6 +462,7 @@ export class FirepowerController {
             : '');
     return (
       title +
+      this.difficulty() +
       '<div class="fp-squad' +
       (v.stage === 'Battle' ? ' fp-scoreboard' : '') +
       '">' +
@@ -486,7 +523,6 @@ export class FirepowerController {
   }
   private intelList() {
     const v = this.view;
-    const scale = [0, 0.22, 0.32, 0.46, 1, 0.78, 1, 1, 1.5, 2.1, 1, 3.2, 1][v.day];
     return (
       '<div class="fp-enemies">' +
       v.wave
@@ -502,10 +538,8 @@ export class FirepowerController {
               img(enemyPortrait(k)) +
               '<div>×' +
               n +
-              '<span>' +
-              icon('heart') +
-              Math.round(Number(MONSTERS[k][2]) * scale) * v.seats.length +
-              '</span></div></button>',
+              (v.wave_hp?.[k] == null ? '' : '<span>' + icon('heart') + v.wave_hp[k] + '</span>') +
+              '</div></button>',
         )
         .join('') +
       '</div>'
@@ -964,7 +998,7 @@ export class FirepowerController {
       if (s) text = overview(s, this.frame);
     } else if (a.enemy) {
       const kind = Number(a.enemy);
-      const [name, , , speed, harm, action, tip] = MONSTERS[kind];
+      const [name, speed, harm, action, tip] = MONSTERS[kind];
       const heal = (kind === 7 ? 450 : 25) * this.view.seats.length;
       text =
         '<strong>' +
@@ -1077,6 +1111,10 @@ export class FirepowerController {
     }
     this.hide();
     switch (act) {
+      case 'difficulty':
+        if (this.view.can_set_difficulty === true && typeof this.view.advanced === 'boolean')
+          this.send({ Difficulty: { advanced: !this.view.advanced } });
+        break;
       case 'test':
         this.send({ Practice: { active: true } });
         break;

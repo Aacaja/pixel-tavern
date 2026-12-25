@@ -70,11 +70,15 @@ pub struct BattleSim {
 
 impl BattleSim {
     pub fn new(day: u8, wall: i32, seats: &[FpSeatView], seed: u64) -> Self {
+        Self::for_night(day, wall, seats, seed, false)
+    }
+
+    pub fn for_night(day: u8, wall: i32, seats: &[FpSeatView], seed: u64, advanced: bool) -> Self {
         // Keep the day seed independent of the number of random decisions made
         // by players earlier in the run.
         let mut rng = StdRng::seed_from_u64(seed ^ (u64::from(day) << 48));
         let count = seats.len().clamp(1, 4);
-        let mobs = swarm::spawn(day, count, seed, &mut rng);
+        let mobs = swarm::spawn(day, count, seed, advanced, &mut rng);
         let players = seats
             .iter()
             .take(count)

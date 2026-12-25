@@ -2,10 +2,8 @@
 use super::*;
 
 // Worker, guard, healer, drummer, ram, bull, turtle, queen, colossus.
-const LIFE: [i32; 9] = [34, 132, 62, 75, 88, 2600, 6600, 8800, 18000];
 const SPEED: [f32; 9] = [1.35, 1.05, 1.1, 1.15, 1.2, 0.68, 0.48, 0.52, 0.4];
 const BREACH: [i32; 9] = [2, 3, 2, 2, 6, 16, 28, 32, 100];
-const HP_PERCENT: [i32; 13] = [0, 22, 32, 46, 100, 78, 100, 100, 150, 210, 100, 320, 100];
 
 #[derive(Default, Debug)]
 pub(super) struct Enemy {
@@ -122,8 +120,15 @@ impl Enemy {
     }
 }
 
-pub(super) fn spawn(day: u8, count: usize, seed: u64, rng: &mut StdRng) -> Vec<Enemy> {
-    let plan = data::wave(day, seed);
+pub(super) fn spawn(
+    day: u8,
+    count: usize,
+    seed: u64,
+    advanced: bool,
+    rng: &mut StdRng,
+) -> Vec<Enemy> {
+    let plan = data::wave(day, seed, advanced);
+    let life = data::wave_hp(day, count, advanced);
     let mut order = Vec::new();
     // Front armour, rams, interleaved healers/drummers, then the swarm.
     for k in [1, 4] {
@@ -164,7 +169,7 @@ pub(super) fn spawn(day: u8, count: usize, seed: u64, rng: &mut StdRng) -> Vec<E
             } else {
                 1. + row as f32 * 2. + rng.gen_range(-0.32..0.32)
             };
-            let hp = ((LIFE[k] * HP_PERCENT[day as usize] + 50) / 100) * count as i32;
+            let hp = life[k];
             Enemy {
                 kind: k as u8,
                 x,

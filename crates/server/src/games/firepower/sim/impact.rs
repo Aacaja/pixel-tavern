@@ -45,8 +45,8 @@ impl BattleSim {
         m.oil = self.tick + duration;
     }
 
-    fn ignite(&mut self, u: usize, i: usize, a: Stats) {
-        let amount = a.fire + self.players[u].fire;
+    fn ignite(&mut self, u: usize, i: usize, a: Stats, with_skills: bool) {
+        let amount = a.fire + if with_skills { self.players[u].fire } else { 0 };
         self.mobs[i].ignite(u, amount);
         let p = &mut self.players[u];
         p.event(Event::Ignite, self.tick);
@@ -78,6 +78,7 @@ impl BattleSim {
             p.crits += 1;
             p.event(Event::Crit, self.tick)
         }
+        let firework = source.is_some_and(|i| p.deck[i].spec.id == 43);
         for (j, c) in p.deck.iter_mut().enumerate() {
             if Some(j) == source {
                 continue;
@@ -90,7 +91,7 @@ impl BattleSim {
                         c.queue(self.tick + 1, Proc::Fire(None));
                     }
                 }
-                43 if crit => c.queue(self.tick + 1, Proc::Fire(None)),
+                43 if crit && !firework => c.queue(self.tick + 1, Proc::Fire(None)),
                 _ => (),
             }
         }
@@ -195,7 +196,7 @@ impl BattleSim {
         }
 
         if primary && a.fire > 0 {
-            self.ignite(u, i, a)
+            self.ignite(u, i, a, first)
         }
         if primary && a.enchant == 8 {
             self.bounce(s, i, (damage as f32 * 0.6).round() as i32, false)
@@ -299,7 +300,7 @@ impl BattleSim {
                         self.oil(u, j, a.oil)
                     }
                 }
-                12 => self.ignite(u, i, a),
+                12 => self.ignite(u, i, a, true),
                 13 => {
                     let y = self.mobs[i].y;
                     let mut remaining = rank([4, 6, 9, 12]);
@@ -327,7 +328,7 @@ impl BattleSim {
                             .collect()
                     };
                     for j in targets {
-                        self.ignite(u, j, a)
+                        self.ignite(u, j, a, true)
                     }
                 }
                 33 => {

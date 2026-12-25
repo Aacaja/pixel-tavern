@@ -113,6 +113,8 @@ impl Player {
 }
 
 pub struct FirepowerEngine {
+    starter: usize,
+    advanced: bool,
     players: Vec<Player>,
     day: u8,
     seed: u64,
@@ -127,8 +129,11 @@ pub struct FirepowerEngine {
     sequence: u64,
 }
 impl FirepowerEngine {
-    pub fn new(participants: Vec<EnginePlayer>) -> Self {
-        Self::new_with_seed(participants, rand::random())
+    pub fn new(participants: Vec<EnginePlayer>, starter: usize) -> Self {
+        Self {
+            starter,
+            ..Self::new_with_seed(participants, rand::random())
+        }
     }
     pub fn new_with_seed(participants: Vec<EnginePlayer>, seed: u64) -> Self {
         let mut rng = StdRng::seed_from_u64(seed);
@@ -140,6 +145,8 @@ impl FirepowerEngine {
             .collect();
         Self {
             players,
+            starter: 0,
+            advanced: false,
             day: 1,
             seed,
             stage: FpStage::Prep,
@@ -156,6 +163,20 @@ impl FirepowerEngine {
     fn index(&self, id: &str) -> Option<usize> {
         self.players.iter().position(|p| p.id == id)
     }
+    fn can_set_difficulty(&self, i: usize) -> bool {
+        let starter = self
+            .players
+            .get(self.starter)
+            .filter(|p| p.seat.online)
+            .map(|_| self.starter)
+            .or_else(|| self.players.iter().position(|p| p.seat.online));
+        self.day == 1
+            && self.stage == FpStage::Prep
+            && starter == Some(i)
+            && self.ranges[i].is_none()
+            && !self.players.iter().any(|p| p.seat.ready)
+    }
+
     fn seats(&self) -> Vec<FpSeatView> {
         self.players.iter().map(|p| p.seat.clone()).collect()
     }
@@ -170,11 +191,12 @@ impl FirepowerEngine {
         }
         match self.stage {
             FpStage::Prep => {
-                self.sim = Some(BattleSim::new(
+                self.sim = Some(BattleSim::for_night(
                     self.day,
                     self.wall,
                     &self.seats(),
                     self.seed,
+                    self.advanced,
                 ));
                 self.stage = FpStage::Battle;
                 for p in &mut self.players {
@@ -248,6 +270,14 @@ impl GameEngine for FirepowerEngine {
         let GameAction::Firepower(action) = action else {
             return Err("无效操作".into());
         };
+        if let FpAction::Difficulty { advanced } = action {
+            if !self.can_set_difficulty(i) {
+                return Err("仅开局者可在首日全员未就绪时调整难度".into());
+            }
+            self.advanced = advanced;
+            self.sequence += 1;
+            return Ok(ActionOutcome::default());
+        }
         if let FpAction::Practice { active } = action {
             if self.stage != FpStage::Prep || self.players[i].seat.ready {
                 return Err("仅整备时可以试射".into());
@@ -309,6 +339,7 @@ impl GameEngine for FirepowerEngine {
             seat.seat_idx = 0;
             return GameView::Firepower(FirepowerView {
                 stage: FpStage::Practice,
+                advanced: self.advanced,
                 day: self.day,
                 wall: self.wall,
                 me: Some(0),
@@ -324,7 +355,10 @@ impl GameEngine for FirepowerEngine {
             me: me.map(|i| i as u8),
             seats: self.seats(),
             personal: me.map(|i| self.players[i].personal.clone()),
-            wave: data::wave(self.day, self.seed).to_vec(),
+            advanced: self.advanced,
+            can_set_difficulty: me.is_some_and(|i| self.can_set_difficulty(i)),
+            wave: data::wave(self.day, self.seed, self.advanced).to_vec(),
+            wave_hp: data::wave_hp(self.day, self.players.len(), self.advanced).to_vec(),
             elite: data::elite(self.day, self.seed),
             report: self.report.clone(),
             lost: self.lost,

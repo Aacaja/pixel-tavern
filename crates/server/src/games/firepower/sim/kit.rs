@@ -284,6 +284,7 @@ pub(super) struct Turret {
     pub aim: (f32, f32),
     pub damage: i32,
     pub hits: i32,
+    pub weapon_hastes: i32,
     pub kills: u32,
     pub shots: i32,
     pub crits: i32,
@@ -292,6 +293,7 @@ pub(super) struct Turret {
     pub poison_kills: i32,
     pub non_bounce_hits: i32,
     pub ammo: i32,
+    pub belt: Option<usize>,
     pub bonus: i32,
     pub crit: i32,
     pub fire: i32,
@@ -316,6 +318,7 @@ impl Turret {
         let first = cards.iter().position(Stats::weapon);
         let last = cards.iter().rposition(Stats::weapon);
         self.first_gun = cards.iter().position(Stats::gun);
+        self.belt = cards.iter().position(|a| matches!(a.id, 1 | 2 | 4));
         let timers = cards.iter().enumerate().filter(|(_, a)| a.gun());
         self.slowest = timers.clone().min_by_key(|(_, a)| -a.cd).map(|(i, _)| i);
         let fastest = timers.min_by_key(|(_, a)| a.cd).map(|(i, _)| i);
@@ -415,9 +418,6 @@ impl Turret {
         }
         let (threshold, aim, burn) = match ev {
             Haste => {
-                if s.proc("P02", n, [0, 4, 3, 2]) {
-                    self.bonus += 2
-                }
                 for c in &mut self.deck {
                     if c.spec.id == 9 {
                         c.queue(tick + 1, Proc::Fire(None))
@@ -436,7 +436,7 @@ impl Turret {
             Crit => (5, "R07", "R08"),
             Hit => {
                 if s.proc("P01", n, [0, 20, 16, 12]) {
-                    self.ammo += 1
+                    self.ammo = (self.ammo + 1).min(s.value("P01", [0, 8, 10, 12]))
                 }
                 (25, "R10", "R11")
             }
@@ -465,6 +465,12 @@ impl Turret {
                 return false;
             }
             c.haste = (c.haste + amount + self.skills.get("X07") * 2).min(40);
+            if c.spec.gun() {
+                self.weapon_hastes += 1;
+                if self.skills.proc("P02", self.weapon_hastes, [0, 4, 3, 2]) {
+                    self.bonus += 2
+                }
+            }
             self.event(Event::Haste, tick);
         } else {
             if c.loaded >= c.spec.cd {

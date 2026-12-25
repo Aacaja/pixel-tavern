@@ -1186,6 +1186,10 @@ impl ServerState {
         t.generation += 1;
         t.spectators.clear();
         let opts = LobbyOptions {
+            starter: participants
+                .iter()
+                .position(|p| p.device_id == actor_id)
+                .unwrap_or(0),
             revolver_mode: t.revolver_mode,
             gun_rule: t.gun_rule,
         };

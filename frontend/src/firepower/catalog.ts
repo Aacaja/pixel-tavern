@@ -14,12 +14,11 @@ export interface Entry {
 }
 
 export const CATALOG: Record<string, Entry> = pool;
-export const MONSTERS: string[][] = [
-  ['工虫', '36', '34', '1.24–1.47', '2', '追上前排，吸引自动火力。', '趁工虫密集时用范围武器。'],
+// Enemy counts and HP are supplied by the room for the active difficulty.
+export const MONSTERS: [name: string, speed: string, breach: string, action: string, tip: string][] = [
+  ['工虫', '1.24–1.47', '2', '追上前排，吸引自动火力。', '趁工虫密集时用范围武器。'],
   [
     '铁盾虫',
-    '6',
-    '132',
     '1.05',
     '3',
     '护甲 1。3.5 格内就近保护两只非盾同伴，所受直击伤害降低 40%。',
@@ -27,8 +26,6 @@ export const MONSTERS: string[][] = [
   ],
   [
     '蜜蜂医师',
-    '3',
-    '62',
     '1.1',
     '2',
     '每 3 秒治疗 4 格内缺血最多的一名同伴 {heal} 点。',
@@ -36,8 +33,6 @@ export const MONSTERS: string[][] = [
   ],
   [
     '战鼓虫',
-    '3',
-    '75',
     '1.15',
     '2',
     '每 4 秒令 3.75 格内其他同伴提速 50%，持续 2 秒。',
@@ -45,18 +40,14 @@ export const MONSTERS: string[][] = [
   ],
   [
     '撞锤虫',
-    '6',
-    '88',
     '1.2',
     '6',
     '距墙 5 格内移速翻倍，可再受鼓舞。',
     '浸油拖慢冲锋，接近红线前集中火力。',
   ],
-  ['破门牛', '1', '2600', '0.68', '16', '离墙 6 格开始冲锋，移速翻倍。', '第 4 夜 · 尽早启动，冲锋前浸油。'],
+  ['破门牛', '0.68', '16', '离墙 6 格开始冲锋，移速翻倍。', '第 4 夜 · 尽早启动，冲锋前浸油。'],
   [
     '山背龟',
-    '1',
-    '6600',
     '0.48',
     '28',
     '护甲 3。缓慢前进，生命极厚。',
@@ -64,8 +55,6 @@ export const MONSTERS: string[][] = [
   ],
   [
     '蜂后',
-    '1',
-    '8800',
     '0.52',
     '32',
     '每 6 秒恢复 {heal} 生命。',
@@ -73,8 +62,6 @@ export const MONSTERS: string[][] = [
   ],
   [
     '熔岩巨像',
-    '1',
-    '18000',
     '0.4',
     '100',
     '护甲 2。低于半血后移速翻倍。',

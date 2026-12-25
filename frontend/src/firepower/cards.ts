@@ -47,7 +47,10 @@ export type View = {
   me: number | null;
   seats: Seat[];
   personal: Personal | null;
+  advanced?: boolean;
+  can_set_difficulty?: boolean;
   wave: number[];
+  wave_hp?: number[];
   elite: number | null;
   report: Frame | null;
   repaired: number;

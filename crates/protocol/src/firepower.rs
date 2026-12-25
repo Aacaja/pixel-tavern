@@ -10,6 +10,10 @@ pub const FP_WAREHOUSE_CAP: u8 = 10;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum FpAction {
+    Difficulty {
+        #[serde(default)]
+        advanced: bool,
+    },
     Practice {
         active: bool,
     },
@@ -130,6 +134,13 @@ pub struct FpPersonal {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FirepowerView {
+    #[serde(default)]
+    pub advanced: bool,
+    #[serde(default)]
+    pub can_set_difficulty: bool,
+    /// Actual starting HP by enemy kind for the whole table.
+    #[serde(default)]
+    pub wave_hp: Vec<i32>,
     pub stage: FpStage,
     pub day: u8,
     pub wall: i32,

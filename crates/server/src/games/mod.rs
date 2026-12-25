@@ -8,6 +8,7 @@ use protocol::{EnginePlayer, GameEngine, GameMode, GunRule, RevolverMode};
 /// Room-level configuration passed to the selected game cartridge when launching a match.
 #[derive(Debug, Clone, Copy)]
 pub struct LobbyOptions {
+    pub starter: usize,
     pub revolver_mode: RevolverMode,
     pub gun_rule: GunRule,
 }
@@ -27,6 +28,8 @@ pub fn create_engine(
         )),
         GameMode::Doudizhu => Box::new(doudizhu::DoudizhuEngine::new(participants)),
         GameMode::Duel => Box::new(duel::Duel::new(participants)),
-        GameMode::Firepower => Box::new(firepower::FirepowerEngine::new(participants)),
+        GameMode::Firepower => {
+            Box::new(firepower::FirepowerEngine::new(participants, opts.starter))
+        }
     }
 }

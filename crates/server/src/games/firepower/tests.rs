@@ -279,107 +279,44 @@ fn full_campaign_has_twelve_shared_nights_and_one_final_result() {
     }
 }
 
-// A fixed shopping strategy using only the same views and actions as a real seat.
-// Prefer skills, attack speed and cheap guns. Leave an incompatible offer behind.
-fn shop_for_speed(g: &mut FirepowerEngine, i: u8) {
-    let v = view(g, i);
-    let routes = v.personal.unwrap().routes;
-    let index = routes
-        .iter()
-        .enumerate()
-        .max_by_key(|(_, r)| match r.name.as_str() {
-            "祭坛" if r.preview[0].code != "F02" => 7,
-            "附魔" => 6,
-            "技能" => 5,
-            "军火" => 4,
-            "机械" => 3,
-            "战利品" if v.day > 4 => 2,
-            "化工" => 1,
-            _ => 0,
-        })
-        .unwrap()
-        .0 as u8;
-    act(g, i, FpAction::Visit { index }).unwrap();
-    let mut offers = view(g, i).personal.unwrap().offers;
-    offers.sort_by_key(|o| match o.code.as_str() {
-        "E01" => 0,
-        "B18" | "B22" => 1,
-        "B10" | "B02" => 2,
-        _ => 3,
-    });
-    for o in offers {
-        let v = view(g, i);
-        let p = &v.seats[i as usize];
-        let shop = v.personal.unwrap();
-        let Some(current) = shop.offers.iter().find(|x| x.id == o.id) else {
-            continue;
-        };
-        let target = o
-            .targets
-            .iter()
-            .find(|t| p.deck.iter().any(|b| b.id == **t))
-            .copied();
-        if o.price > p.gold || target.is_some_and(|id| !current.targets.contains(&id)) {
-            continue;
-        }
-        let used: u8 = p.deck.iter().map(|b| data::size(&b.code)).sum();
-        let buy = match o.code.as_str() {
-            "B02" | "B10" | "B16" | "B18" | "B22" | "B09" | "B64" => {
-                target.is_some() || used + data::size(&o.code) <= p.capacity
-            }
-            "E01" | "E09" | "E12" | "E03" => target.is_some(),
-            "J01" | "J02" | "J03" | "J04" | "J06" => target.is_some() && shop.bought < 2,
-            "F02" => used < p.capacity,
-            _ => !matches!(
-                data::pool()[&o.code].source.as_str(),
-                "建筑" | "附魔" | "战利品"
-            ),
-        };
-        if buy {
-            act(
-                g,
-                i,
-                FpAction::Buy {
-                    id: o.id,
-                    bag: false,
-                    slot: None,
-                    target,
-                },
-            )
-            .unwrap();
-        }
-    }
-    act(g, i, FpAction::Next).unwrap();
-}
+mod balance;
 
 #[test]
-fn four_players_can_win_twelve_nights_using_regular_shop_actions() {
-    let mut g = seeded_game(4, 18);
-    let mut totals = [0; 4];
-    for day in 1..=12 {
-        for i in 0..4 {
-            for _ in 0..5 {
-                shop_for_speed(&mut g, i);
-            }
-            act(&mut g, i, FpAction::Ready { ready: true }).unwrap();
-        }
-        night(&mut g);
-        let v = view(&g, 0);
-        assert_eq!(v.day, day);
-        assert!(v.wall > 0, "defeated on night {day}");
-        for t in v.report.unwrap().turrets {
-            let u = t.seat as usize;
-            totals[u] += t.damage;
-            assert_eq!(v.seats[u].damage, totals[u]);
-        }
-        if day < 12 {
-            for i in 0..4 {
-                act(&mut g, i, FpAction::Continue).unwrap();
-            }
-        }
+fn difficulty_is_authoritative_and_locks_on_the_first_night() {
+    let mut g = game(3);
+    g.starter = 1;
+    let set = |advanced| FpAction::Difficulty { advanced };
+    assert!(view(&g, 1).can_set_difficulty);
+    assert!(!view(&g, 0).advanced);
+    for i in [0, 2, 3] {
+        assert!(!view(&g, i).can_set_difficulty);
+        assert!(act(&mut g, i, set(true)).is_err());
     }
-    assert!(g.is_finished());
-    assert!((0..4).all(|i| view(&g, i).won));
+    act(&mut g, 1, set(true)).unwrap();
+    assert!((0..=3).all(|i| view(&g, i).advanced));
+    g.set_player_online("1", false);
+    assert!(view(&g, 0).can_set_difficulty);
+    act(&mut g, 0, set(false)).unwrap();
+    g.set_player_online("1", true);
+    assert!(!view(&g, 0).can_set_difficulty);
+    act(&mut g, 1, set(true)).unwrap();
+    ready(&mut g, 0);
+    assert!(!view(&g, 1).can_set_difficulty);
+    assert!(act(&mut g, 1, set(false)).is_err());
+    act(&mut g, 0, FpAction::Ready { ready: false }).unwrap();
+    assert!(view(&g, 1).can_set_difficulty);
+    act(&mut g, 0, FpAction::Ready { ready: true }).unwrap();
+    ready(&mut g, 1);
+    ready(&mut g, 2);
+    assert!(act(&mut g, 1, set(false)).is_err());
+    night(&mut g);
+    for i in 0..3 {
+        act(&mut g, i, FpAction::Continue).unwrap();
+    }
+    assert!(act(&mut g, 1, set(false)).is_err());
+    let v = view(&g, 1);
+    assert!(v.advanced && !v.can_set_difficulty && v.day == 2);
+    assert_eq!(v.wave_hp, data::wave_hp(2, 3, true));
 }
 
 #[test]

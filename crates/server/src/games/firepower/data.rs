@@ -128,9 +128,32 @@ pub fn accepts(b: &FpItem, code: &str) -> bool {
     }
 }
 
+// Per-player HP. Swarms and bosses have different time windows at the wall.
+// First three nights teach the same openings in both modes. Escorts on boss
+// nights use the same swarm curve, independently of the boss's own HP.
+pub fn wave_hp(day: u8, players: usize, advanced: bool) -> [i32; 9] {
+    let (percent, bosses) = if advanced {
+        (
+            [0, 22, 26, 32, 40, 45, 57, 85, 115, 198, 250, 370, 420],
+            [1650, 6800, 20000, 82000],
+        )
+    } else {
+        (
+            [0, 22, 26, 32, 36, 39, 48, 75, 96, 167, 235, 310, 360],
+            [1250, 5000, 14500, 60000],
+        )
+    };
+    let mut hp = [34, 132, 62, 75, 88, 0, 0, 0, 0];
+    for life in &mut hp[..5] {
+        *life = (*life * percent[day as usize] + 50) / 100;
+    }
+    hp[5..].copy_from_slice(&bosses);
+    hp.map(|life| life * players as i32)
+}
+
 // One seed per campaign. Only small substitutions are allowed so the HP budget
 // stays within 5% and the pre-battle preview exactly matches tonight's wave.
-pub fn wave(day: u8, seed: u64) -> [u8; 9] {
+pub fn wave(day: u8, seed: u64, advanced: bool) -> [u8; 9] {
     let mut counts = match day {
         1 => [14, 0, 0, 0, 0, 0, 0, 0, 0],
         2 => [20, 1, 0, 0, 1, 0, 0, 0, 0],
@@ -141,12 +164,14 @@ pub fn wave(day: u8, seed: u64) -> [u8; 9] {
         7 => [0, 0, 0, 0, 0, 0, 1, 0, 0],
         8 => [40, 6, 4, 4, 6, 0, 0, 0, 0],
         9 => [44, 7, 4, 4, 7, 0, 0, 0, 0],
+        10 if advanced => [0, 2, 1, 1, 2, 0, 0, 1, 0],
         10 => [0, 0, 0, 0, 0, 0, 0, 1, 0],
         11 => [46, 8, 5, 5, 8, 0, 0, 0, 0],
+        12 if advanced => [0, 3, 2, 2, 5, 0, 0, 0, 1],
         12 => [0, 0, 0, 0, 0, 0, 0, 0, 1],
         _ => [0; 9],
     };
-    if counts[2] > 0 {
+    if counts[0] > 0 && counts[2] > 0 {
         let mut rng = StdRng::seed_from_u64(seed ^ u64::from(day));
         // Swapping a worker and a shield for two rams costs 10 HP before scaling.
         if rng.gen_bool(0.5) {

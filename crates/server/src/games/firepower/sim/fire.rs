@@ -184,7 +184,7 @@ impl BattleSim {
                 }
             }
             _ => {
-                let n = (a.shots + if matches!(a.id, 1 | 2 | 4) { p.ammo } else { 0 }) * count;
+                let n = (a.shots + if p.belt == Some(i) { p.ammo } else { 0 }) * count;
                 self.volleys.push(Volley {
                     u,
                     card: i,

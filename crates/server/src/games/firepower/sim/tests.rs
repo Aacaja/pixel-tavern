@@ -35,39 +35,62 @@ fn run(sim: &mut BattleSim) -> FpBattleFrame {
 
 #[test]
 fn all_nights_spawn_on_tick_zero_and_scale_to_real_seats() {
-    let totals = [
-        98, 290, 618, 2600, 1766, 2955, 6600, 4844, 7510, 8800, 12836, 18000,
-    ];
-    for n in 1..=4 {
-        for (i, total) in totals.into_iter().enumerate() {
-            let mut sim = BattleSim::new(i as u8 + 1, 100, &vec![FpSeatView::default(); n], 77);
-            let frame = sim.step();
-            let sum = frame.enemies.iter().map(|m| m.hp).sum::<i32>();
-            assert!((sum - total * n as i32).abs() * 20 <= total * n as i32);
-            let preview = data::wave(i as u8 + 1, 77);
-            for (kind, count) in preview.iter().enumerate() {
+    for (advanced, totals) in [
+        (
+            false,
+            [
+                98, 237, 426, 1250, 862, 1404, 5000, 3114, 5993, 14500, 12411, 60000,
+            ],
+        ),
+        (
+            true,
+            [
+                98, 237, 426, 1650, 1000, 1668, 6800, 3706, 7081, 21443, 14843, 86662,
+            ],
+        ),
+    ] {
+        for n in 1..=4 {
+            for (i, total) in totals.into_iter().enumerate() {
+                let mut sim = BattleSim::for_night(
+                    i as u8 + 1,
+                    100,
+                    &vec![FpSeatView::default(); n],
+                    77,
+                    advanced,
+                );
+                let frame = sim.step();
+                let sum = frame.enemies.iter().map(|m| m.hp).sum::<i32>();
+                assert!((sum - total * n as i32).abs() * 20 <= total * n as i32);
+                let preview = data::wave(i as u8 + 1, 77, advanced);
+                let hp = data::wave_hp(i as u8 + 1, n, advanced);
+                assert!(frame
+                    .enemies
+                    .iter()
+                    .all(|e| e.max_hp == hp[e.kind as usize]));
+                for (kind, count) in preview.iter().enumerate() {
+                    assert_eq!(
+                        frame
+                            .enemies
+                            .iter()
+                            .filter(|m| m.kind as usize == kind)
+                            .count(),
+                        *count as usize
+                    );
+                }
                 assert_eq!(
                     frame
                         .enemies
                         .iter()
-                        .filter(|m| m.kind as usize == kind)
-                        .count(),
-                    *count as usize
+                        .find(|m| m.flags & 64 != 0)
+                        .map(|m| m.kind),
+                    data::elite(i as u8 + 1, 77)
+                );
+                assert_eq!(frame.turrets.len(), n);
+                assert_eq!(
+                    frame.enemies.iter().filter(|m| m.flags & 64 != 0).count(),
+                    usize::from(matches!(i + 1, 3 | 6 | 9))
                 );
             }
-            assert_eq!(
-                frame
-                    .enemies
-                    .iter()
-                    .find(|m| m.flags & 64 != 0)
-                    .map(|m| m.kind),
-                data::elite(i as u8 + 1, 77)
-            );
-            assert_eq!(frame.turrets.len(), n);
-            assert_eq!(
-                frame.enemies.iter().filter(|m| m.flags & 64 != 0).count(),
-                usize::from(matches!(i + 1, 3 | 6 | 9))
-            );
         }
     }
 }
@@ -357,7 +380,7 @@ fn enemy_preview_tracks_seeded_formation_and_random_elite() {
             for m in f.enemies {
                 actual[m.kind as usize] += 1;
             }
-            assert_eq!(actual, data::wave(day, seed));
+            assert_eq!(actual, data::wave(day, seed, false));
         }
     }
 }
@@ -479,4 +502,54 @@ fn dps_tracks_three_seconds_per_seat_while_total_keeps_actual_hits() {
     let totals = end.turrets.iter().map(|p| p.damage).collect::<Vec<_>>();
     assert_eq!(totals, [36, 8, 12, remaining as u32]);
     assert_eq!(end.turrets[3].dps, (remaining as u32 + 1) / 3);
+}
+
+#[test]
+fn only_the_leftmost_eligible_weapon_gets_the_belt_and_it_stops_growing() {
+    let mut sim = BattleSim::new(
+        12,
+        100,
+        &[seat(&[(0, 10, 1), (1, 2, 2), (2, 2, 2)], &["P01"])],
+        1,
+    );
+    let p = &mut sim.players[0];
+    for _ in 0..240 {
+        p.event(Event::Hit, 0);
+    }
+    assert_eq!(p.ammo, 12);
+    assert_eq!(p.belt, Some(1));
+    // The laser is a beam. The first pair of crossbows fires 13 + 1 bolts.
+    for _ in 0..17 {
+        sim.step();
+    }
+    assert_eq!(sim.players[0].shots, 14);
+}
+
+#[test]
+fn haste_needs_a_weapon_to_scale_and_fireworks_cannot_chain_each_other() {
+    let mut p = Turret::new(&seat(&[(0, 18, 1), (1, 2, 1)], &["P02"]), 6.);
+    assert!(p.buff(0, true, 5, 0) && p.buff(0, true, 5, 0));
+    assert_eq!(p.bonus, 0);
+    assert!(p.buff(1, true, 5, 0) && p.buff(1, true, 5, 0));
+    assert_eq!(p.bonus, 2);
+    let mut s = seat(&[(0, 2, 1), (1, 43, 1), (3, 43, 1)], &[]);
+    s.crit = 100;
+    let mut sim = BattleSim::new(12, 100, &[s], 3);
+    for _ in 0..32 {
+        sim.step();
+    }
+    assert_eq!(sim.players[0].hits, 3);
+    assert!(sim.players[0].deck.iter().all(|c| c.pending.is_empty()));
+}
+
+#[test]
+fn fire_enchantment_keeps_per_pellet_base_but_applies_skill_bonuses_once() {
+    let mut s = seat(&[(0, 5, 0)], &["F03"]);
+    s.deck[0].enchant = "E01".into();
+    let mut sim = BattleSim::new(12, 100, &[s], 3);
+    for _ in 0..54 {
+        sim.step();
+    }
+    assert_eq!(sim.players[0].hits, 5);
+    assert_eq!(sim.mobs[0].fire[0], 5 * 2 + 5);
 }

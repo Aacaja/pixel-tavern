@@ -1074,7 +1074,7 @@
 
 /* Stable seats: the two counters never reorder when a player overtakes another. */
 .fp-shell.fighting .fp-top {
-  gap: 12px;
+  gap: 8px;
   padding: 0 13px;
 }
 .fp-shell.fighting .fp-clock {
@@ -1107,7 +1107,7 @@
   min-width: 0;
   max-width: 172px;
   height: 48px;
-  padding: 2px 7px;
+  padding: 2px 4px;
   text-align: left;
   line-height: 1.05;
 }
@@ -1122,7 +1122,7 @@
 .fp-meter {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   margin-top: 2px;
 }
 .fp-meter small {
@@ -1130,7 +1130,7 @@
   font-size: 14px;
 }
 .fp-meter b {
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
