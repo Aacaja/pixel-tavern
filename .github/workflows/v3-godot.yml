@@ -1,0 +1,130 @@
+name: Build & Verify Pixel Tavern v3 (Godot 4.4)
+
+on:
+  push:
+    branches: [ "v3/**" ]
+    tags: [ "v3.*" ]
+  pull_request:
+    branches: [ "v3/**" ]
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish a NEW v3.0.x GitHub Release (NEVER overwrites v2.0.x releases)"
+        type: boolean
+        default: false
+      release_tag:
+        description: "Optional explicit tag (e.g. v3.0.0-alpha.1). Defaults to v3.0.<run_number>."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: "4.4.1-stable"
+
+jobs:
+  test-rust-dedicated:
+    name: Test Rust server_core & dedicated_v3
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run headless server_core & dedicated_v3 tests
+        run: cargo test -p server_core -p pixel-tavern-dedicated
+
+  verify-and-export:
+    name: Headless Verify & Export Godot 4.4 (Windows + macOS)
+    needs: [ test-rust-dedicated ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Verify committed Blender Cycles lightmap, dual-UV GLBs & KayKit CC0 hero assets
+        run: |
+          test -f client-godot/assets/textures/lightmaps/tavern_lightmap.png
+          test -f client-godot/assets/models/static_tavern_shell.glb
+          test -f client-godot/assets/models/characters/kaykit/Knight.glb
+          test -f client-godot/assets/models/characters/kaykit/Mage.glb
+          test -f client-godot/assets/models/characters/kaykit/Barbarian.glb
+          echo "All production v3 dual-UV & KayKit CC0 3D assets verified present!"
+
+      - name: Install Godot 4.4.1 headless binary & export templates
+        run: |
+          mkdir -p /tmp/godot ~/.local/share/godot/export_templates/4.4.1.stable
+          curl -fsSL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip" -o /tmp/godot/godot.zip
+          unzip -q /tmp/godot/godot.zip -d /tmp/godot
+          mv /tmp/godot/Godot_v${GODOT_VERSION}_linux.x86_64 /tmp/godot/godot
+          chmod +x /tmp/godot/godot
+
+          curl -fsSL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz" -o /tmp/godot/templates.zip
+          unzip -q /tmp/godot/templates.zip -d /tmp/godot/tpl
+          mv /tmp/godot/tpl/templates/* ~/.local/share/godot/export_templates/4.4.1.stable/
+
+      - name: Import Godot project & run Phase 1, Phase 3 & Phase 4 automated verification suites
+        run: |
+          /tmp/godot/godot --headless --path client-godot --import --quit
+          timeout 45 /tmp/godot/godot --headless --path client-godot res://tests/Phase1SmokeTest.tscn
+          timeout 45 /tmp/godot/godot --headless --path client-godot res://tests/Phase3LoopSmokeTest.tscn
+          timeout 45 /tmp/godot/godot --headless --path client-godot res://tests/Phase4PolishSmokeTest.tscn
+          timeout 45 /tmp/godot/godot --headless --path client-godot res://tests/Phase5IterationSmokeTest.tscn
+
+      - name: Export Windows x64 & macOS Universal standalone clients
+        run: |
+          mkdir -p dist/v3/windows dist/v3/macos
+          /tmp/godot/godot --headless --path client-godot --export-release "Windows Desktop" ../dist/v3/windows/PixelTavernV3.exe
+          /tmp/godot/godot --headless --path client-godot --export-release "macOS" ../dist/v3/macos/PixelTavernV3-macOS.zip
+          ls -lh dist/v3/windows dist/v3/macos
+
+      - name: Upload v3 build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: pixel-tavern-v3-builds
+          path: |
+            dist/v3/windows/PixelTavernV3.exe
+            dist/v3/macos/PixelTavernV3-macOS.zip
+
+  publish-v3-release:
+    name: Publish New v3.0.x Release (Never Overwrites v2.0.x)
+    needs: [ verify-and-export ]
+    if: startsWith(github.ref, 'refs/tags/v3.') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pixel-tavern-v3-builds
+          path: release-assets
+
+      - name: Create brand-new v3.0.x Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CUSTOM_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          if [ "${REF_TYPE}" = "tag" ]; then
+            TAG="${REF_NAME}"
+          elif [ -n "${CUSTOM_TAG}" ]; then
+            TAG="${CUSTOM_TAG}"
+          else
+            TAG="v3.0.${GITHUB_RUN_NUMBER}-alpha"
+          fi
+          # Safety guard: refuse to ever touch any v2.x or existing release!
+          if [[ "${TAG}" != v3.* ]]; then
+            echo "Refusing non-v3 release tag: ${TAG}" >&2
+            exit 1
+          fi
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists; refusing to overwrite existing release!" >&2
+            exit 1
+          fi
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          gh release create "${TAG}" \
+            release-assets/windows/PixelTavernV3.exe \
+            release-assets/macos/PixelTavernV3-macOS.zip \
+            --target "${GITHUB_SHA}" \
+            --title "Pixel Tavern ${TAG} (${SHORT_SHA}) · 精致 3D 像素酒馆预览版" \
+            --notes "Pixel Tavern v3 独立架构预发布版（Godot 4.4 Forward+ 双端客户端 + Rust 无头专服框架，完全独立于 v2.0.x 正式版）。包含 5 大 KayKit CC0 精雕 3D 像素英雄（76 套骨骼动作）、Bayer 像素抖动与 1px 彩色描边、F3 三档像素密度切换、暖木夜色酒馆与 11 款精雕道具、实时 Top 5 排行榜大屏、F8 换装台及《高压霓虹炸弹》《10 秒极速博弈站位》原型。" \
+            --prerelease \
+            --repo "${GITHUB_REPOSITORY}"

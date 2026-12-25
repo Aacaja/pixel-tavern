@@ -2,6 +2,7 @@
 /dist/
 /data/
 /frontend/node_modules/
+/client-godot/.godot/
 .env
 *.db
 *.tmp

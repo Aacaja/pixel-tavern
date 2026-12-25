@@ -1,0 +1,19 @@
+services:
+  pixel-tavern-dedicated-v3:
+    build:
+      context: .
+      dockerfile: Dockerfile.v3
+      args:
+        RUST_IMAGE: "${RUST_IMAGE:-docker.m.daocloud.io/library/rust:1.85-alpine}"
+    container_name: pixel-tavern-dedicated-v3
+    restart: unless-stopped
+    ports:
+      - "${TAVERN_V3_PORT:-7778}:7778/tcp"
+    environment:
+      BIND_ADDR: "0.0.0.0:7778"
+      MAX_ROOMS: "${MAX_ROOMS:-32}"
+      MAX_CONNECTIONS: "${MAX_CONNECTIONS:-128}"
+      ROOM_GC_SECS: "${ROOM_GC_SECS:-60}"
+      HEARTBEAT_TIMEOUT_SECS: "${HEARTBEAT_TIMEOUT_SECS:-15}"
+      SERVER_AUTH_KEY: "${TAVERN_V3_AUTH_KEY:-}"
+    mem_limit: 32m

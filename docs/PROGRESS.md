@@ -1,9 +1,13 @@
 # Queue — 实时项目进度追踪 (Live Progress Tracker)
 
-> **最后更新**　2026-12-25（火力分支 · 难度曲线与进阶）
+> **最后更新**　2026-12-25（现代大厅与十二夜联机版合并）
 > **维护约定**：每完成一个阶段或关键改动，Agent 与协作者必须同步更新本文件，确保任何人随时接手都能 10 秒明确：**目标是什么 → 做到哪一步了 → 下一步干什么**。
 
 ---
+
+## 现代大厅与火力过载合并（2026-12-25）
+
+合并基线为火力分支 `4bc3a27c5dc5cea0ed3208785cb9aea36c9cc898` 和现代大厅 `1ad02f1c7689c1e23e7c541f15ce629f0eaf9605`。保留两套客户端和各自的服务端入口。下一步验证背包结算、后期换阵及客户端展示。
 
 ## 火力分支 · 难度曲线与进阶（2026-12-25）
 
@@ -20,6 +24,45 @@
 - 协议和服务端独立工作区 48 项测试通过，涵盖四人正常购物通关、伤害归属、重连和商店事务。TypeScript 检查、Vite 构建和 Windows x64 服务端 release 构建通过。
 - 本地 Edge 端到端验证单人、四个独立浏览器会话同桌，实测购买、仓库换位、出售、空场试射、入夜、战报和第二天。最后一轮四端结果均为 12.35 秒、城墙 92、伤害 75 / 65 / 75 / 65。检查了 1280×720、844×390 与 390×844 下的界面和顶栏，另用测试数据检查四人高伤害首领战显示。
 - 下一步安排异地真人试玩，重点观察第 5、6 夜平衡、整局耗时和设备帧率。未执行线上部署或 Windows 客户端发布。
+
+## 零、v3.0 现代写实 HD-2D 10 人大厅大重构进度（分支 `v3/modern-tavern`，独立 `v3.0.x` 发版）
+
+> **隔离约定**：`main` 与现有 `v2.0.x` Release 保持完全不动；v3.0 在独立分支 `v3/modern-tavern` 推进，采用 **Godot 4.4（Forward+/Mobile · GDScript 原生桌面客户端）+ Rust Tokio 独立无头专服重构**，先完善大厅与专服框架，再统一整合小游戏。
+
+- [x] **Phase 0 — 仓库深度审计与技术路线对齐**
+  - 完成全量源码审计与性能诊断（定位 v2.0 13 盏实时 PointLight + 壁炉 6 面体阴影、ACES 未生效、3.6 倍 Mixels、`HallMove` 10 人广播风暴等瓶颈），与负责人敲定 **Godot 4.4 原生客户端 + Rust 无头专服重构 + 独立 `v3.0.x` 发版**路线。
+- [x] **Phase 1 — 现代写实 HD-2D 60 帧性能灰盒验证（Godot 4.4.1 无头校验全通过）**
+  - **资产与 Blender 管线**：新增 `tools/blender/{prepare_assets.py,bake_lightmap.py}` 与零依赖生成器 `tools/assets/generate_greybox_assets.py`，产出严格锁定 **`32 px/m`**（零 Mixels）的现代 6 大 PBR 像素贴图组（水磨石地板/红砖/胡桃木/拉丝不锈钢/哑光皮革/霓虹与雨夜窗景）、3 组静态合批真二进制 `.glb` 模型（11 个表面 100% 校验具备 `UV1` + 无重叠 `UV2`）、解析预烘焙冷暖 `tavern_lightmap.png`，以及 `36×56 px`（2.8 头身，选择性描边 + RGB 调色板遮罩）共享角色图集；全部像素贴图锁定无损导入（`compress/mode=0`, `detect_3d/compress_to=0`）。
+  - **三层解耦内核与渲染管线 (`client-godot/`)**：
+    - 常驻核心层：`AppConstants`、`ObjectPool`、`LightPool`（硬上限 ≤ 4/6 槽动态点光，超限优雅退化为自发光粒子）、`QualityManager`（高/均衡/流畅三档自适应，流畅档切 Blob 影并关景深）、`PlayerRegistry`（10 人色盲友好高辨识专属色标）、`GlobalPresentationBus`（顿帧、创伤震动、F4 灰度可读性检视、0.8s 现代几何快切）、`NetworkTransport` 抽象接口与 `NetworkManager`。
+    - 渲染与角色：`modern_hd2d_surface.gdshader`（UV1 Nearest PBR + UV2 线性 Lightmap + ReflectionProbe）、`hd2d_lit_sprite.gdshader`（全实时受光 + 42% 法线抬升防面部发黑 + Alpha Scissor 轮廓影 + 实例级 10 色调色板 + 1/cos(28°) 俯视压扁补偿 + 8–12 FPS 像素步进对比 60 FPS 位移）、`ModernVfxManager`（窗外雨丝 + 漂浮微尘 + 对象池化高清彩纸/火花）。
+    - 现代派对 UI：`ModernTheme`（现代无衬线字体链 + `tnum` 等宽数字、深色磨砂毛玻璃、8–12px 圆角）、`PillBubblePool`（对象池化现代胶囊气泡 + 108%→100% 弹簧动效）、`LobbyHud`、`PerfHud`（实时 FPS/帧耗时/Draw Call/光源池/UV2 红线监控）。
+  - **CI 与自动化验证**：新增隔离工作流 `.github/workflows/v3-godot.yml`（仅监听 `v3/**`，支持人工触发独立 `v3.0.x` 预发布且脚本强拒覆盖任何现有或 `v2.*` Release）；已在 OrbStack Docker 官方 **Godot 4.4.1** 容器中实测 `--import` 与 `Phase1SmokeTest.tscn` **13/13 项检查 100% PASS**。
+- [x] **Phase 2 — 家用独立无头专服 (`crates/server_core` + `crates/dedicated_v3`) 与 10 人联机骨架打通**
+  - **纯无头 `crates/server_core`**（零渲染/零 IO/零异步运行时依赖）：抽象 `NetworkTransport` trait（含内存 `LoopbackTransport`，天然支持 Stage 2 进程内房主托管）；实装小端定点数二进制协议（10 人 20Hz 快照仅 **124 字节/帧** ≈ 2.48 KB/s 单客户端）；实现房间邀请码 + `SERVER_AUTH_KEY` 鉴权、单房硬上限 10 人、全局房间/连接上限、防洪限流、15s 心跳超时、断线重连槽位恢复，以及真正从 `HashMap` 删除空房间的 60s 僵尸房 Room GC。
+  - **超轻量家用专服 (`crates/dedicated_v3` + `Dockerfile.v3` + `docker-compose.v3.yml`)**：零外部 HTTP/WS 依赖的 RFC 6455 文本+二进制 WebSocket 专服（开启 `TCP_NODELAY` 与 `/health` 探针），静态 musl 编译进 `FROM scratch` 容器仅 **657 KB**（内存限制 32 MB）。
+  - **Godot 4.4 联机接入与真机 E2E 验收**：实装 `BinaryCodec.gd`、`WebSocketDedicatedTransport.gd`（内置可调模拟延迟队列用于弱网压测）、`NetworkManager.gd`、`ConnectOverlay.gd`（`F2` 现代毛玻璃连接弹窗 + `Enter` 气泡聊天条）及 60 FPS 弹簧插值；已在 OrbStack Docker 中实测 657 KB Rust 专服与多 Godot 4.4.1 客户端在 **150ms 模拟外网延迟**下跑通鉴权拒绝、20Hz 二进制同步、跨端气泡与断线重连（`Phase2NetSmokeTest.tscn` **7/7 PASS**）。
+- [x] **Phase 3 — 三层大整合 + 现代大厅微玩具 + 首个 60 秒高频玩法闭环（《高压霓虹炸弹》）**
+  - **权威服务端玩法卡带 (`crates/server_core/src/games/neon_bomb.rs`)**：实现 `MiniGameEngine` 生命周期契约并挂载进 `dedicated_v3`（60 秒对局、1–2 颗定时霓虹炸弹、0.65s 免疫防抖贴脸冲刺甩锅、最后 15 秒 FEVER 断电缩圈、极限甩锅加分与 `MVP · 拆弹王 / 极限甩锅手 / 首爆倒霉蛋` 颁奖；静态 scratch 镜像依然仅 **657 KB**）。
+  - **大厅零等待微玩具与空间化开局**：实装 2 只可抛掷精酿酒杯（弧线飞行 + 搞笑命中闪白）、1 只可踢动滚动大酒桶、DJ 台 4 套现代曲风与全场冷暖/霓虹灯光联动，以及中央发光集结投票区与 `[F7]` 一键开局。
+  - **完整 60 秒三层闭环 (`Main.gd` + `Scene_MiniGame_NeonBomb.gd` + `PartyOverlays.gd`)**：跑通 `现代酒馆大厅 → 0.8s 现代几何快切 → 3 秒视觉规则卡 → 60 秒高压霓虹炸弹（最后 15s 全场断电仅留缩圈与炸弹强光） → 8 秒等宽数字战绩颁奖台 → 返回大厅展示胜者 MVP 光环`；全套 Rust 单测 + Godot 4.4.1 `Phase1/2/3` 端到端测试 **35/35 项 100% PASS**。
+- [x] **Phase 4 — 正式现代写实 PBR 美术精修 + Blender Cycles 烘焙管线 + 潮流换装与轻兵法玩法扩充**
+  - **容器化真实 Blender 3.4.1 Cycles 烘焙与倒角建模 (`tools/blender/build_modern_tavern.py`)**：在 OrbStack Docker 隔离环境中运行真实 Blender Cycles 多反弹光线追踪烘焙，产出 `1024×1024` 含真实吧台/高脚凳/卡座光追接触阴影与冷暖霓虹溢色的 `tavern_lightmap.png`，并导出 3 组倒角工业风 `.glb` 合批（共 11 个表面，100% 通过 `UV1 32 px/m` + 无重叠 `UV2` 双通道校验），宿主机 macOS 零污染。
+  - **聚光灯潮流换装展台 (`WardrobeOverlay.gd` · `[F8]`)**：支持实时切换 4 套现代街头穿搭（共享图集不打断合批）、10 色盲友好高辨识调色板（Palette Swap Shader）与昵称修改，在线模式下同步广播至专服全房。
+  - **第二款 60 秒轻兵法玩法热插拔验证 (`tactical_zones.rs` + `Scene_MiniGame_TacticalZones.gd` · `[F9]`)**：实装 **《10 秒极速博弈站位》**（5 回合×10 秒、末轮 Fever 双倍积分、金库 `≤2人分900 / ≥3人警报0分` vs 稳健保底 `+120` vs 劫掠偷金库 `+260`），严格走 `IMiniGameLifecycle` / `MiniGameEngine` 契约零耦合热插拔接入；全套 Rust 4/4 单测 + Godot 4.4.1 `Phase 1/2/3/4` **40/40 项端到端校验 100% PASS**。
+- [x] **Phase 4.2 — 精致 3D 像素风（KayKit 精雕 3D 英雄 + 76 套动作 + 像素着色器/描边/SubViewport）+ 暖木夜晚酒馆光影**
+  - **真 3D 精雕英雄 × 精致像素渲染管线 (`pixel3d_hero.gdshader` + `pixel3d_outline.gdshader` + `SubViewport 480×270 Nearest`)**：引入 CC0 1.0 开源精雕 **KayKit Adventurers 1.0** 五大奇幻冒险者 3D 骨骼模型（`Knight` 圣殿骑士、`Mage` 奥术魔导、`Rogue_Hooded` 暗影刺客、`Rogue` 森林游侠、`Barbarian` 狂战酒豪 + 实体木质啤酒杯 `mug_full.gltf`），并为其编写**4 阶像素明暗分层 + 4×4 Bayer 有序抖动 + 1px 选择性彩色像素描边 + 12 FPS 像素步进骨骼帧率**，配合 `480×270` 统一像素网格 `SubViewport`（`[F3]` 支持 `精致 480×270 / 经典 384×216 / 细腻 640×360` 实时切换）与原生高清现代派对 UI 分层合成，彻底兼具“真 3D 立体模型与 76 套流畅动作”和“精致统一的像素艺术质感”。
+  - **76 套完整骨骼动画与互动**：每位英雄原生内置 76 套手K骨骼动作（`Idle / Walking / Running / Cheer / Interact / Spellcast_Raise / 1H_Melee_Attack_Slice_Diagonal / Dualwield_Melee_Attack_Slice / 1H_Ranged_Shoot / Use_Item / Jump_Full_Short / Sit_Floor_Idle / Throw / Hit_A` 等）；大厅支持 `1–6` 快捷键一键触发、`[F8]` 换装台实时点击试演，以及 9 名 AI 伙伴差异化酒馆生活演出。
+  - **暖木地板与夜晚酒馆氛围升级**：将冷暗反光水磨石地板重制为**哑光暖色蜂蜜橡木宽木板（roughness 0.72–0.84）+ 中央与卡座红金编织酒馆挂毯地毯 + 温暖干邑皮革卡座**；重新烘焙暖金火光 Cycles `1024×1024` Lightmap，新增 **3 盏钟摆摇曳黄铜吊灯 + 吧台跳动炉火盆 + 双侧冷蓝月光窗束 + 64 颗漂浮火星**（实时动态点光仍严格受控 `≤ 6` 红线内）。
+  - **同画风 3D 像素酒馆陈设 + 实时 3D 排行榜电视墙**：接入 11 款 CC0 **KayKit Dungeon** 精雕酒馆道具（铁箍可踢大木桶、桌台三头黄铜烛台、铁艺壁挂火把、红底盾徽战旗、标签精酿酒瓶、带沫木酒杯、角落酒窖木桶堆/木箱与黄金宝箱），统一套用像素抖动与 1px 选择性描边着色器；右侧壁挂大屏升级为实时响应 `PlayerRegistry` 的 **Top 5 酒馆风云榜**。
+- [x] **Phase 5 — 三连自主迭代精修（音频总线 + 空间化互动 + 第三款玩法《激光派对》+ 点地/手柄操控 + `v3.0.0-alpha.2`）**
+  - **迭代 1（无依赖程序化酒馆音频总线 + 空间互动站）**：新增 `TavernAudioBus`（开机零外置音轨预烘焙 4 首匹配 DJ 曲风的酒馆 BGM 循环 + 11 套脚步/冲刺/砸酒杯/干杯/激光/倒计时/胜利音效，支持 `[M]` 键与底栏一键静音）；大厅新增**吧台倒酒干杯、烛光卡座入座歇息、DJ 台切歌换灯**动态悬浮提示条，以及红金地毯前缘 **3 块空间化踩点选图光圈**（站稳 2.5s 带音效倒计时自动快切开局）。
+  - **迭代 2（第 3 款 60 秒高频热插拔玩法《断电危机 · 激光派对》）**：双端实现 `crates/server_core/src/games/laser_party.rs` + `Scene_MiniGame_LaserParty.{gd,tscn}`（`[F10]` / 空间光圈一键启动，含断电压暗酒馆、旋转霓虹激光扫射、落雷预警圈、冲刺推人互坑与末 15 秒 FEVER 双光束加速），仍严守 `LightPool ≤ 6` 红线。
+  - **迭代 3（点地移动 + 手柄操控 + Stage 2 回环验证 + Phase 5 自动化校验）**：新增鼠标左键点地行走与发光像素目的地光圈、手柄摇杆与按键映射、Rust `LoopbackTransport` 零 IO 三游戏轮换单测（证明 Stage 2 房主托管零耦合就绪），以及覆盖全套特性的 `Phase5IterationSmokeTest.tscn` 并接入 CI。
+
+---
+
+---
 
 ## 一、项目总目标 (Goals)
 

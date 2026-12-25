@@ -1,0 +1,32 @@
+ARG RUST_IMAGE=rust:1.85-alpine
+FROM ${RUST_IMAGE} AS builder
+RUN apk add --no-cache musl-dev
+WORKDIR /app
+
+COPY Cargo.toml ./
+COPY crates/server_core crates/server_core
+COPY crates/dedicated_v3 crates/dedicated_v3
+# Lightweight workspace stubs for v2 crates so workspace resolves cleanly without touching v2
+RUN mkdir -p crates/protocol/src crates/server/src crates/client/src && \
+    printf '[package]\nname="protocol"\nversion="0.1.0"\nedition="2021"\n' > crates/protocol/Cargo.toml && \
+    printf 'pub fn stub() {}\n' > crates/protocol/src/lib.rs && \
+    printf '[package]\nname="pixel-tavern-server"\nversion="0.1.0"\nedition="2021"\n' > crates/server/Cargo.toml && \
+    printf 'fn main() {}\n' > crates/server/src/main.rs && \
+    printf '[package]\nname="pixel-tavern"\nversion="0.1.0"\nedition="2021"\n' > crates/client/Cargo.toml && \
+    printf 'fn main() {}\n' > crates/client/src/main.rs
+
+RUN HOST_TARGET=$(rustc -vV | awk '/^host:/{print $2}') && \
+    RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --target "${HOST_TARGET}" -p pixel-tavern-dedicated && \
+    cp "target/${HOST_TARGET}/release/pixel-tavern-dedicated" /pixel-tavern-dedicated
+
+FROM scratch
+COPY --from=builder /pixel-tavern-dedicated /pixel-tavern-dedicated
+
+ENV BIND_ADDR=0.0.0.0:7778
+ENV MAX_ROOMS=32
+ENV MAX_CONNECTIONS=128
+ENV ROOM_GC_SECS=60
+ENV HEARTBEAT_TIMEOUT_SECS=15
+
+EXPOSE 7778
+ENTRYPOINT ["/pixel-tavern-dedicated"]
