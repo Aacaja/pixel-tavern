@@ -43,6 +43,12 @@ var _actors_root: Node3D = null
 var local_actor: ModernCharacterActor = null
 var _gather_ring: MeshInstance3D = null
 var _gather_mat: StandardMaterial3D = null
+var _vote_pads: Array[Dictionary] = [] # [{id, label, pos, color, ring, mat}]
+var _active_vote_id: String = ""
+var _vote_charge: float = 0.0
+var _vote_last_sec: int = -1
+var _vote_armed: bool = false
+var _last_prompt: String = ""
 var _elapsed: float = 0.0
 var _net_send_accum: float = 0.0
 var _base_cam_pos: Vector3 = Vector3(0.0, 7.6, 12.2)
@@ -66,6 +72,7 @@ signal actor_chat_requested(actor: ModernCharacterActor, text: String)
 signal actors_roster_rebuilt(actors: Array[ModernCharacterActor])
 signal dj_mood_changed(track_name: String, color: Color)
 signal vote_status_changed(text: String)
+signal spatial_prompt_changed(text: String)
 signal request_launch_minigame(game_id: String)
 
 
@@ -544,7 +551,7 @@ func _load_dual_uv_glb_world() -> void:
 
 
 func _build_central_gathering_pad() -> void:
-	# Section 7.2: Spatial Glowing Floor Matchmaking Gathering Zone on Play Plane
+	# Section 7.2: Spatial Glowing Floor Matchmaking Ring + 3 Walk-In Mini-Game Vote Pads!
 	var torus := TorusMesh.new()
 	torus.inner_radius = 2.15
 	torus.outer_radius = 2.30
@@ -554,10 +561,10 @@ func _build_central_gathering_pad() -> void:
 	_gather_mat = StandardMaterial3D.new()
 	_gather_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_gather_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_gather_mat.albedo_color = Color(0.18, 0.77, 0.71, 0.62)
+	_gather_mat.albedo_color = Color(0.18, 0.77, 0.71, 0.52)
 	_gather_mat.emission_enabled = true
 	_gather_mat.emission = AppConstants.UI_ACCENT_CYAN
-	_gather_mat.emission_energy_multiplier = 1.65
+	_gather_mat.emission_energy_multiplier = 1.45
 
 	_gather_ring = MeshInstance3D.new()
 	_gather_ring.name = "CentralGatheringPad"
@@ -567,6 +574,44 @@ func _build_central_gathering_pad() -> void:
 	_gather_ring.position = Vector3(0.0, 0.02, 0.75)
 	_gather_ring.scale = Vector3(1.0, 0.14, 1.0)
 	add_child(_gather_ring)
+
+	# Three compact glowing walk-in game selection pads along the front edge of the tapestry rug!
+	_vote_pads.clear()
+	var defs: Array = [
+		{"id": "neon_bomb",      "label": "高压霓虹炸弹", "pos": Vector3(-2.55, 0.022, 2.55), "color": AppConstants.UI_ACCENT_CORAL},
+		{"id": "tactical_zones", "label": "10秒博弈站位", "pos": Vector3( 0.00, 0.022, 2.75), "color": AppConstants.UI_ACCENT_AMBER},
+		{"id": "laser_party",    "label": "断电激光派对", "pos": Vector3( 2.55, 0.022, 2.55), "color": AppConstants.UI_ACCENT_CYAN},
+	]
+	for d in defs:
+		var ptor := TorusMesh.new()
+		ptor.inner_radius = 0.68
+		ptor.outer_radius = 0.78
+		ptor.rings = 24
+		ptor.ring_segments = 6
+		var col: Color = d["color"]
+		var pmat := StandardMaterial3D.new()
+		pmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		pmat.albedo_color = Color(col.r, col.g, col.b, 0.62)
+		pmat.emission_enabled = true
+		pmat.emission = col
+		pmat.emission_energy_multiplier = 1.35
+		var pmesh := MeshInstance3D.new()
+		pmesh.name = "VotePad_" + str(d["id"])
+		pmesh.mesh = ptor
+		pmesh.material_override = pmat
+		pmesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pmesh.position = d["pos"]
+		pmesh.scale = Vector3(1.0, 0.15, 1.0)
+		add_child(pmesh)
+		_vote_pads.append({
+			"id": d["id"],
+			"label": d["label"],
+			"pos": d["pos"],
+			"color": col,
+			"ring": pmesh,
+			"mat": pmat,
+		})
 
 
 func _build_lobby_micro_toys() -> void:
@@ -638,8 +683,9 @@ func apply_dj_state(dj: Dictionary) -> void:
 	var hex := str(dj.get("mood_color", ""))
 	_dj_mood_color = Color(hex) if not hex.is_empty() else DJ_TRACKS[_dj_track_idx]["color"]
 	if _gather_mat != null:
-		_gather_mat.albedo_color = Color(_dj_mood_color.r, _dj_mood_color.g, _dj_mood_color.b, 0.62)
+		_gather_mat.albedo_color = Color(_dj_mood_color.r, _dj_mood_color.g, _dj_mood_color.b, 0.56)
 		_gather_mat.emission = _dj_mood_color
+	TavernAudioBus.play_bgm(_dj_track_idx)
 	dj_mood_changed.emit(_dj_track_name, _dj_mood_color)
 
 
@@ -676,6 +722,7 @@ func _step_offline_toys(delta: float) -> void:
 			if d < 0.78 and d > 0.01:
 				t["vx"] = (dx / d) * 6.2
 				t["vz"] = (dz / d) * 6.2
+				TavernAudioBus.play_sfx("bonk", 0.10)
 				vfx_mgr.spawn_party_burst(Vector3(t["x"], 0.2, t["z"]), AppConstants.UI_ACCENT_AMBER, true)
 
 		var spd := Vector2(float(t["vx"]), float(t["vz"])).length() + absf(float(t["vy"]))
@@ -695,6 +742,7 @@ func _step_offline_toys(delta: float) -> void:
 				for a in actors:
 					if not a.is_local and Vector2(a.position.x - float(t["x"]), a.position.z - float(t["z"])).length() < 0.68:
 						a.trigger_hit_flash(0.18)
+						TavernAudioBus.play_sfx("bonk", 0.12)
 						vfx_mgr.spawn_party_burst(a.global_position, AppConstants.UI_ACCENT_AMBER, false)
 						actor_chat_requested.emit(a, "哎哟！谁扔的精酿🍺")
 						t["vx"] = -float(t["vx"]) * 0.3
@@ -806,28 +854,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if NetworkManager.is_authed:
 			NetworkManager.send_lobby_action("dash", local_actor.position.x, local_actor.position.z)
 	elif event.is_action_pressed("interact"):
-		# Smart context-aware `E` interaction: DJ Booth -> cycle music/lights; otherwise throw Craft Mug!
-		if local_actor.position.distance_to(Vector3(-6.2, 0.0, -2.2)) < 2.4:
-			cycle_dj_mood()
-			return
-		local_actor.trigger_emote("Throw", 0.75)
-		local_actor.trigger_hit_flash(0.14)
-		vfx_mgr.spawn_party_burst(local_actor.global_position, local_actor.primary_color, false)
-		GlobalPresentationBus.add_trauma(0.24)
-		GlobalPresentationBus.trigger_hit_stop(0.038)
-		var aim_x := local_actor.position.x + (-3.2 if local_actor.facing_left else 3.2)
-		if NetworkManager.is_authed:
-			NetworkManager.send_lobby_action("throw_mug", aim_x, local_actor.position.z)
-		else:
-			for t in _offline_toys:
-				if t["kind"] == "craft_mug":
-					t["x"] = local_actor.position.x
-					t["y"] = 0.85
-					t["z"] = local_actor.position.z
-					t["vx"] = (-7.8 if local_actor.facing_left else 7.8)
-					t["vy"] = 3.2
-					t["vz"] = randf_range(-1.2, 1.2)
-					break
+		trigger_context_interact()
 	elif event.is_action_pressed("emote"):
 		if NetworkManager.is_authed:
 			NetworkManager.send_chat("干杯！今晚酒馆见！")
@@ -847,6 +874,103 @@ func _unhandled_input(event: InputEvent) -> void:
 				local_actor.trigger_emote("Sit", 4.0, "坐下来歇会儿喝一杯~")
 			KEY_6:
 				local_actor.trigger_emote("Throw", 1.4, "接招！")
+
+
+func trigger_context_interact() -> String:
+	if local_actor == null:
+		return ""
+	# 1. DJ Booth -> cycle BGM track + tavern mood lighting!
+	if local_actor.position.distance_to(Vector3(-6.2, 0.0, -2.2)) < 2.4:
+		cycle_dj_mood()
+		TavernAudioBus.play_sfx("cheer", 0.06)
+		return "dj"
+	# 2. Central Craft Bar Counter -> serve frothy craft ale & toast!
+	if absf(local_actor.position.x) < 3.1 and local_actor.position.z < -1.35:
+		var brews: Array[String] = ["来一杯蜂蜜琥珀IPA！干杯！", "冰镇黑啤泡沫拉满！", "老板，给全场再来一轮！"]
+		local_actor.trigger_emote("Cheer", 2.0, brews[randi() % brews.size()])
+		vfx_mgr.spawn_party_burst(local_actor.global_position + Vector3(0.0, 0.4, 0.0), AppConstants.UI_ACCENT_AMBER, false)
+		return "bar_toast"
+	# 3. Left / Right Candlelit Leather Booths -> sit & chill!
+	if absf(local_actor.position.x) > 4.6 and local_actor.position.z > -1.3 and local_actor.position.z < 2.2:
+		local_actor.trigger_emote("Sit", 5.0, "卡座烛光好暖和，歇会儿~")
+		TavernAudioBus.play_sfx("step", 0.08)
+		return "booth_sit"
+	# 4. Open Tavern Floor -> throw Craft Beer Mug!
+	local_actor.trigger_emote("Throw", 0.75)
+	local_actor.trigger_hit_flash(0.14)
+	vfx_mgr.spawn_party_burst(local_actor.global_position, local_actor.primary_color, false)
+	GlobalPresentationBus.add_trauma(0.24)
+	GlobalPresentationBus.trigger_hit_stop(0.038)
+	var aim_x := local_actor.position.x + (-3.2 if local_actor.facing_left else 3.2)
+	if NetworkManager.is_authed:
+		NetworkManager.send_lobby_action("throw_mug", aim_x, local_actor.position.z)
+	else:
+		for t in _offline_toys:
+			if t["kind"] == "craft_mug":
+				t["x"] = local_actor.position.x
+				t["y"] = 0.85
+				t["z"] = local_actor.position.z
+				t["vx"] = (-7.8 if local_actor.facing_left else 7.8)
+				t["vy"] = 3.2
+				t["vz"] = randf_range(-1.2, 1.2)
+				break
+	return "throw_mug"
+
+
+func _update_spatial_prompts_and_vote_pads(delta: float, move_in: Vector2) -> void:
+	if local_actor == null:
+		return
+	if move_in.length_squared() > 0.01:
+		_vote_armed = true
+
+	# Check 3 glowing spatial walk-in game vote pads!
+	var hovered_pad: Dictionary = {}
+	for pad in _vote_pads:
+		var pp: Vector3 = pad["pos"]
+		var d := Vector2(local_actor.position.x - pp.x, local_actor.position.z - pp.z).length()
+		var pmat: StandardMaterial3D = pad["mat"]
+		if d < 0.88:
+			hovered_pad = pad
+			pmat.emission_energy_multiplier = 2.6 + 0.6 * sin(_elapsed * 10.0)
+		else:
+			pmat.emission_energy_multiplier = 1.25 + 0.25 * sin(_elapsed * 3.0)
+
+	var prompt := ""
+	if not hovered_pad.is_empty():
+		var pid: String = str(hovered_pad["id"])
+		var plbl: String = str(hovered_pad["label"])
+		if _vote_armed:
+			if _active_vote_id != pid:
+				_active_vote_id = pid
+				_vote_charge = 0.0
+				_vote_last_sec = 3
+			_vote_charge += delta
+			var rem := maxf(0.0, 2.5 - _vote_charge)
+			var rem_i := int(ceilf(rem))
+			if rem_i != _vote_last_sec and rem_i > 0:
+				_vote_last_sec = rem_i
+				TavernAudioBus.play_sfx("tick", 0.03)
+			prompt = "已踏入【%s】集结光圈 · %.1fs 后自动开局!" % [plbl, rem]
+			if _vote_charge >= 2.5:
+				_vote_charge = 0.0
+				_vote_armed = false
+				TavernAudioBus.play_sfx("go", 0.02)
+				request_launch_minigame.emit(pid)
+		else:
+			prompt = "【%s】光圈 · 移动站稳即可 2.5s 快速开局" % plbl
+	else:
+		_active_vote_id = ""
+		_vote_charge = 0.0
+		if local_actor.position.distance_to(Vector3(-6.2, 0.0, -2.2)) < 2.4:
+			prompt = "[E] DJ 台 · 切换酒馆 BGM 与灯光氛围"
+		elif absf(local_actor.position.x) < 3.1 and local_actor.position.z < -1.35:
+			prompt = "[E] 精酿吧台 · 满上一杯冰镇麦酒干杯"
+		elif absf(local_actor.position.x) > 4.6 and local_actor.position.z > -1.3 and local_actor.position.z < 2.2:
+			prompt = "[E] 烛光卡座 · 坐下歇息聊天"
+
+	if prompt != _last_prompt:
+		_last_prompt = prompt
+		spatial_prompt_changed.emit(prompt)
 
 
 func _process(delta: float) -> void:
@@ -883,6 +1007,7 @@ func _process(delta: float) -> void:
 			)
 
 	_step_offline_toys(delta)
+	_update_spatial_prompts_and_vote_pads(delta, move_in)
 
 	# Living Tavern Night Lighting: 3 swaying brass chandeliers + crackling bar hearth + flickering table candles!
 	var sway_l := sin(_elapsed * 1.45)

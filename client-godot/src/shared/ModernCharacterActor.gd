@@ -86,6 +86,7 @@ var _anim_player: AnimationPlayer
 var _hero_meshes: Array[MeshInstance3D] = []
 var _hero_pixel_mats: Array[ShaderMaterial] = []
 var _anim_step_accum: float = 0.0
+var _step_sfx_timer: float = 0.0
 var _blob_shadow: MeshInstance3D
 var _floor_ring: MeshInstance3D
 var _ring_mat: StandardMaterial3D
@@ -363,6 +364,8 @@ func trigger_dash() -> void:
 	squash = Vector2(1.16, 0.88)
 	hit_flash_timer = 0.08
 	hop_vy = 2.4
+	if is_local:
+		TavernAudioBus.play_sfx("dash", 0.08)
 	request_party_burst.emit(self, true)
 
 
@@ -374,6 +377,11 @@ func trigger_emote(anim_name: String, duration: float = 2.6, chat_msg: String = 
 		squash = Vector2(0.92, 1.12)
 	elif anim_name in ["Action", "Throw"]:
 		squash = Vector2(1.10, 0.92)
+	if is_local:
+		if anim_name == "Cheer":
+			TavernAudioBus.play_sfx("cheer", 0.05)
+		elif anim_name == "Throw":
+			TavernAudioBus.play_sfx("throw", 0.07)
 	_play_semantic_anim(anim_name, 0.12)
 	if not chat_msg.is_empty():
 		request_chat_bubble.emit(self, chat_msg)
@@ -543,6 +551,11 @@ func step_simulation(delta: float, input_dir: Vector2, bounds_min: Vector2, boun
 	squash = squash.lerp(Vector2.ONE, sk)
 
 	var horiz_speed := Vector2(velocity.x, velocity.z).length()
+	if is_local and horiz_speed > 1.2 and hop_y <= 0.02:
+		_step_sfx_timer -= delta
+		if _step_sfx_timer <= 0.0:
+			_step_sfx_timer = 0.22 if is_dashing else 0.34
+			TavernAudioBus.play_sfx("step", 0.12, -4.0)
 	var next_anim := "Idle"
 	if is_dashing:
 		next_anim = "Dash"

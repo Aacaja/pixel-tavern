@@ -10,19 +10,25 @@ signal connect_button_pressed
 signal dj_button_pressed
 signal play_neon_bomb_pressed
 signal play_tactical_zones_pressed
+signal play_laser_party_pressed
 signal wardrobe_button_pressed
 signal pixel_mode_pressed
+signal mute_button_pressed
 
 var _roster_bar: HBoxContainer
 var _quality_btn: Button
 var _pixel_btn: Button
+var _mute_btn: Button
 var _gray_btn: Button
 var _net_pill: Label
 var _connect_btn: Button
 var _dj_btn: Button
 var _play_btn: Button
 var _tactics_btn: Button
+var _laser_btn: Button
 var _wardrobe_btn: Button
+var _prompt_panel: PanelContainer
+var _prompt_lbl: Label
 
 
 func _ready() -> void:
@@ -64,6 +70,30 @@ func _ready() -> void:
 	_connect_btn.pressed.connect(func(): connect_button_pressed.emit())
 	top_hbox.add_child(_connect_btn)
 
+	# ---- FLOATING SPATIAL INTERACT PROMPT PILL (above bottom toolbar) ----
+	var prompt_anchor := Control.new()
+	prompt_anchor.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	prompt_anchor.offset_top = -102
+	prompt_anchor.offset_bottom = -66
+	prompt_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(prompt_anchor)
+
+	var prompt_center := CenterContainer.new()
+	prompt_center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	prompt_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	prompt_anchor.add_child(prompt_center)
+
+	_prompt_panel = PanelContainer.new()
+	_prompt_panel.visible = false
+	_prompt_panel.add_theme_stylebox_override("panel", ModernTheme.make_pill_box(Color("#161A26EE"), AppConstants.UI_ACCENT_AMBER, 16, 6))
+	prompt_center.add_child(_prompt_panel)
+
+	_prompt_lbl = Label.new()
+	_prompt_lbl.add_theme_font_override("font", ModernTheme.get_bold_font())
+	_prompt_lbl.add_theme_font_size_override("font_size", 12)
+	_prompt_lbl.add_theme_color_override("font_color", AppConstants.UI_ACCENT_AMBER)
+	_prompt_panel.add_child(_prompt_lbl)
+
 	# ---- BOTTOM-CENTER: Sleek Controls & Quick QA Toolbar ----
 	var bottom_anchor := Control.new()
 	bottom_anchor.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
@@ -86,20 +116,25 @@ func _ready() -> void:
 	bar.add_child(bh)
 
 	var hint := Label.new()
-	hint.text = "WASD 移动 · Space 冲刺 · E 交互 · 1-6 动作 · Enter 聊"
+	hint.text = "WASD/点地 移动 · Space 冲刺 · E 交互 · 1-6 动作"
 	hint.add_theme_font_size_override("font_size", 11)
 	hint.add_theme_color_override("font_color", AppConstants.UI_TEXT_MUTED)
 	bh.add_child(hint)
 
 	_play_btn = Button.new()
-	_play_btn.text = "霓虹炸弹 [F7]"
+	_play_btn.text = "炸弹 [F7]"
 	_play_btn.pressed.connect(func(): play_neon_bomb_pressed.emit())
 	bh.add_child(_play_btn)
 
 	_tactics_btn = Button.new()
-	_tactics_btn.text = "博弈站位 [F9]"
+	_tactics_btn.text = "博弈 [F9]"
 	_tactics_btn.pressed.connect(func(): play_tactical_zones_pressed.emit())
 	bh.add_child(_tactics_btn)
+
+	_laser_btn = Button.new()
+	_laser_btn.text = "激光 [F10]"
+	_laser_btn.pressed.connect(func(): play_laser_party_pressed.emit())
+	bh.add_child(_laser_btn)
 
 	_wardrobe_btn = Button.new()
 	_wardrobe_btn.text = "换装 [F8]"
@@ -107,14 +142,19 @@ func _ready() -> void:
 	bh.add_child(_wardrobe_btn)
 
 	_dj_btn = Button.new()
-	_dj_btn.text = "DJ: Lo-Fi"
+	_dj_btn.text = "DJ"
 	_dj_btn.pressed.connect(func(): dj_button_pressed.emit())
 	bh.add_child(_dj_btn)
 
 	_pixel_btn = Button.new()
-	_pixel_btn.text = "精致像素 [F3]"
+	_pixel_btn.text = "像素 [F3]"
 	_pixel_btn.pressed.connect(func(): pixel_mode_pressed.emit())
 	bh.add_child(_pixel_btn)
+
+	_mute_btn = Button.new()
+	_mute_btn.text = "音效 [M]"
+	_mute_btn.pressed.connect(func(): mute_button_pressed.emit())
+	bh.add_child(_mute_btn)
 
 	_quality_btn = Button.new()
 	_quality_btn.text = "画质 [F5]"
@@ -135,6 +175,7 @@ func _ready() -> void:
 	GlobalPresentationBus.grayscale_toggled.connect(_on_grayscale_toggled)
 	PlayerRegistry.roster_changed.connect(_refresh_roster_chips)
 	NetworkManager.connection_state_changed.connect(_on_net_state_changed)
+	TavernAudioBus.mute_toggled.connect(_on_mute_toggled)
 
 
 func _on_net_state_changed(is_online: bool, status_text: String) -> void:
@@ -161,9 +202,9 @@ func _refresh_roster_chips() -> void:
 		_roster_bar.add_child(chip)
 
 
-func set_dj_label(track_name: String) -> void:
+func set_dj_label(_track_name: String) -> void:
 	if _dj_btn != null:
-		_dj_btn.text = "🎵 DJ: %s" % track_name
+		_dj_btn.text = "DJ ♪"
 
 
 func set_pixel_label(mode_name: String) -> void:
@@ -171,15 +212,31 @@ func set_pixel_label(mode_name: String) -> void:
 		_pixel_btn.text = "%s [F3]" % mode_name
 
 
+func set_spatial_prompt(text: String) -> void:
+	if _prompt_panel == null or _prompt_lbl == null:
+		return
+	_prompt_lbl.text = text
+	_prompt_panel.visible = not text.is_empty()
+
+
+func _on_mute_toggled(is_muted: bool) -> void:
+	if _mute_btn != null:
+		_mute_btn.text = "静音 [M]" if is_muted else "音效 [M]"
+
+
 func set_lobby_controls_visible(vis: bool) -> void:
 	if _play_btn != null:
 		_play_btn.visible = vis
 	if _tactics_btn != null:
 		_tactics_btn.visible = vis
+	if _laser_btn != null:
+		_laser_btn.visible = vis
 	if _wardrobe_btn != null:
 		_wardrobe_btn.visible = vis
 	if _dj_btn != null:
 		_dj_btn.visible = vis
+	if not vis:
+		set_spatial_prompt("")
 
 
 func _on_quality_changed(_tier: int) -> void:

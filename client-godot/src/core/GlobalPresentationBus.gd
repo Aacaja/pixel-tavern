@@ -40,6 +40,7 @@ func sample_camera_shake_offset() -> Vector2:
 func play_geometric_wipe(on_midpoint: Callable = Callable(), total_duration: float = 0.78) -> void:
 	if _wipe_running:
 		return
+	TavernAudioBus.play_sfx("wipe", 0.04)
 	_wipe_running = true
 	var half := total_duration * 0.46
 	var hold := total_duration * 0.08

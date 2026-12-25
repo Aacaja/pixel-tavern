@@ -18,6 +18,7 @@ QualityManager="*res://src/core/QualityManager.gd"
 PlayerRegistry="*res://src/core/PlayerRegistry.gd"
 GlobalPresentationBus="*res://src/core/GlobalPresentationBus.gd"
 NetworkManager="*res://src/core/NetworkManager.gd"
+TavernAudioBus="*res://src/core/TavernAudioBus.gd"
 
 [display]
 

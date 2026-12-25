@@ -108,8 +108,10 @@ func _ready() -> void:
 	_lobby_hud.dj_button_pressed.connect(_on_dj_button_pressed)
 	_lobby_hud.play_neon_bomb_pressed.connect(func(): start_minigame("neon_bomb"))
 	_lobby_hud.play_tactical_zones_pressed.connect(func(): start_minigame("tactical_zones"))
+	_lobby_hud.play_laser_party_pressed.connect(func(): start_minigame("laser_party"))
 	_lobby_hud.wardrobe_button_pressed.connect(_open_wardrobe)
 	_lobby_hud.pixel_mode_pressed.connect(cycle_pixel_preset)
+	_lobby_hud.mute_button_pressed.connect(func(): TavernAudioBus.toggle_mute())
 	ui_root.add_child(_lobby_hud)
 	_lobby_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
@@ -197,6 +199,12 @@ func mount_scene(packed_scene: PackedScene, match_config: Dictionary = {}) -> vo
 		)
 		lobby.dj_mood_changed.connect(func(track_name: String, _col: Color):
 			_lobby_hud.set_dj_label(track_name)
+		)
+		lobby.spatial_prompt_changed.connect(func(txt: String):
+			_lobby_hud.set_spatial_prompt(txt)
+		)
+		lobby.request_launch_minigame.connect(func(game_id: String):
+			start_minigame(game_id)
 		)
 		_perf_hud.bind_sources(
 			lobby.light_pool,
@@ -382,6 +390,7 @@ func _on_match_result(result: Dictionary) -> void:
 		PlayerRegistry.set_mvp(int(mvp))
 
 	_result_return_timer = 8.0
+	TavernAudioBus.play_sfx("victory", 0.02)
 	_party_overlays.show_match_result(standings, _result_return_timer)
 
 
@@ -437,6 +446,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		var key := (event as InputEventKey).keycode
 		if key == KEY_F3:
 			cycle_pixel_preset()
+			return
+		elif key == KEY_M and not _connect_overlay.is_typing() and not _wardrobe_overlay.is_open():
+			TavernAudioBus.toggle_mute()
 			return
 		elif key == KEY_F2:
 			if _connect_overlay.is_typing():
