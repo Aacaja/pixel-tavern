@@ -1,5 +1,6 @@
 pub mod binary;
 pub mod core;
+pub mod games;
 pub mod minigame;
 pub mod protocol;
 pub mod transport;
@@ -10,6 +11,7 @@ pub use crate::binary::{
     MSG_C2S_INPUT, MSG_PING, MSG_PONG, MSG_S2C_WORLD_SNAPSHOT,
 };
 pub use crate::core::{ServerConfig, ServerCore};
+pub use crate::games::create_minigame;
 pub use crate::minigame::{MiniGameEngine, MiniGamePlayerInit, MiniGameTickOutput};
 pub use crate::protocol::{
     ControlClientMsg, ControlServerMsg, DjBoothState, FullRoomSnapshot, LobbyToyState,

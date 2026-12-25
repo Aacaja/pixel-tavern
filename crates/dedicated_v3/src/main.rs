@@ -108,6 +108,9 @@ async fn main() {
     // Core simulation & 20Hz authoritative tick task
     let sim_task = tokio::spawn(async move {
         let mut core = ServerCore::new(cfg);
+        core.set_minigame_factory(Box::new(|game_id: &str| {
+            server_core::create_minigame(game_id, ws::now_ms())
+        }));
         let mut transport = TokioWsTransport::new();
         let mut ticker = tokio::time::interval(Duration::from_millis(50)); // 20Hz Fixed Tick
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

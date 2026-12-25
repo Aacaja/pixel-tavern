@@ -22,7 +22,10 @@
   - **纯无头 `crates/server_core`**（零渲染/零 IO/零异步运行时依赖）：抽象 `NetworkTransport` trait（含内存 `LoopbackTransport`，天然支持 Stage 2 进程内房主托管）；实装小端定点数二进制协议（10 人 20Hz 快照仅 **124 字节/帧** ≈ 2.48 KB/s 单客户端）；实现房间邀请码 + `SERVER_AUTH_KEY` 鉴权、单房硬上限 10 人、全局房间/连接上限、防洪限流、15s 心跳超时、断线重连槽位恢复，以及真正从 `HashMap` 删除空房间的 60s 僵尸房 Room GC。
   - **超轻量家用专服 (`crates/dedicated_v3` + `Dockerfile.v3` + `docker-compose.v3.yml`)**：零外部 HTTP/WS 依赖的 RFC 6455 文本+二进制 WebSocket 专服（开启 `TCP_NODELAY` 与 `/health` 探针），静态 musl 编译进 `FROM scratch` 容器仅 **657 KB**（内存限制 32 MB）。
   - **Godot 4.4 联机接入与真机 E2E 验收**：实装 `BinaryCodec.gd`、`WebSocketDedicatedTransport.gd`（内置可调模拟延迟队列用于弱网压测）、`NetworkManager.gd`、`ConnectOverlay.gd`（`F2` 现代毛玻璃连接弹窗 + `Enter` 气泡聊天条）及 60 FPS 弹簧插值；已在 OrbStack Docker 中实测 657 KB Rust 专服与多 Godot 4.4.1 客户端在 **150ms 模拟外网延迟**下跑通鉴权拒绝、20Hz 二进制同步、跨端气泡与断线重连（`Phase2NetSmokeTest.tscn` **7/7 PASS**）。
-- [ ] **Phase 3 — 三层大整合 + 现代大厅微玩具 + 首个 60 秒高频玩法闭环（《高压霓虹炸弹》）**
+- [x] **Phase 3 — 三层大整合 + 现代大厅微玩具 + 首个 60 秒高频玩法闭环（《高压霓虹炸弹》）**
+  - **权威服务端玩法卡带 (`crates/server_core/src/games/neon_bomb.rs`)**：实现 `MiniGameEngine` 生命周期契约并挂载进 `dedicated_v3`（60 秒对局、1–2 颗定时霓虹炸弹、0.65s 免疫防抖贴脸冲刺甩锅、最后 15 秒 FEVER 断电缩圈、极限甩锅加分与 `MVP · 拆弹王 / 极限甩锅手 / 首爆倒霉蛋` 颁奖；静态 scratch 镜像依然仅 **657 KB**）。
+  - **大厅零等待微玩具与空间化开局**：实装 2 只可抛掷精酿酒杯（弧线飞行 + 搞笑命中闪白）、1 只可踢动滚动大酒桶、DJ 台 4 套现代曲风与全场冷暖/霓虹灯光联动，以及中央发光集结投票区与 `[F7]` 一键开局。
+  - **完整 60 秒三层闭环 (`Main.gd` + `Scene_MiniGame_NeonBomb.gd` + `PartyOverlays.gd`)**：跑通 `现代酒馆大厅 → 0.8s 现代几何快切 → 3 秒视觉规则卡 → 60 秒高压霓虹炸弹（最后 15s 全场断电仅留缩圈与炸弹强光） → 8 秒等宽数字战绩颁奖台 → 返回大厅展示胜者 MVP 光环`；全套 Rust 单测 + Godot 4.4.1 `Phase1/2/3` 端到端测试 **35/35 项 100% PASS**。
 - [ ] **Phase 4 — 正式现代写实 PBR 美术精修 + Blender Cycles 烘焙管线 + 玩法扩充与旧卡带按需整合**
 
 ---

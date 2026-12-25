@@ -7,12 +7,16 @@ signal quality_button_pressed
 signal grayscale_button_pressed
 signal wipe_preview_pressed
 signal connect_button_pressed
+signal dj_button_pressed
+signal play_neon_bomb_pressed
 
 var _roster_bar: HBoxContainer
 var _quality_btn: Button
 var _gray_btn: Button
 var _net_pill: Label
 var _connect_btn: Button
+var _dj_btn: Button
+var _play_btn: Button
 
 
 func _ready() -> void:
@@ -76,10 +80,20 @@ func _ready() -> void:
 	bar.add_child(bh)
 
 	var hint := Label.new()
-	hint.text = "WASD 移动   ·   Space 冲刺   ·   E 派对特效   ·   F 挥手气泡"
+	hint.text = "WASD 移动 · Space 冲刺 · E 扔酒杯/DJ · Enter 聊天"
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.add_theme_color_override("font_color", AppConstants.UI_TEXT_MUTED)
 	bh.add_child(hint)
+
+	_play_btn = Button.new()
+	_play_btn.text = "⚡ 开局: 霓虹炸弹 [F7]"
+	_play_btn.pressed.connect(func(): play_neon_bomb_pressed.emit())
+	bh.add_child(_play_btn)
+
+	_dj_btn = Button.new()
+	_dj_btn.text = "🎵 DJ: Neon Lo-Fi"
+	_dj_btn.pressed.connect(func(): dj_button_pressed.emit())
+	bh.add_child(_dj_btn)
 
 	_quality_btn = Button.new()
 	_quality_btn.text = "画质: %s [F5]" % QualityManager.get_tier_name()
@@ -87,12 +101,12 @@ func _ready() -> void:
 	bh.add_child(_quality_btn)
 
 	_gray_btn = Button.new()
-	_gray_btn.text = "灰度检视 [F4]"
+	_gray_btn.text = "灰度 [F4]"
 	_gray_btn.pressed.connect(func(): grayscale_button_pressed.emit())
 	bh.add_child(_gray_btn)
 
 	var wipe_btn := Button.new()
-	wipe_btn.text = "几何快切 [F6]"
+	wipe_btn.text = "快切 [F6]"
 	wipe_btn.pressed.connect(func(): wipe_preview_pressed.emit())
 	bh.add_child(wipe_btn)
 
@@ -124,6 +138,18 @@ func _refresh_roster_chips() -> void:
 		chip.color = p.primary_color
 		chip.tooltip_text = "%s (%d pts)" % [p.display_name, p.score]
 		_roster_bar.add_child(chip)
+
+
+func set_dj_label(track_name: String) -> void:
+	if _dj_btn != null:
+		_dj_btn.text = "🎵 DJ: %s" % track_name
+
+
+func set_lobby_controls_visible(vis: bool) -> void:
+	if _play_btn != null:
+		_play_btn.visible = vis
+	if _dj_btn != null:
+		_dj_btn.visible = vis
 
 
 func _on_quality_changed(_tier: int) -> void:

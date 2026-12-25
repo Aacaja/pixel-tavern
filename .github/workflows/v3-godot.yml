@@ -55,10 +55,11 @@ jobs:
           unzip -q /tmp/godot/templates.zip -d /tmp/godot/tpl
           mv /tmp/godot/tpl/templates/* ~/.local/share/godot/export_templates/4.4.1.stable/
 
-      - name: Import Godot project & run Phase 1 automated verification suite
+      - name: Import Godot project & run Phase 1 & Phase 3 automated verification suites
         run: |
           /tmp/godot/godot --headless --path client-godot --import --quit
           timeout 45 /tmp/godot/godot --headless --path client-godot res://tests/Phase1SmokeTest.tscn
+          timeout 45 /tmp/godot/godot --headless --path client-godot res://tests/Phase3LoopSmokeTest.tscn
 
       - name: Export Windows x64 & macOS Universal standalone clients
         run: |

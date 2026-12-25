@@ -1,9 +1,11 @@
 extends Node
-## Persistent Root Scene (Spec Section 7.1).
-## Hosts the active pluggable scene (`IMiniGameLifecycle`), fullscreen post-process overlay
-## (modern vignette + F4 grayscale readability check + 0.8s geometric fast-wipe), and Modern Party UI.
+## Persistent Root Scene & Three-Layer Orchestrator (Spec Section 7.1 & Phase 3).
+## Hosts pluggable scenes (`IMiniGameLifecycle`: `Scene_TavernLobby`, `Scene_MiniGame_NeonBomb`),
+## 0.8s Modern Geometric Fast-Wipe transitions, fullscreen post-process overlay,
+## Modern Party UI (`LobbyHud`, `PartyOverlays`, `ConnectOverlay`, `PillBubblePool`, `PerfHud`).
 
 const LOBBY_SCENE := preload("res://src/scenes/Scene_TavernLobby.tscn")
+const NEON_BOMB_SCENE := preload("res://src/scenes/Scene_MiniGame_NeonBomb.tscn")
 const POST_OVERLAY_SHADER := preload("res://shaders/post_overlays.gdshader")
 
 var _scene_host: Node3D
@@ -13,8 +15,11 @@ var _post_rect: ColorRect
 var _post_mat: ShaderMaterial
 var _bubble_pool: PillBubblePool
 var _lobby_hud: LobbyHud
+var _party_overlays: PartyOverlays
 var _perf_hud: PerfHud
 var _connect_overlay: ConnectOverlay
+
+var _result_return_timer: float = 0.0
 
 
 func _ready() -> void:
@@ -59,7 +64,14 @@ func _ready() -> void:
 	_lobby_hud.grayscale_button_pressed.connect(func(): GlobalPresentationBus.toggle_grayscale())
 	_lobby_hud.wipe_preview_pressed.connect(func(): GlobalPresentationBus.play_geometric_wipe())
 	_lobby_hud.connect_button_pressed.connect(func(): _connect_overlay.show_modal())
+	_lobby_hud.dj_button_pressed.connect(_on_dj_button_pressed)
+	_lobby_hud.play_neon_bomb_pressed.connect(func(): start_minigame("neon_bomb"))
 	_ui_layer.add_child(_lobby_hud)
+
+	_party_overlays = PartyOverlays.new()
+	_party_overlays.name = "PartyOverlays"
+	_party_overlays.skip_result_pressed.connect(func(): return_to_lobby_with_wipe())
+	_ui_layer.add_child(_party_overlays)
 
 	_perf_hud = PerfHud.new()
 	_perf_hud.name = "PerfHud"
@@ -77,8 +89,7 @@ func _ready() -> void:
 	_connect_overlay.disconnect_requested.connect(func():
 		NetworkManager.disconnect_dedicated()
 		PlayerRegistry.seed_greybox_roster()
-		if _active_scene is SceneTavernLobby:
-			(_active_scene as SceneTavernLobby).rebuild_actors(PlayerRegistry.get_all_profiles())
+		return_to_lobby_with_wipe()
 	)
 	_connect_overlay.chat_submitted.connect(_on_local_chat_submitted)
 	_ui_layer.add_child(_connect_overlay)
@@ -90,6 +101,12 @@ func _ready() -> void:
 	NetworkManager.full_snapshot_received.connect(_on_server_snapshot)
 	NetworkManager.world_binary_snapshot.connect(_on_binary_world_snapshot)
 	NetworkManager.chat_bubble_received.connect(_on_server_chat_bubble)
+	NetworkManager.dj_updated.connect(_on_server_dj_updated)
+	NetworkManager.toys_updated.connect(_on_server_toys_updated)
+	NetworkManager.vote_updated.connect(_on_server_vote_updated)
+	NetworkManager.scene_transition_received.connect(_on_server_scene_transition)
+	NetworkManager.minigame_state_received.connect(_on_server_minigame_state)
+	NetworkManager.match_result_received.connect(_on_match_result)
 	NetworkManager.server_error.connect(_on_server_error)
 
 	mount_scene(LOBBY_SCENE)
@@ -101,6 +118,9 @@ func mount_scene(packed_scene: PackedScene, match_config: Dictionary = {}) -> vo
 		_active_scene.queue_free()
 		_active_scene = null
 
+	_result_return_timer = 0.0
+	_party_overlays.hide_all()
+
 	var inst := packed_scene.instantiate() as IMiniGameLifecycle
 	_scene_host.add_child(inst)
 	inst.on_load(PlayerRegistry.get_all_profiles(), match_config)
@@ -108,12 +128,16 @@ func mount_scene(packed_scene: PackedScene, match_config: Dictionary = {}) -> vo
 
 	if inst is SceneTavernLobby:
 		var lobby := inst as SceneTavernLobby
+		_lobby_hud.set_lobby_controls_visible(true)
 		_bubble_pool.setup(lobby.camera, lobby.actors)
 		lobby.actors_roster_rebuilt.connect(func(new_actors: Array[ModernCharacterActor]):
 			_bubble_pool.setup(lobby.camera, new_actors)
 		)
 		lobby.actor_chat_requested.connect(func(actor: ModernCharacterActor, txt: String):
 			_bubble_pool.show_bubble(actor, txt)
+		)
+		lobby.dj_mood_changed.connect(func(track_name: String, _col: Color):
+			_lobby_hud.set_dj_label(track_name)
 		)
 		_perf_hud.bind_sources(
 			lobby.light_pool,
@@ -122,6 +146,56 @@ func mount_scene(packed_scene: PackedScene, match_config: Dictionary = {}) -> vo
 			lobby.glb_loader.last_validated_uv2_surfaces,
 			lobby.glb_loader.last_loaded_surfaces
 		)
+	elif inst is SceneMiniGameNeonBomb:
+		var nb := inst as SceneMiniGameNeonBomb
+		_lobby_hud.set_lobby_controls_visible(false)
+		_bubble_pool.setup(nb.camera, nb.actors)
+		nb.rule_preview_tick.connect(func(title: String, secs: float):
+			_party_overlays.show_rule_preview(title, secs)
+		)
+		nb.rule_preview_done.connect(func():
+			_party_overlays.hide_rule_preview()
+		)
+		nb.hud_updated.connect(func(tl: float, alive: int, total: int, fever: bool):
+			_party_overlays.update_match_hud(tl, alive, total, fever)
+		)
+		nb.actor_chat_requested.connect(func(actor: ModernCharacterActor, txt: String):
+			_bubble_pool.show_bubble(actor, txt)
+		)
+		nb.match_finished.connect(_on_match_result)
+		_perf_hud.bind_sources(
+			nb.light_pool,
+			nb.vfx_mgr,
+			_bubble_pool,
+			nb.glb_loader.last_validated_uv2_surfaces,
+			nb.glb_loader.last_loaded_surfaces
+		)
+
+
+func start_minigame(game_id: String, rule_preview_secs: float = 3.0, duration_secs: float = 60.0) -> void:
+	if NetworkManager.is_authed:
+		NetworkManager.send_lobby_action("force_start_minigame")
+		return
+	GlobalPresentationBus.play_geometric_wipe(func():
+		if game_id == "neon_bomb":
+			mount_scene(NEON_BOMB_SCENE, {
+				"online": false,
+				"rule_preview_secs": rule_preview_secs,
+				"duration_secs": duration_secs,
+			})
+	)
+
+
+func return_to_lobby_with_wipe() -> void:
+	_result_return_timer = 0.0
+	GlobalPresentationBus.play_geometric_wipe(func():
+		mount_scene(LOBBY_SCENE)
+	)
+
+
+func _on_dj_button_pressed() -> void:
+	if _active_scene is SceneTavernLobby:
+		(_active_scene as SceneTavernLobby).cycle_dj_mood()
 
 
 func _on_server_snapshot(snapshot: Dictionary) -> void:
@@ -136,17 +210,70 @@ func _on_server_snapshot(snapshot: Dictionary) -> void:
 				float(item.get("z", 0.0))
 			)
 	if _active_scene is SceneTavernLobby:
-		(_active_scene as SceneTavernLobby).rebuild_actors(PlayerRegistry.get_all_profiles(), pos_map)
+		var lobby := _active_scene as SceneTavernLobby
+		lobby.rebuild_actors(PlayerRegistry.get_all_profiles(), pos_map)
+		if snapshot.has("dj"):
+			lobby.apply_dj_state(snapshot["dj"])
+		if snapshot.has("toys"):
+			lobby.apply_toys_sync(snapshot["toys"])
+		if snapshot.has("vote"):
+			lobby.apply_vote_state(snapshot["vote"])
 
 
 func _on_binary_world_snapshot(_seq_tick: int, players: Array) -> void:
 	if _active_scene is SceneTavernLobby:
 		(_active_scene as SceneTavernLobby).apply_binary_world_snapshot(players)
+	elif _active_scene is SceneMiniGameNeonBomb:
+		(_active_scene as SceneMiniGameNeonBomb).apply_binary_world_snapshot(players)
 
 
 func _on_server_chat_bubble(slot: int, _display_name: String, text: String) -> void:
 	if _active_scene is SceneTavernLobby:
 		(_active_scene as SceneTavernLobby).show_slot_chat(slot, text)
+
+
+func _on_server_dj_updated(dj: Dictionary) -> void:
+	if _active_scene is SceneTavernLobby:
+		(_active_scene as SceneTavernLobby).apply_dj_state(dj)
+
+
+func _on_server_toys_updated(toys: Array) -> void:
+	if _active_scene is SceneTavernLobby:
+		(_active_scene as SceneTavernLobby).apply_toys_sync(toys)
+
+
+func _on_server_vote_updated(vote: Dictionary) -> void:
+	if _active_scene is SceneTavernLobby:
+		(_active_scene as SceneTavernLobby).apply_vote_state(vote)
+
+
+func _on_server_scene_transition(scene_id: String, _game_id: String, rule_preview_secs: float) -> void:
+	GlobalPresentationBus.play_geometric_wipe(func():
+		if scene_id == "scene_minigame_neon_bomb":
+			mount_scene(NEON_BOMB_SCENE, {"online": true, "rule_preview_secs": rule_preview_secs})
+		else:
+			mount_scene(LOBBY_SCENE)
+	)
+
+
+func _on_server_minigame_state(state: Dictionary) -> void:
+	if _active_scene is SceneMiniGameNeonBomb:
+		(_active_scene as SceneMiniGameNeonBomb).apply_server_minigame_state(state)
+
+
+func _on_match_result(result: Dictionary) -> void:
+	var standings: Array = result.get("standings", [])
+	for s in standings:
+		if s is Dictionary:
+			var prof := PlayerRegistry.get_profile(int(s.get("slot", 0)))
+			if prof != null:
+				prof.score = int(s.get("total_score", prof.score))
+	var mvp = result.get("mvp_slot", null)
+	if mvp != null and int(mvp) >= 0:
+		PlayerRegistry.set_mvp(int(mvp))
+
+	_result_return_timer = 8.0
+	_party_overlays.show_match_result(standings, _result_return_timer)
 
 
 func _on_server_error(_code: String, message: String) -> void:
@@ -162,9 +289,14 @@ func _on_local_chat_submitted(text: String) -> void:
 			lobby.local_actor.trigger_wave_and_chat(text)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _active_scene is SceneTavernLobby:
 		(_active_scene as SceneTavernLobby).input_blocked = _connect_overlay.is_typing()
+	if _result_return_timer > 0.0:
+		_result_return_timer = maxf(0.0, _result_return_timer - delta)
+		_party_overlays.update_result_countdown(_result_return_timer)
+		if _result_return_timer <= 0.0 and not NetworkManager.is_authed:
+			return_to_lobby_with_wipe()
 
 
 func _on_grayscale_toggled(enabled: bool) -> void:
@@ -183,6 +315,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_connect_overlay.hide_modal()
 			else:
 				_connect_overlay.show_modal()
+			return
+		elif key == KEY_F7:
+			if _active_scene is SceneTavernLobby and not _connect_overlay.is_typing():
+				start_minigame("neon_bomb")
 			return
 		elif key == KEY_ENTER or key == KEY_KP_ENTER:
 			if not _connect_overlay.is_typing():

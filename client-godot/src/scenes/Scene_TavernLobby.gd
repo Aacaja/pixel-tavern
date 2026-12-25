@@ -33,8 +33,25 @@ var _net_send_accum: float = 0.0
 var _base_cam_pos: Vector3 = Vector3(0.0, 7.6, 12.2)
 var input_blocked: bool = false
 
+# Phase 3 Interactive Tavern Micro-Toys (Craft Mugs, Rolling Keg Barrel, DJ Booth Mood)
+var _toy_nodes: Dictionary = {} # toy_id (int) -> Node3D
+var _offline_toys: Array[Dictionary] = []
+var _dj_track_idx: int = 0
+var _dj_mood_color: Color = AppConstants.UI_ACCENT_CYAN
+var _dj_track_name: String = "Neon Craft Lo-Fi"
+
+const DJ_TRACKS: Array = [
+	{"name": "Neon Craft Lo-Fi", "color": Color("#2EC4B6")},
+	{"name": "Midnight Synth Drive", "color": Color("#B565FF")},
+	{"name": "Amber Taproom Groove", "color": Color("#FF9F1C")},
+	{"name": "Hyper Fever Electro", "color": Color("#FF595E")},
+]
+
 signal actor_chat_requested(actor: ModernCharacterActor, text: String)
 signal actors_roster_rebuilt(actors: Array[ModernCharacterActor])
+signal dj_mood_changed(track_name: String, color: Color)
+signal vote_status_changed(text: String)
+signal request_launch_minigame(game_id: String)
 
 
 func get_scene_id() -> String:
@@ -50,6 +67,7 @@ func on_load(player_list: Array, _match_config: Dictionary = {}) -> void:
 	_setup_lighting_and_reflections()
 	_load_dual_uv_glb_world()
 	_build_central_gathering_pad()
+	_build_lobby_micro_toys()
 	_setup_vfx_and_actors(player_list)
 	QualityManager.quality_changed.connect(_on_quality_changed)
 	_on_quality_changed(QualityManager.current_tier)
@@ -191,6 +209,150 @@ func _build_central_gathering_pad() -> void:
 	add_child(_gather_ring)
 
 
+func _build_lobby_micro_toys() -> void:
+	_offline_toys = [
+		{"toy_id": 1, "kind": "craft_mug", "x": -1.4, "y": 0.0, "z": -1.5, "vx": 0.0, "vy": 0.0, "vz": 0.0},
+		{"toy_id": 2, "kind": "craft_mug", "x": 1.4, "y": 0.0, "z": -1.5, "vx": 0.0, "vy": 0.0, "vz": 0.0},
+		{"toy_id": 3, "kind": "keg_barrel", "x": -3.2, "y": 0.0, "z": 2.2, "vx": 0.0, "vy": 0.0, "vz": 0.0},
+	]
+	apply_toys_sync(_offline_toys)
+
+
+func _ensure_toy_node(toy_id: int, kind: String) -> Node3D:
+	if _toy_nodes.has(toy_id):
+		return _toy_nodes[toy_id]
+	var root := Node3D.new()
+	root.name = "LobbyToy_%d_%s" % [toy_id, kind]
+	if kind == "craft_mug":
+		var glass := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.13
+		cyl.bottom_radius = 0.11
+		cyl.height = 0.28
+		glass.mesh = cyl
+		glass.position.y = 0.14
+		var gmat := StandardMaterial3D.new()
+		gmat.albedo_color = Color("#FF9F1C")
+		gmat.roughness = 0.18
+		gmat.emission_enabled = true
+		gmat.emission = Color("#FF9F1C")
+		gmat.emission_energy_multiplier = 0.75
+		glass.material_override = gmat
+		root.add_child(glass)
+
+		var foam := MeshInstance3D.new()
+		var fcyl := CylinderMesh.new()
+		fcyl.top_radius = 0.14
+		fcyl.bottom_radius = 0.13
+		fcyl.height = 0.07
+		foam.mesh = fcyl
+		foam.position.y = 0.30
+		var fmat := StandardMaterial3D.new()
+		fmat.albedo_color = Color("#FAF6EC")
+		fmat.roughness = 0.65
+		foam.material_override = fmat
+		root.add_child(foam)
+	else:
+		# Rollable Craft Keg Barrel
+		var keg := MeshInstance3D.new()
+		var kcyl := CylinderMesh.new()
+		kcyl.top_radius = 0.36
+		kcyl.bottom_radius = 0.36
+		kcyl.height = 0.76
+		keg.mesh = kcyl
+		keg.position.y = 0.38
+		var kmat := StandardMaterial3D.new()
+		kmat.albedo_color = Color("#7A4E32")
+		kmat.roughness = 0.52
+		keg.material_override = kmat
+		root.add_child(keg)
+	add_child(root)
+	_toy_nodes[toy_id] = root
+	return root
+
+
+func apply_toys_sync(toys_list: Array) -> void:
+	for item in toys_list:
+		if not (item is Dictionary):
+			continue
+		var tid := int(item.get("toy_id", 0))
+		var kind := str(item.get("kind", "craft_mug"))
+		var node := _ensure_toy_node(tid, kind)
+		node.position = Vector3(float(item.get("x", 0.0)), float(item.get("y", 0.0)), float(item.get("z", 0.0)))
+
+
+func apply_dj_state(dj: Dictionary) -> void:
+	_dj_track_idx = int(dj.get("track_idx", _dj_track_idx)) % DJ_TRACKS.size()
+	_dj_track_name = str(dj.get("track_name", DJ_TRACKS[_dj_track_idx]["name"]))
+	var hex := str(dj.get("mood_color", ""))
+	_dj_mood_color = Color(hex) if not hex.is_empty() else DJ_TRACKS[_dj_track_idx]["color"]
+	if _gather_mat != null:
+		_gather_mat.albedo_color = Color(_dj_mood_color.r, _dj_mood_color.g, _dj_mood_color.b, 0.62)
+		_gather_mat.emission = _dj_mood_color
+	dj_mood_changed.emit(_dj_track_name, _dj_mood_color)
+
+
+func cycle_dj_mood() -> void:
+	if NetworkManager.is_authed:
+		NetworkManager.send_lobby_action("dj_cycle")
+		return
+	_dj_track_idx = (_dj_track_idx + 1) % DJ_TRACKS.size()
+	var t: Dictionary = DJ_TRACKS[_dj_track_idx]
+	apply_dj_state({"track_idx": _dj_track_idx, "track_name": t["name"], "mood_color": (t["color"] as Color).to_html()})
+	if local_actor != null:
+		local_actor.trigger_wave_and_chat("DJ 切歌: %s 🎵" % _dj_track_name)
+
+
+func apply_vote_state(vote: Dictionary) -> void:
+	var ready: Array = vote.get("ready_slots", [])
+	var cd := float(vote.get("countdown_secs", 0.0))
+	if cd > 0.05:
+		vote_status_changed.emit("集结完成 · %0.1fs 后开局!" % cd)
+	elif not ready.is_empty():
+		vote_status_changed.emit("中央集结区 %d / %d" % [ready.size(), actors.size()])
+	else:
+		vote_status_changed.emit("踏入中央光圈投票开局")
+
+
+func _step_offline_toys(delta: float) -> void:
+	if NetworkManager.is_authed:
+		return
+	for t in _offline_toys:
+		if local_actor != null and t["kind"] == "keg_barrel":
+			var dx: float = float(t["x"]) - local_actor.position.x
+			var dz: float = float(t["z"]) - local_actor.position.z
+			var d := Vector2(dx, dz).length()
+			if d < 0.78 and d > 0.01:
+				t["vx"] = (dx / d) * 6.2
+				t["vz"] = (dz / d) * 6.2
+				vfx_mgr.spawn_party_burst(Vector3(t["x"], 0.2, t["z"]), AppConstants.UI_ACCENT_AMBER, true)
+
+		var spd := Vector2(float(t["vx"]), float(t["vz"])).length() + absf(float(t["vy"]))
+		if spd > 0.04 or float(t["y"]) > 0.01:
+			t["x"] = clampf(float(t["x"]) + float(t["vx"]) * delta, WALK_MIN.x, WALK_MAX.x)
+			t["z"] = clampf(float(t["z"]) + float(t["vz"]) * delta, WALK_MIN.y, WALK_MAX.y)
+			if float(t["y"]) > 0.0 or float(t["vy"]) != 0.0:
+				t["vy"] = float(t["vy"]) - 11.0 * delta
+				t["y"] = float(t["y"]) + float(t["vy"]) * delta
+				if float(t["y"]) <= 0.0:
+					t["y"] = 0.0
+					t["vy"] = absf(float(t["vy"])) * 0.42 if absf(float(t["vy"])) > 1.2 else 0.0
+			var damp := exp(-3.2 * delta)
+			t["vx"] = float(t["vx"]) * damp
+			t["vz"] = float(t["vz"]) * damp
+			if t["kind"] == "craft_mug" and float(t["y"]) > 0.15:
+				for a in actors:
+					if not a.is_local and Vector2(a.position.x - float(t["x"]), a.position.z - float(t["z"])).length() < 0.68:
+						a.trigger_hit_flash(0.18)
+						vfx_mgr.spawn_party_burst(a.global_position, AppConstants.UI_ACCENT_AMBER, false)
+						actor_chat_requested.emit(a, "哎哟！谁扔的精酿🍺")
+						t["vx"] = -float(t["vx"]) * 0.3
+						t["vz"] = -float(t["vz"]) * 0.3
+		var node: Node3D = _toy_nodes.get(int(t["toy_id"]), null)
+		if node != null:
+			node.position = Vector3(float(t["x"]), float(t["y"]), float(t["z"]))
+
+
 func _setup_vfx_and_actors(player_list: Array) -> void:
 	vfx_mgr = ModernVfxManager.new()
 	vfx_mgr.name = "ModernVfxManager"
@@ -293,13 +455,27 @@ func _unhandled_input(event: InputEvent) -> void:
 		if NetworkManager.is_authed:
 			NetworkManager.send_lobby_action("dash", local_actor.position.x, local_actor.position.z)
 	elif event.is_action_pressed("interact"):
+		# Smart context-aware `E` interaction: DJ Booth -> cycle music/lights; otherwise throw Craft Mug!
+		if local_actor.position.distance_to(Vector3(-6.2, 0.0, -2.2)) < 2.4:
+			cycle_dj_mood()
+			return
 		local_actor.trigger_hit_flash(0.14)
 		vfx_mgr.spawn_party_burst(local_actor.global_position, local_actor.primary_color, false)
-		GlobalPresentationBus.add_trauma(0.30)
-		GlobalPresentationBus.trigger_hit_stop(0.045)
+		GlobalPresentationBus.add_trauma(0.24)
+		GlobalPresentationBus.trigger_hit_stop(0.038)
+		var aim_x := local_actor.position.x + (-3.2 if local_actor.facing_left else 3.2)
 		if NetworkManager.is_authed:
-			var aim_x := local_actor.position.x + (-2.5 if local_actor.facing_left else 2.5)
 			NetworkManager.send_lobby_action("throw_mug", aim_x, local_actor.position.z)
+		else:
+			for t in _offline_toys:
+				if t["kind"] == "craft_mug":
+					t["x"] = local_actor.position.x
+					t["y"] = 0.85
+					t["z"] = local_actor.position.z
+					t["vx"] = (-7.8 if local_actor.facing_left else 7.8)
+					t["vy"] = 3.2
+					t["vz"] = randf_range(-1.2, 1.2)
+					break
 	elif event.is_action_pressed("emote"):
 		if NetworkManager.is_authed:
 			NetworkManager.send_chat("现代写实 HD-2D · 60 FPS 拉满！")
@@ -340,12 +516,13 @@ func _process(delta: float) -> void:
 				local_actor.held_item_id
 			)
 
+	_step_offline_toys(delta)
+
 	# Subtle priority-0 dynamic TV wall shimmer & DJ neon pulse inside LightPool (evicted immediately by VFX!)
 	if light_pool != null:
 		var tv_energy := 1.15 + sin(_elapsed * 7.5) * 0.20 + cos(_elapsed * 13.0) * 0.12
 		light_pool.set_ambient_pulse("tv_wall", Vector3(5.8, 2.3, -4.6), Color("#2EC4B6"), tv_energy, 5.2, 0)
-		var dj_hue := fposmod(_elapsed * 0.08, 1.0)
-		light_pool.set_ambient_pulse("dj_booth", Vector3(-6.2, 1.8, -3.1), Color.from_hsv(dj_hue, 0.72, 1.0), 1.05, 4.8, 0)
+		light_pool.set_ambient_pulse("dj_booth", Vector3(-6.2, 1.8, -3.1), _dj_mood_color, 1.35 + 0.25 * sin(_elapsed * 4.5), 5.4, 0)
 
 	# Pulse central floor gathering pad
 	if _gather_mat != null:
