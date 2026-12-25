@@ -1,1129 +1,797 @@
-import {
-  BUILDING_BY_KIND,
-  ENEMY_META,
-  ENTRANCE_Y,
-  MODULE_BY_CODE,
-  SEAT_COLORS,
-  SEAT_LABELS,
-  TURRET_Y,
-  evalPathY,
-} from './catalog';
-
-export type GraphicsMode = 'standard' | 'lite' | 'comfort';
+import { type GunSkin, enchantColors, gunSkin, monster, seatColors, sheet } from './battleSprites';
+import { W, H, X, Y, DX, DY, landscape } from './landscape';
+export { enemyPortrait, turretPortrait, seatColors } from './battleSprites';
 
 export interface FpRendererCallbacks {
-  onAimChange: (active: boolean, x: number, y: number) => void;
-  onSelectSeat?: (seatIdx: number) => void;
+  onAimChange(active: boolean, x: number, y: number): void;
+  onSelectSeat?(seat: number): void;
+  onFocus?(enemy: number | null): void;
 }
 
-interface Particle {
-  active: boolean;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  life: number;
-  maxLife: number;
-  size: number;
-  color: string;
+interface View {
+  stage: string;
+  day: number;
+  me: number | null;
+  wall: number;
+  seats: {seat_idx: number; deck: Parameters<typeof gunSkin>[0]}[];
+}
+interface Point { x: number; y: number }
+interface Enemy extends Point {
+  id: number; kind: number; hp: number; max_hp: number; guard: number | null;
+  flags: number; burn: number; poison: number; timer: number;
+}
+export interface Turret extends Point {
+  seat: number; manual: boolean; focus: number | null; haste: boolean[]; progress: number[];
+  damage: number; dps: number; shots: number; kills: number; reactions: number;
+}
+interface Event extends Point {
+  seat: number; kind: number; weapon: number; target: number | null;
+  value: number; crit: boolean;
+}
+export interface Frame {
+  time: number; wall: number; enemies: Enemy[]; turrets: Turret[]; fx: Event[]; done: boolean;
+}
+interface Actor extends Point {
+  current: Enemy; from: Enemy; hit: number;
+}
+interface Effect extends Event {
+  source: Point; start: number; duration: number; spread: number; color: string; seed: number;
+  remains?: HTMLCanvasElement;
 }
 
-interface FxVisual {
-  kind: number;
-  seat: number;
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-  val: number;
-  age: number;
-  maxAge: number;
+const TAU = 2*Math.PI;
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v,hi));
+const lerp = (a:number,b:number,r:number) => a + (b-a)*r;
+const towerY = (index: number, n: number) => Y + DY*12*(index+0.5)/n;
+const weaponColors: Record<number,string> = {
+  2:'#d9ff94',3:'#ff8d46',4:'#fb6857',6:'#6bf5ff',7:'#ffd84c',8:'#ff6652',
+  10:'#ff69a2',11:'#d5a0ff',12:'#ff9333',13:'#62cdff',14:'#6bf5ff',15:'#b283ff',
+  28:'#ff6431',30:'#ffaa41',31:'#ff7053',32:'#90fc65',33:'#b3ec3e',35:'#ffa045',
+  36:'#8cf7ff',37:'#86dbff',38:'#6fcaff',40:'#ffd4a6',43:'#ff74c4',52:'#6cffdf',
+  53:'#ff90ff',55:'#ffae38',59:'#afff69',
+};
+const glows = new Map<string,HTMLCanvasElement>();
+function flare(color:string) {
+  if (!glows.has(color)) {
+    const c = sheet(48,48), g = c.getContext('2d')!;
+    const fill = g.createRadialGradient(24,24,0,24,24,24);
+    fill.addColorStop(0,color+'ab');
+    fill.addColorStop(.45,color+'52');
+    fill.addColorStop(1,color+'00');
+    g.fillStyle=fill;
+    g.fillRect(0,0,48,48);
+    glows.set(color,c);
+  }
+  return glows.get(color)!;
 }
-
-interface EnemyInterp {
-  id: number;
-  kind: string;
-  prevX: number;
-  prevY: number;
-  x: number;
-  y: number;
-  r: number;
-  hp: number;
-  maxHp: number;
-  shield: number;
-  armor: number;
-  flags: number;
-  carrierMod: number | null;
-  hurtUntil: number;
-}
-
-interface ProjInterp {
-  id: number;
-  kind: number;
-  seat: number;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  tx: number;
-  ty: number;
-  r: number;
-  elem: number;
-}
-
-const FRAME_BUDGET_MS = 1000 / 60; // Strict 60 FPS ceiling
 
 export class FirepowerCanvasRenderer {
   private canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
-  private bgCanvas: HTMLCanvasElement;
-  private bgDirty = true;
-  private lastWallTier = 3;
-
+  private g: CanvasRenderingContext2D;
   private cb: FpRendererCallbacks;
-  private rafId = 0;
-  private lastRafMs = 0;
-  private nextFrameAt = 0;
-  private disposed = false;
-
-  // FPS meter
-  private fpsAccum = 0;
-  private fpsFrames = 0;
-  public currentFps = 60;
-
-  // Layout geometry (logical pixels)
-  private width = 960;
-  private height = 396;
-  private wallW = 128;
-  private gateW = 72;
-  private fieldX = 128;
-  private fieldY = 16;
-  private fieldW = 760;
-  private fieldH = 368;
-
-  // View toggles matching 战场布局.png
-  public showRoutes = true;
-  public showAimLines = true;
-  public showGrid = true;
-  public graphicsMode: GraphicsMode = 'standard';
-
-  // Authoritative view & 20Hz frame state
-  private view: any = null;
-  private frame: any = null;
-  private frameReceivedAt = 0;
-  private enemies = new Map<number, EnemyInterp>();
-  private projs = new Map<number, ProjInterp>();
-  private fxList: FxVisual[] = [];
-  private particles: Particle[] = [];
-  private shakeTime = 0;
-  private shakeAmp = 0;
-
-  // Local 60FPS zero-latency manual aiming
-  private manualDown = false;
-  private pointerFieldX = 14.0;
-  private pointerFieldY = 6.0;
-  private lastAimSentAt = 0;
-  private mySeatIdx: number | null = null;
-  private clockSec = 0;
+  private bg?: HTMLCanvasElement;
+  private sceneryKey = '';
+  private view: View | null = null;
+  private frame: Frame | null = null;
+  private received = 0;
+  private actors = new Map<number,Actor>();
+  private skins: GunSkin[] = [];
+  private colors: Map<number,string>[] = [];
+  private recoil: number[] = [];
+  private flashes: string[] = [];
+  private angles: number[] = [];
+  private effects: Effect[] = [];
+  private lastImpact: Point[] = [];
+  private shaken = 0;
+  private reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  private raf = 0;
+  private next = 0;
+  private last = 0;
+  private cursor = {x:16,y:6};
+  private pointer: {id:number; x:number; y:number} | null = null;
+  private dragging = false;
+  private locked = false;
+  private lastAim = 0;
+  private aimChanged = false;
+  private hovered: number | null = null;
 
   constructor(canvas: HTMLCanvasElement, cb: FpRendererCallbacks) {
-    this.canvas = canvas;
-    const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) throw new Error('2D canvas unavailable');
-    this.ctx = ctx;
-    this.ctx.imageSmoothingEnabled = false;
-    this.bgCanvas = document.createElement('canvas');
-    this.cb = cb;
-
-    // Pre-allocate particle pool (zero GC during intense battles!)
-    for (let i = 0; i < 600; i++) {
-      this.particles.push({
-        active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 0.3, size: 2, color: '#fff',
-      });
-    }
-
+    this.canvas=canvas;
+    this.g=canvas.getContext('2d',{alpha:false})!;
+    this.cb=cb;
     this.resize();
-    this.bindEvents();
-    this.startLoop();
+    canvas.style.touchAction='none';
+    canvas.addEventListener('pointerdown',this.press);
+    canvas.addEventListener('pointermove',this.move);
+    canvas.addEventListener('pointerup',this.release);
+    canvas.addEventListener('pointercancel',this.cancel);
+    canvas.addEventListener('pointerleave',this.leave);
+    window.addEventListener('blur',this.cancel);
   }
 
   public resize() {
-    // Use clientWidth/clientHeight (untransformed layout px) so 90deg mobile portrait rotation stays crisp!
-    const w = Math.max(480, Math.round(this.canvas.clientWidth || 1160));
-    const h = Math.max(240, Math.round(this.canvas.clientHeight || 460));
-    if (this.canvas.width !== w || this.canvas.height !== h) {
-      this.canvas.width = w;
-      this.canvas.height = h;
-      this.bgCanvas.width = w;
-      this.bgCanvas.height = h;
-      this.width = w;
-      this.height = h;
-      this.wallW = Math.round(Math.max(108, Math.min(138, w * 0.135)));
-      this.gateW = Math.round(Math.max(60, Math.min(78, w * 0.075)));
-      this.fieldX = this.wallW;
-      this.fieldY = 18;
-      this.fieldW = w - this.wallW - this.gateW;
-      this.fieldH = h - 30;
-      this.bgDirty = true;
-    }
+    this.canvas.width=W;
+    this.canvas.height=H;
+    this.g.imageSmoothingEnabled=false;
   }
 
-  public setView(view: any) {
-    this.view = view;
-    this.mySeatIdx = typeof view?.my_seat_idx === 'number' ? view.my_seat_idx : null;
-    if (view?.stage !== 'Battle') {
-      this.releaseManualAim();
-      if (view?.stage === 'Prep' || view?.stage === 'StarterPick') {
-        this.enemies.clear();
-        this.projs.clear();
-        this.fxList = [];
-      }
-    }
-    const tier = this.wallDamageTier(view?.wall_hp ?? 100);
-    if (tier !== this.lastWallTier) {
-      this.lastWallTier = tier;
-      this.bgDirty = true;
-    }
+  private reset() {
+    this.frame=null;
+    this.recoil=[];
+    this.angles=[];
+    this.effects=[];
+    this.actors.clear();
+    this.lastImpact=[];
+    this.hovered=null;
+    this.shaken=0;
+    this.pointer=null;
+    this.locked=this.dragging=this.aimChanged=false;
+    this.canvas.style.cursor='';
+    cancelAnimationFrame(this.raf);
+    this.raf=0;
   }
 
-  public onBattleFrame(frame: any) {
-    const now = performance.now();
-    const prevEnemies = this.enemies;
-    const nextEnemies = new Map<number, EnemyInterp>();
-
-    for (const e of frame.enemies || []) {
-      const old = prevEnemies.get(e.id);
-      const hurtUntil = old
-        ? (e.hp < old.hp - 0.01 ? now + 1500 : old.hurtUntil)
-        : 0;
-      nextEnemies.set(e.id, {
-        id: e.id,
-        kind: e.kind,
-        prevX: old ? old.x : e.x,
-        prevY: old ? old.y : e.y,
-        x: e.x,
-        y: e.y,
-        r: e.r,
-        hp: e.hp,
-        maxHp: e.max_hp,
-        shield: e.shield,
-        armor: e.armor,
-        flags: e.flags,
-        carrierMod: e.carrier_mod ?? null,
-        hurtUntil,
-      });
-    }
-    this.enemies = nextEnemies;
-
-    const nextProjs = new Map<number, ProjInterp>();
-    for (const p of frame.projs || []) {
-      nextProjs.set(p.id, {
-        id: p.id,
-        kind: p.kind,
-        seat: p.seat,
-        x: p.x,
-        y: p.y,
-        vx: p.vx,
-        vy: p.vy,
-        tx: p.tx || 0,
-        ty: p.ty || 0,
-        r: p.r || 0.14,
-        elem: p.elem || 0,
-      });
-    }
-    this.projs = nextProjs;
-
-    // Push transient FX events
-    const maxP = this.graphicsMode === 'lite' ? 160 : 600;
-    for (const ev of frame.fx || []) {
-      const maxAge = ev.kind === 14 ? 0.12 : ev.kind === 10 || ev.kind === 11 ? 0.9 : ev.kind === 4 || ev.kind === 6 || ev.kind === 8 ? 0.36 : 0.24;
-      this.fxList.push({
-        kind: ev.kind,
-        seat: ev.seat,
-        x1: ev.x1,
-        y1: ev.y1,
-        x2: ev.x2,
-        y2: ev.y2,
-        val: ev.val,
-        age: 0,
-        maxAge,
-      });
-      if (ev.kind === 4 || ev.kind === 6 || ev.kind === 8) {
-        this.spawnBurst(ev.x1, ev.y1, ev.kind === 4 ? '#ff7c3b' : '#ffd166', this.graphicsMode === 'lite' ? 6 : 16, maxP);
-        if (this.graphicsMode !== 'comfort' && ev.kind !== 5) {
-          this.shakeTime = Math.max(this.shakeTime, 0.12);
-          this.shakeAmp = Math.max(this.shakeAmp, ev.kind === 4 ? 3.5 : 2.5);
+  public setView(view: View) {
+    const changed = this.view?.stage !== view.stage || this.view?.day !== view.day || this.view?.me !== view.me;
+    if (changed) this.reset();
+    this.view=view;
+    if (view.stage==='Battle' || view.stage==='Practice') {
+      this.skins=view.seats.map(seat=>gunSkin(seat.deck,seat.seat_idx));
+      this.colors=view.seats.map(seat=>{
+        const colors=new Map<number,string>();
+        for (const card of seat.deck) {
+          if (card.enchant) colors.set(+card.code.slice(1),enchantColors[card.enchant]);
         }
-      } else if (ev.kind === 7) {
-        this.spawnBurst(ev.x1, ev.y1, '#d99b26', this.graphicsMode === 'lite' ? 5 : 12, maxP);
-      } else if (ev.kind === 9) {
-        this.spawnBurst(0.3, ev.y1, '#ff4757', 12, maxP);
-        if (this.graphicsMode !== 'comfort') {
-          this.shakeTime = 0.22;
-          this.shakeAmp = 5.0;
+        return colors;
+      });
+      if (!this.raf) this.raf=requestAnimationFrame(this.animate);
+      if (changed) {
+        this.cursor={x:16,y:6};
+        // Practice already starts in manual mode on the server.
+        this.locked=view.stage==='Practice';
+        this.canvas.style.cursor=this.locked?'none':'crosshair';
+      }
+    }
+  }
+
+  public onBattleFrame(frame: Frame) {
+    if (this.view?.stage!=='Battle' && this.view?.stage!=='Practice') return;
+    if (this.frame && frame.time < this.frame.time) this.reset();
+    if (this.frame && frame.time === this.frame.time) return;
+    this.frame=frame;
+    const now=performance.now();
+    this.received=now;
+    const live = new Map<number,Actor>();
+    for (const e of frame.enemies) {
+      const old=this.actors.get(e.id);
+      const prev=old?.current??e;
+      live.set(e.id,{
+        current:e, from:prev, x:X+DX*prev.x, y:Y+DY*prev.y,
+        hit:prev.hp>e.hp?now:(old?.hit??-1000),
+      });
+    }
+    const previous=this.actors;
+    this.actors=live;
+    // Use actual server tick counts to time the visuals. There is no client hit test
+    // for combat and no extra damage for any of the particles, trails or ricochets.
+    if (!document.hidden) {
+      let volley=0;
+      for (const ev of frame.fx) {
+        const id=ev.seat, kind=ev.kind;
+        const color=kind===4?'#75ffa5':kind===5?'#ffca65':kind===7?'#ff6451':
+          kind===8?'#ff8f32':kind===9?'#a3ed4e':ev.crit?'#ffbd3c':
+            this.colors[id]?.get(ev.weapon) || weaponColors[ev.weapon] || seatColors[id] || '#ffd275';
+        const x=X+DX*ev.x, y=Y+DY*ev.y;
+        const origin = kind===3 ? this.lastImpact[id] : undefined;
+        const source=origin??{x:X,y:towerY(id,Math.max(1,this.skins.length))};
+        if (kind===0) {
+          this.recoil[id]=now;
+          this.flashes[id]=color;
+        } else if (kind===1 || kind===3) {
+          this.lastImpact[id]={x,y};
+          if (kind===1 && frame.turrets[id]?.manual) this.stopAtHit(id,ev.weapon,x,y,now);
+        } else if (kind===7 || kind===2) {
+          this.shaken=Math.max(this.shaken,now+(kind===7?175:80));
         }
+        const duration = kind===0 ? Math.max(120,50*ev.value) :
+          kind===1 ? (ev.crit?450:170) : kind===2?380:kind===3?160:kind===5?600:kind===6?330:450;
+        const spread = kind===0 ? [0,-1,1,-2,2,-3,3][volley++%7] : 0;
+        const seed = Math.random()*TAU;
+        const defeated=kind===6 && ev.target!=null ? previous.get(ev.target) : undefined;
+        const remains=defeated?monster(defeated.current.kind,2):undefined;
+        this.effects.push({...ev,x,y,source,start:now,duration,color,spread,seed,remains});
+      }
+      if (this.effects.length>480) this.effects.splice(0,this.effects.length-480);
+    }
+    if (!this.raf) this.raf=requestAnimationFrame(this.animate);
+  }
+
+  // A manual shot has no target until the server's swept collision test succeeds.
+  // Retire its tracer at the confirmed hit instead of flying through the victim.
+  private stopAtHit(seat:number,weapon:number,x:number,y:number,now:number) {
+    let next:Effect|undefined;
+    let nearest=Infinity;
+    for (const shot of this.effects) {
+      if (shot.kind!==0 || shot.target!=null || shot.seat!==seat || shot.weapon!==weapon ||
+          shot.value===1 || shot.start>=now || shot.duration===0) continue;
+      const dx=shot.x-shot.source.x, dy=shot.y-shot.source.y;
+      const ratio=(x-shot.source.x)/Math.max(1,dx);
+      const distance=Math.abs(shot.source.y+dy*ratio-y);
+      const offset=Math.abs(shot.start+shot.duration*ratio-now);
+      if (distance<42 && offset<110 && offset+distance<nearest) {
+        nearest=offset+distance;
+        next=shot;
       }
     }
+    if (next) next.duration=0;
+  }
 
-    const tier = this.wallDamageTier(frame.wall_hp ?? 100);
-    if (tier !== this.lastWallTier) {
-      this.lastWallTier = tier;
-      this.bgDirty = true;
+  private manual() {return this.locked||this.dragging}
+
+  public setManual(active: boolean) {
+    this.locked=active;
+    this.dragging=false;
+    this.canvas.style.cursor=active?'none':'crosshair';
+    this.sendAim(performance.now());
+  }
+
+  private sendAim(now: number) {
+    if (this.view?.me!=null && !this.frame?.done) {
+      this.cb.onAimChange(this.manual(),this.cursor.x,this.cursor.y);
     }
-
-    this.frame = frame;
-    this.frameReceivedAt = now;
+    this.aimChanged=false;
+    this.lastAim=now;
   }
 
-  private wallDamageTier(hp: number): number {
-    if (hp > 60) return 3;
-    if (hp > 30) return 2;
-    if (hp > 10) return 1;
-    return 0;
+  private point(e:PointerEvent) {
+    const r=this.canvas.getBoundingClientRect();
+    const a=(e.clientX-r.left)/r.width, b=(e.clientY-r.top)/r.height;
+    return r.height > r.width ? {x:b*W,y:(1-a)*H} : {x:a*W,y:b*H};
   }
 
-  private spawnBurst(fx: number, fy: number, color: string, count: number, maxBudget: number) {
-    let spawned = 0;
-    for (let i = 0; i < this.particles.length && i < maxBudget && spawned < count; i++) {
-      const p = this.particles[i];
-      if (!p.active) {
-        const ang = Math.random() * Math.PI * 2;
-        const spd = 1.2 + Math.random() * 4.5;
-        p.active = true;
-        p.x = fx;
-        p.y = fy;
-        p.vx = Math.cos(ang) * spd;
-        p.vy = Math.sin(ang) * spd;
-        p.life = 0;
-        p.maxLife = 0.18 + Math.random() * 0.24;
-        p.size = 2 + Math.floor(Math.random() * 3);
-        p.color = color;
-        spawned++;
+  private closest(p: Point) {
+    let best:number|null=null;
+    let distance=Infinity;
+    for (const [id,a] of this.actors) {
+      const d=Math.hypot(a.x-p.x,a.y-p.y);
+      if (d<distance && d<(a.current.kind>=5?68:24)) {
+        best=id; distance=d;
       }
     }
+    return best;
   }
 
-  private fieldToPxX(fx: number): number {
-    return this.fieldX + (fx / 24.0) * this.fieldW;
-  }
-
-  private fieldToPxY(fy: number): number {
-    return this.fieldY + (fy / 12.0) * this.fieldH;
-  }
-
-  private clientToField(clientX: number, clientY: number): { inField: boolean; fx: number; fy: number; seatClicked: number | null } {
-    const rect = this.canvas.getBoundingClientRect();
-    const isRotated90 = rect.height > rect.width && this.width > this.height;
-    let px: number;
-    let py: number;
-    if (isRotated90) {
-      // Stage is rotated 90deg clockwise on portrait phones
-      const u = (clientY - rect.top) / Math.max(1, rect.height);
-      const v = 1 - (clientX - rect.left) / Math.max(1, rect.width);
-      px = u * this.width;
-      py = v * this.height;
-    } else {
-      const scaleX = this.width / Math.max(1, rect.width);
-      const scaleY = this.height / Math.max(1, rect.height);
-      px = (clientX - rect.left) * scaleX;
-      py = (clientY - rect.top) * scaleY;
-    }
-
-    if (px < this.wallW && py >= this.fieldY && py <= this.fieldY + this.fieldH) {
-      const bayIdx = Math.floor(((py - this.fieldY) / this.fieldH) * 4);
-      return { inField: false, fx: 0, fy: 6, seatClicked: Math.max(0, Math.min(3, bayIdx)) };
-    }
-
-    const inField = px >= this.fieldX && px <= this.fieldX + this.fieldW && py >= this.fieldY && py <= this.fieldY + this.fieldH;
-    const fx = Math.max(0, Math.min(24, ((px - this.fieldX) / this.fieldW) * 24));
-    const fy = Math.max(0, Math.min(12, ((py - this.fieldY) / this.fieldH) * 12));
-    return { inField, fx, fy, seatClicked: null };
-  }
-
-  private onPointerDown = (e: PointerEvent) => {
-    if (e.button !== 0 && e.pointerType === 'mouse') return;
-    const hit = this.clientToField(e.clientX, e.clientY);
-    if (hit.seatClicked !== null) {
-      this.cb.onSelectSeat?.(hit.seatClicked);
+  private press=(e: PointerEvent)=>{
+    if (!e.isPrimary || e.button!==0 || this.pointer) return;
+    const p=this.point(e);
+    if (p.x<X+8 && this.view) {
+      const seats=this.view.seats;
+      const hit=seats.findIndex((_,i)=>Math.abs(p.y-towerY(i,seats.length))<42);
+      if (hit>=0) this.cb.onSelectSeat?.(seats[hit].seat_idx);
       return;
     }
-    if (!hit.inField || this.view?.stage !== 'Battle' || this.mySeatIdx === null) return;
-    this.manualDown = true;
-    this.pointerFieldX = hit.fx;
-    this.pointerFieldY = hit.fy;
-    this.canvas.setPointerCapture?.(e.pointerId);
-    this.cb.onAimChange(true, hit.fx, hit.fy);
-    this.lastAimSentAt = performance.now();
+    if (this.view?.me==null || this.frame?.done) return;
+    this.pointer={...p,id:e.pointerId};
+    this.canvas.setPointerCapture(e.pointerId);
+    this.move(e);
   };
 
-  private onPointerMove = (e: PointerEvent) => {
-    if (!this.manualDown) return;
-    const hit = this.clientToField(e.clientX, e.clientY);
-    if (!hit.inField) {
-      this.releaseManualAim();
-      return;
+  private move=(e: PointerEvent)=>{
+    if (!e.isPrimary || this.view?.me==null || this.frame?.done) return;
+    const p=this.point(e);
+    this.cursor={x:clamp((p.x-X)/DX,.05,24),y:clamp((p.y-Y)/DY,0,12)};
+    if (this.pointer && !this.manual() && Math.hypot(p.x-this.pointer.x,p.y-this.pointer.y)>7) {
+      this.dragging=true;
+      this.sendAim(performance.now());
     }
-    this.pointerFieldX = hit.fx;
-    this.pointerFieldY = hit.fy;
+    this.hovered=this.manual()?null:this.closest(p);
+    this.canvas.style.cursor=this.manual()?'none':this.hovered!=null?'pointer':'crosshair';
+    this.aimChanged=this.manual();
   };
 
-  private onPointerUp = () => {
-    this.releaseManualAim();
+  private release=(e: PointerEvent)=>{
+    if (this.pointer?.id!==e.pointerId) return;
+    this.move(e);
+    if (!this.manual()) {
+      const id=this.closest(this.point(e));
+      const focus=this.frame?.turrets.find(t=>t.seat===this.view?.me)?.focus;
+      this.cb.onFocus?.(id===focus?null:id);
+    }
+    this.cancel();
   };
 
-  private onBlur = () => {
-    this.releaseManualAim();
-  };
-
-  public releaseManualAim() {
-    if (!this.manualDown) return;
-    this.manualDown = false;
-    this.cb.onAimChange(false, this.pointerFieldX, this.pointerFieldY);
-  }
-
-  private bindEvents() {
-    this.canvas.addEventListener('pointerdown', this.onPointerDown);
-    window.addEventListener('pointermove', this.onPointerMove);
-    window.addEventListener('pointerup', this.onPointerUp);
-    window.addEventListener('blur', this.onBlur);
-    window.addEventListener('resize', this.handleResize);
-  }
-
-  private handleResize = () => {
-    this.resize();
+  private leave=()=>{this.hovered=null};
+  private cancel=()=>{
+    this.pointer=null;
+    if (this.dragging) this.setManual(false);
   };
 
   public dispose() {
-    this.disposed = true;
-    cancelAnimationFrame(this.rafId);
-    this.releaseManualAim();
-    this.canvas.removeEventListener('pointerdown', this.onPointerDown);
-    window.removeEventListener('pointermove', this.onPointerMove);
-    window.removeEventListener('pointerup', this.onPointerUp);
-    window.removeEventListener('blur', this.onBlur);
-    window.removeEventListener('resize', this.handleResize);
+    const c=this.canvas;
+    this.reset();
+    this.view=null;
+    c.removeEventListener('pointerdown',this.press);
+    c.removeEventListener('pointermove',this.move);
+    c.removeEventListener('pointerup',this.release);
+    c.removeEventListener('pointercancel',this.cancel);
+    c.removeEventListener('pointerleave',this.leave);
+    window.removeEventListener('blur',this.cancel);
   }
 
-  private startLoop() {
-    this.lastRafMs = performance.now();
-    this.nextFrameAt = this.lastRafMs;
-    const tick = (now: number) => {
-      if (this.disposed) return;
-      this.rafId = requestAnimationFrame(tick);
-      if (document.hidden) return;
-
-      // Phase-locked 60 FPS ceiling: zero dropped frames on 60Hz, clean 60 FPS cap on 120/144/240Hz
-      if (now < this.nextFrameAt - 2.5) return;
-      const deltaMs = now - this.lastRafMs;
-      this.nextFrameAt = Math.max(now, this.nextFrameAt + FRAME_BUDGET_MS);
-      const dt = Math.min(0.05, Math.max(0.001, deltaMs / 1000));
-      this.lastRafMs = now;
-      this.clockSec += dt;
-
-      // FPS counter
-      this.fpsAccum += deltaMs;
-      this.fpsFrames++;
-      if (this.fpsAccum >= 500) {
-        this.currentFps = Math.min(60, Math.round((this.fpsFrames * 1000) / this.fpsAccum));
-        this.fpsAccum = 0;
-        this.fpsFrames = 0;
-      }
-
-      // 20Hz keepalive aim reporting while holding LMB (v0.13 Section 07)
-      if (this.manualDown && now - this.lastAimSentAt >= 48) {
-        this.cb.onAimChange(true, this.pointerFieldX, this.pointerFieldY);
-        this.lastAimSentAt = now;
-      }
-
-      this.updateFx(dt);
-      this.render(now);
-    };
-    this.rafId = requestAnimationFrame(tick);
-  }
-
-  private updateFx(dt: number) {
-    if (this.shakeTime > 0) this.shakeTime = Math.max(0, this.shakeTime - dt);
-    for (let i = this.fxList.length - 1; i >= 0; i--) {
-      this.fxList[i].age += dt;
-      if (this.fxList[i].age >= this.fxList[i].maxAge) {
-        this.fxList.splice(i, 1);
-      }
+  private animate=(now:number)=>{
+    this.raf=0;
+    if (document.hidden) return; // The next server snapshot resumes the loop.
+    if (now>=this.next-.6) {
+      const period=1000/60;
+      this.next=this.next<=now-period?now+period:this.next+period;
+      if (this.aimChanged && now-this.lastAim>=50) this.sendAim(now);
+      this.draw(now,clamp(now-this.last,0,50));
+      this.last=now;
     }
-    for (let i = 0; i < this.particles.length; i++) {
-      const p = this.particles[i];
-      if (!p.active) continue;
-      p.life += dt;
-      if (p.life >= p.maxLife) {
-        p.active = false;
-        continue;
-      }
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.vx *= 0.92;
-      p.vy *= 0.92;
+    if (!this.frame?.done || now-this.received<650) this.raf=requestAnimationFrame(this.animate);
+  };
+
+  private draw(now:number,dt:number) {
+    const g=this.g, f=this.frame;
+    const day=this.view?.day??1;
+    const wall=f?.wall??this.view?.wall??100;
+    const tier=wall<25?2:wall<60?1:0;
+    const key=day+'-'+tier;
+    if (key!==this.sceneryKey || !this.bg) {
+      this.bg=landscape(day,tier);
+      this.sceneryKey=key;
     }
-  }
-
-  private rebuildStaticBackground() {
-    this.bgDirty = false;
-    const g = this.bgCanvas.getContext('2d')!;
-    g.imageSmoothingEnabled = false;
-    const W = this.width;
-    const H = this.height;
-
-    // Outer frame dark slate
-    g.fillStyle = '#0d151d';
-    g.fillRect(0, 0, W, H);
-
-    // Top scale ruler strip (4格 / 8格 / 12格 / 16格 / 20格)
-    g.fillStyle = '#121c26';
-    g.fillRect(0, 0, W, this.fieldY);
-    g.fillStyle = '#8fa4b8';
-    g.font = '10px "Fusion Pixel", monospace';
-    g.textAlign = 'center';
-    g.fillText('共享城墙', this.wallW / 2, 12);
-    g.fillText('入侵侧', W - this.gateW / 2, 12);
-    for (const mark of [4, 8, 12, 16, 20]) {
-      const mx = this.fieldToPxX(mark);
-      g.fillStyle = '#5c7285';
-      g.fillText(`${mark}格`, mx, 12);
-    }
-
-    // Muted pixel meadow (24 x 12) matching 战场布局.png
-    const cellW = this.fieldW / 24;
-    const cellH = this.fieldH / 12;
-    for (let gx = 0; gx < 24; gx++) {
-      for (let gy = 0; gy < 12; gy++) {
-        const checker = (gx + gy) % 2 === 0;
-        g.fillStyle = checker ? '#1d3930' : '#1f3d33';
-        g.fillRect(
-          Math.floor(this.fieldX + gx * cellW),
-          Math.floor(this.fieldY + gy * cellH),
-          Math.ceil(cellW),
-          Math.ceil(cellH),
-        );
-      }
-    }
-
-    // Pixel grass tufts along top & bottom meadow borders
-    g.fillStyle = '#3b664f';
-    for (let i = 0; i < 42; i++) {
-      const gx = this.fieldX + ((i * 53) % Math.max(10, Math.floor(this.fieldW - 8)));
-      const gy = i % 2 === 0 ? this.fieldY + 4 + (i % 5) * 2 : this.fieldY + this.fieldH - 12 + (i % 4) * 2;
-      g.fillRect(gx, gy, 2, 5);
-      g.fillRect(gx + 3, gy + 2, 2, 3);
-      g.fillRect(gx - 2, gy + 2, 2, 3);
-    }
-
-    // Left steel fortress wall background
-    g.fillStyle = '#151e28';
-    g.fillRect(0, this.fieldY, this.wallW, this.fieldH);
-    // Right border of wall: riveted steel beam with hazard stripes
-    g.fillStyle = '#2d3a48';
-    g.fillRect(this.wallW - 8, this.fieldY, 8, this.fieldH);
-    for (let y = this.fieldY; y < this.fieldY + this.fieldH; y += 12) {
-      g.fillStyle = (Math.floor(y / 12) % 2 === 0) ? '#c89b3c' : '#252b34';
-      g.fillRect(this.wallW - 4, y, 4, 8);
-    }
-    // Wall damage cracks based on HP tier
-    if (this.lastWallTier < 3) {
-      g.strokeStyle = this.lastWallTier === 0 ? '#ff4757' : '#e07a5f';
-      g.lineWidth = 2;
-      const cracks = 3 - this.lastWallTier;
-      for (let c = 0; c < cracks * 3; c++) {
-        const cy = this.fieldY + 24 + c * 36;
-        g.beginPath();
-        g.moveTo(this.wallW - 8, cy);
-        g.lineTo(this.wallW - 22, cy + 8);
-        g.lineTo(this.wallW - 14, cy + 18);
-        g.stroke();
-      }
-    }
-
-    // Right invasion gate panel (上口 / 中口 / 下口)
-    const gx0 = this.fieldX + this.fieldW;
-    g.fillStyle = '#141c25';
-    g.fillRect(gx0, this.fieldY, this.gateW, this.fieldH);
-    const gateLabels = ['上口', '中口', '下口'];
-    for (let i = 0; i < 3; i++) {
-      const cy = this.fieldToPxY(ENTRANCE_Y[i]);
-      const gh = this.fieldH * 0.27;
-      g.fillStyle = '#2e201e';
-      g.fillRect(gx0 + 6, cy - gh / 2, this.gateW - 10, gh);
-      g.strokeStyle = '#75463b';
-      g.lineWidth = 2;
-      g.strokeRect(gx0 + 6, cy - gh / 2, this.gateW - 10, gh);
-      // Rivets
-      g.fillStyle = '#8b5e4c';
-      g.fillRect(gx0 + 10, cy - gh / 2 + 4, 3, 3);
-      g.fillRect(gx0 + this.gateW - 11, cy - gh / 2 + 4, 3, 3);
-      g.fillStyle = '#d9b99b';
-      g.font = 'bold 12px "Fusion Pixel", monospace';
-      g.textAlign = 'center';
-      g.fillText(gateLabels[i], gx0 + this.gateW / 2 + 1, cy + 4);
-    }
-
-    // Bottom thin status line
-    g.fillStyle = '#0f1821';
-    g.fillRect(0, this.fieldY + this.fieldH, W, H - (this.fieldY + this.fieldH));
-  }
-
-  private render(now: number) {
-    if (this.bgDirty) this.rebuildStaticBackground();
-    const g = this.ctx;
     g.save();
-
-    if (this.shakeTime > 0 && this.graphicsMode !== 'comfort') {
-      const ox = (Math.random() - 0.5) * 2 * this.shakeAmp;
-      const oy = (Math.random() - 0.5) * 2 * this.shakeAmp;
-      g.translate(Math.round(ox), Math.round(oy));
+    if (this.shaken>now && !this.reduced) {
+      const amp=(this.shaken-now)*.024;
+      g.translate(Math.round(amp*Math.sin(now/8)),Math.round(amp*Math.cos(now/11)));
     }
-
-    // 1. Static cached plains, wall, and gates
-    g.drawImage(this.bgCanvas, 0, 0);
-
-    // 2. Optional crisp tactical grid
-    if (this.showGrid) {
-      g.strokeStyle = 'rgba(130, 190, 165, 0.08)';
-      g.lineWidth = 1;
-      g.beginPath();
-      for (let x = 1; x < 24; x++) {
-        const px = Math.round(this.fieldToPxX(x)) + 0.5;
-        g.moveTo(px, this.fieldY);
-        g.lineTo(px, this.fieldY + this.fieldH);
+    g.drawImage(this.bg,0,0,W,H);
+    // Fireflies and slow wind streaks along the edge of the plain.
+    for (let i=0;i<25;i++) {
+      const x=W-((now*.016+i*119)%(W-X));
+      const y=(i*173%H)+Math.sin(now*.002+i)*9;
+      g.fillStyle=i%4?'#beffdf36':'#ffda825b';
+      g.fillRect(Math.floor(x),Math.floor(y),i%4?7:3,2);
+    }
+    const phase=clamp((now-this.received)/50,0,1);
+    const byDepth=[...this.actors.values()];
+    for (const a of byDepth) {
+      a.x=Math.round(X+DX*lerp(a.from.x,a.current.x,phase));
+      a.y=Math.round(Y+DY*lerp(a.from.y,a.current.y,phase));
+    }
+    byDepth.sort((a,b)=>a.y-b.y);
+    for (const a of byDepth) {
+      const guard=a.current.guard!=null && this.actors.get(a.current.guard);
+      if (guard) {
+        line(g,a.x,a.y,guard.x,guard.y,'#183462',5);
+        line(g,a.x,a.y,guard.x,guard.y,'#79d8ff',2);
       }
-      for (let y = 1; y < 12; y++) {
-        const py = Math.round(this.fieldToPxY(y)) + 0.5;
-        g.moveTo(this.fieldX, py);
-        g.lineTo(this.fieldX + this.fieldW, py);
+    }
+    const own=f?.turrets.find(t=>t.seat===this.view?.me);
+    const focus=this.manual()?null:own?.focus;
+    for (const a of byDepth) {
+      this.drawEnemy(a,now);
+    }
+    this.skins.forEach((skin,i)=>this.drawTower(skin,i,f?.turrets[i],now,dt));
+    let keep=0;
+    const labels=new Set<number>();
+    for (const e of this.effects) {
+      if (!e.duration) continue;
+      const t=(now-e.start)/e.duration;
+      if (t>=1) continue;
+      this.effects[keep++]=e;
+      if (e.kind===0) this.projectile(e,Math.max(0,t));
+      else {
+        const id=e.target??-1;
+        const label=e.kind===7 || e.kind===4 || (e.crit && labels.size<8 && !labels.has(id));
+        if (label) labels.add(id);
+        this.impact(e,Math.max(0,t),label);
       }
-      g.stroke();
     }
-
-    // 3. Dashed cubic route preview lines
-    if (this.showRoutes && this.view?.current_intel?.path_previews) {
-      this.drawRoutePreviews(g, this.view.current_intel.path_previews);
-    }
-
-    // 4. Right entrance warning lights
-    const warnBits = this.frame?.entrance_warn ?? 0;
-    if (warnBits > 0) {
-      const pulse = 0.45 + 0.55 * Math.abs(Math.sin(this.clockSec * 9));
-      const gx0 = this.fieldX + this.fieldW;
-      for (let i = 0; i < 3; i++) {
-        if ((warnBits & (1 << i)) !== 0) {
-          const cy = this.fieldToPxY(ENTRANCE_Y[i]);
-          g.fillStyle = `rgba(255, 196, 61, ${pulse.toFixed(2)})`;
-          g.fillRect(gx0 - 4, cy - 22, 8, 44);
+    this.effects.length=keep;
+    if (this.manual()) {
+      reticle(g,X+DX*this.cursor.x,Y+DY*this.cursor.y,17,'#82ffdf');
+    } else {
+      for (const a of byDepth) {
+        const id=a.current.id;
+        if (id===focus || id===this.hovered) {
+          reticle(g,a.x,a.y,a.current.kind>=5?62:24,id===focus?'#ffcb57':'#eeffee');
         }
       }
-    }
-
-    // 5. Ground FX (residue zones & wind push bands)
-    for (const fx of this.fxList) {
-      if (fx.kind === 14) {
-        const px = this.fieldToPxX(fx.x1);
-        const py = this.fieldToPxY(fx.y1);
-        const rx = (fx.x2 / 24) * this.fieldW;
-        const ry = (fx.x2 / 12) * this.fieldH;
-        g.fillStyle = fx.val < 1.5 ? 'rgba(218, 152, 42, 0.22)' : 'rgba(69, 202, 255, 0.20)';
-        g.beginPath();
-        g.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2);
-        g.fill();
-      } else if (fx.kind === 10) {
-        const alpha = (1 - fx.age / fx.maxAge) * 0.35;
-        g.fillStyle = `rgba(255, 165, 64, ${alpha.toFixed(2)})`;
-        g.fillRect(this.fieldX, this.fieldY, this.fieldW, this.fieldH);
-      }
-    }
-
-    // 6. Left 4 Turret Bays (matching 战场布局.png!)
-    this.drawTurretBays(g);
-
-    // 7. Interpolated 60 FPS Enemies
-    const interpAlpha = Math.max(0, Math.min(1, (now - this.frameReceivedAt) / 50));
-    const extrapDt = Math.max(0, Math.min(0.06, (now - this.frameReceivedAt) / 1000));
-    this.drawEnemies(g, interpAlpha, now);
-
-    // 8. Interpolated 60 FPS Projectiles & Lob target rings
-    this.drawProjectiles(g, extrapDt);
-
-    // 9. Beams, Explosions, Lightning Chains & Particles
-    this.drawForegroundFx(g);
-    this.drawParticles(g);
-
-    // 10. Aiming guidelines & Zero-Latency Manual Crosshair
-    this.drawAimOverlays(g);
-
-    // 11. Subtle FPS & Stage tag bottom-right inside canvas
-    g.fillStyle = '#6f8599';
-    g.font = '10px "Fusion Pixel", monospace';
-    g.textAlign = 'right';
-    const stageTag = this.view?.stage === 'Battle' ? `${this.currentFps} FPS · 20Hz同步` : `${this.currentFps} FPS · 整备预览`;
-    g.fillText(stageTag, this.fieldX + this.fieldW - 6, this.fieldY + this.fieldH + 11);
-
-    g.restore();
-  }
-
-  private drawRoutePreviews(g: CanvasRenderingContext2D, previews: [number, number][]) {
-    g.save();
-    g.strokeStyle = 'rgba(215, 195, 130, 0.32)';
-    g.lineWidth = 1.5;
-    g.setLineDash([6, 6]);
-    for (const [ent, endY] of previews) {
-      const sy = ENTRANCE_Y[Math.min(2, ent)];
-      g.beginPath();
-      for (let step = 0; step <= 24; step++) {
-        const fx = 24 - step;
-        const fy = evalPathY(fx, sy, endY);
-        const px = this.fieldToPxX(fx);
-        const py = this.fieldToPxY(fy);
-        if (step === 0) g.moveTo(px, py);
-        else g.lineTo(px, py);
-      }
-      g.stroke();
     }
     g.restore();
   }
 
-  private drawTurretBays(g: CanvasRenderingContext2D) {
-    const seats: any[] = this.view?.seats || [];
-    const rtList: any[] = this.frame?.turrets || [];
-    const bayH = this.fieldH / 4;
+  private drawEnemy(a: Actor, now: number) {
+    const g=this.g, m=a.current, k=m.kind, flags=m.flags;
+    const x=a.x, y=a.y, boss=k>=5, elite=!!(flags&64);
+    const shield=!!m.guard, frozen=!!(flags&8), fast=!!(flags&48);
+    const phase=now/(fast?53:boss?138:94)+m.id;
+    const bob=(k===2||k===7)?Math.round(Math.sin(phase*.45)*(boss?5:2)):0;
+    const size=boss?3:elite?2:k===0?1.55:1.8;
+    const r=boss?56:elite?20:k===0?14:18;
+    const foot=y+r*.78;
+    const sprite=monster(k,frozen?0:Math.floor(phase)%4);
+    const hurt=clamp(1-(now-a.hit)/115,0,1)*(this.reduced ? .3 : 1);
+    const w=Math.round(sprite.width*size*(1-hurt*.12));
+    const h=Math.round(sprite.height*size*(1+hurt*.1));
+    const dx=Math.round(x-w/2+hurt*5), dy=Math.round(y-h/2+bob);
 
-    for (let i = 0; i < 4; i++) {
-      const s = seats[i];
-      const rt = rtList.find((t: any) => t.seat === i);
-      const col = SEAT_COLORS[i];
-      const y0 = this.fieldY + i * bayH + 3;
-      const h = bayH - 6;
-      const x0 = 5;
-      const w = this.wallW - 16;
-      const isMe = this.mySeatIdx === i;
-
-      // Bay plate
-      g.fillStyle = isMe ? '#172830' : '#121b24';
-      g.fillRect(x0, y0, w, h);
-      g.strokeStyle = isMe ? col : '#2f4152';
-      g.lineWidth = isMe ? 2 : 1;
-      g.strokeRect(x0 + 0.5, y0 + 0.5, w - 1, h - 1);
-
-      // Header: Seat label + name + primary turret name
-      g.fillStyle = col;
-      g.font = 'bold 11px "Fusion Pixel", monospace';
-      g.textAlign = 'left';
-      const label = s ? `${SEAT_LABELS[i]}·${isMe ? '我' : s.name.slice(0, 4)}` : `${SEAT_LABELS[i]}`;
-      g.fillText(label, x0 + 5, y0 + 13);
-
-      // Find first visual weapon for main turret art + next 2 mini weapons
-      const deck: any[] = s?.deck || [];
-      const visWeapons = deck.filter((b: any) => BUILDING_BY_KIND[b.kind]?.isVisualTurret);
-      const mainKind = visWeapons[0]?.kind || 'MachineGun';
-      const mainMeta = BUILDING_BY_KIND[mainKind];
-
-      g.fillStyle = '#9bb0c2';
-      g.font = '10px "Fusion Pixel", monospace';
-      g.textAlign = 'right';
-      g.fillText(mainMeta ? mainMeta.name.slice(0, 4) : '', x0 + w - 4, y0 + 13);
-
-      // Pixel turret gun sprite at right of bay (rotating toward aimAngle!)
-      const tx = x0 + w - 26;
-      const ty = y0 + h * 0.54;
-      let aimAngle = rt ? rt.aim_angle : 0;
-      if (isMe && this.manualDown) {
-        aimAngle = Math.atan2(this.pointerFieldY - TURRET_Y[i], Math.max(0.1, this.pointerFieldX));
+    oval(g,x,foot,r*1.12,r*.35,'#0914269e');
+    if (m.burn>0 || m.poison>0 || k===8) {
+      glow(g,x,y,3.3*r,m.burn>0||k===8?'#ff6229':'#88ee3a');
+    }
+    if (flags&1) oval(g,x,foot,r,.32*r,'#1d1039');
+    if (flags&2) oval(g,x,foot,r,.28*r,'#46c5ff86');
+    if (flags&4) {
+      g.fillStyle='#8adef7';
+      g.fillRect(x-8,foot+3,4,2);
+      g.fillRect(x+2,foot+4,8,2);
+    }
+    if (fast && !frozen) {
+      if ((flags&32) && !(flags&16)) {
+        g.fillStyle='#ff704c99';
+        g.fillRect(X+18,y-9,3,18);
+        g.fillRect(X+23,y-6,2,12);
       }
-      // Base mount
-      g.fillStyle = '#2d3b49';
-      g.fillRect(tx - 14, ty - 11, 22, 22);
-      g.strokeStyle = col;
-      g.lineWidth = 1;
-      g.strokeRect(tx - 14, ty - 11, 22, 22);
-      // Rotating barrel
-      g.save();
-      g.translate(tx, ty);
-      g.rotate(aimAngle);
-      g.fillStyle = mainMeta?.color || col;
-      g.fillRect(0, -4, 19, 8);
-      g.fillStyle = '#dce8f2';
-      g.fillRect(14, -2, 6, 4);
-      g.restore();
-
-      // Side 2 mini weapon badges
-      for (let m = 1; m <= 2; m++) {
-        const sub = visWeapons[m];
-        const mx = x0 + 6;
-        const my = y0 + 21 + (m - 1) * 18;
-        g.fillStyle = '#1b2733';
-        g.fillRect(mx, my, 24, 14);
-        if (sub) {
-          const sm = BUILDING_BY_KIND[sub.kind];
-          g.fillStyle = sm?.color || col;
-          g.fillRect(mx + 2, my + 3, 20, 8);
-        }
-      }
-
-      // 12-slot bottom indicator pips (player color = weapon/element, slate-blue = device)
-      const cap = s?.deck_capacity ?? 4;
-      const pipW = Math.floor((w - 10) / 12);
-      const pipY = y0 + h - 8;
-      const slotColors: (string | null)[] = new Array(12).fill(null);
-      for (const b of deck) {
-        const bm = BUILDING_BY_KIND[b.kind];
-        const pos = b.slot_pos ?? 0;
-        const sz = bm?.slots ?? 1;
-        const c = bm && (bm.cat === 'weapon' || bm.cat === 'element') ? col : '#6a8fbf';
-        for (let k = pos; k < pos + sz && k < 12; k++) slotColors[k] = c;
-      }
-      for (let k = 0; k < 12; k++) {
-        const px = x0 + 5 + k * pipW;
-        if (slotColors[k]) {
-          g.fillStyle = slotColors[k]!;
-        } else if (k < cap) {
-          g.fillStyle = '#253545';
-        } else {
-          g.fillStyle = '#141d26';
-        }
-        g.fillRect(px, pipY, Math.max(2, pipW - 1), 4);
+      g.fillStyle=(flags&32)?'#ff8656c3':'#fcd55493';
+      for (let i=0;i<3;i++) {
+        g.fillRect(x+r*.6,y-7+i*6,13+((phase+i)*13)%23,2);
       }
     }
-  }
-
-  private drawEnemies(g: CanvasRenderingContext2D, alpha: number, now: number) {
-    for (const e of this.enemies.values()) {
-      const fx = e.prevX + (e.x - e.prevX) * alpha;
-      const fy = e.prevY + (e.y - e.prevY) * alpha;
-      const px = Math.round(this.fieldToPxX(fx));
-      const py = Math.round(this.fieldToPxY(fy));
-      const rad = Math.max(4, Math.round((e.r / 24) * this.fieldW));
-      const meta = ENEMY_META[e.kind] || { name: '敌', color: '#e27456', accent: '#fff', shape: 'std' };
-
-      const hasOil = (e.flags & 1) !== 0;
-      const hasBurn = (e.flags & 2) !== 0;
-      const hasWet = (e.flags & 4) !== 0;
-      const isGold = (e.flags & 8) !== 0;
-      const isCarrier = (e.flags & 16) !== 0;
-      const isTelegraph = (e.flags & 32) !== 0;
-      const isRage = (e.flags & 64) !== 0;
-
-      // Ground oil puddle / wet ring under enemy
-      if (hasOil) {
-        g.fillStyle = 'rgba(229, 164, 59, 0.45)';
-        g.fillRect(px - rad - 2, py + rad - 2, (rad + 2) * 2, 4);
+    if (shield) ring(g,x,y,r+3,'#78cfffad',2);
+    g.drawImage(sprite,dx,dy,w,h);
+    if (hurt>0) {
+      g.globalAlpha=hurt*.8;
+      g.drawImage(silhouette(sprite),dx,dy,w,h);
+      g.globalAlpha=1;
+    }
+    if (frozen) {
+      g.fillStyle='#76ddff85';
+      g.fillRect(x-r,y-r,2*r,2*r);
+      g.strokeStyle='#bdffff';
+      g.lineWidth=2;
+      g.strokeRect(x-r,y-r,2*r,2*r);
+      line(g,x-r+1,y+1,x,y-r+1,'#efffff',2);
+    }
+    if (m.burn>0 || k===8) {
+      for (let i=0;i<(boss?8:3);i++) {
+        const h=(phase*3+i*5)%15, bx=x+Math.round(r*Math.sin(i*5+1));
+        g.fillStyle=i%2?'#ffb52c':'#ff681e';
+        g.fillRect(bx,y-r*.6-h,4,4+h*.3);
+        g.fillStyle='#fff995';
+        g.fillRect(bx+1,y-r*.6-h+3,2,3);
       }
-      if (hasWet) {
-        g.strokeStyle = '#45caff';
-        g.lineWidth = 1.5;
-        g.beginPath();
-        g.arc(px, py, rad + 3, 0, Math.PI * 2);
-        g.stroke();
-      }
-      if (isTelegraph) {
-        g.strokeStyle = '#ff5252';
-        g.lineWidth = 1.5;
-        g.beginPath();
-        g.arc(px, py, rad + 6 + Math.sin(this.clockSec * 14) * 2, 0, Math.PI * 2);
-        g.stroke();
-      }
-
-      // Pixel mechanical insect silhouette
-      g.fillStyle = isRage ? '#ff3838' : meta.color;
-      if (meta.shape === 'heavy' || meta.shape === 'boss') {
-        g.fillRect(px - rad, py - rad, rad * 2, rad * 2);
-        g.fillStyle = meta.accent;
-        g.fillRect(px - rad + 2, py - rad + 2, rad * 2 - 4, Math.max(3, Math.floor(rad * 0.45)));
-      } else if (meta.shape === 'fast') {
-        g.beginPath();
-        g.moveTo(px - rad - 2, py);
-        g.lineTo(px + rad, py - rad + 1);
-        g.lineTo(px + rad, py + rad - 1);
-        g.closePath();
-        g.fill();
-      } else if (meta.shape === 'elite') {
-        g.fillRect(px - rad, py - rad, rad * 2, rad * 2);
-        g.strokeStyle = '#ffe066';
-        g.lineWidth = 2;
-        g.strokeRect(px - rad - 1, py - rad - 1, rad * 2 + 2, rad * 2 + 2);
-      } else {
-        g.fillRect(px - rad, py - rad + 1, rad * 2, rad * 2 - 2);
-        g.fillStyle = meta.accent;
-        g.fillRect(px - rad + 2, py - 2, 3, 3);
-      }
-
-      // Gold affix rim
-      if (isGold) {
-        g.strokeStyle = '#ffd859';
-        g.lineWidth = 1.5;
-        g.strokeRect(px - rad - 1, py - rad - 1, rad * 2 + 2, rad * 2 + 2);
-      }
-      // Carrier module pendant
-      if (isCarrier) {
-        g.fillStyle = '#c88cff';
-        g.fillRect(px - 4, py - rad - 8, 8, 6);
-        if (e.carrierMod) {
-          const mm = MODULE_BY_CODE[e.carrierMod];
-          if (mm) {
-            g.fillStyle = '#f2dcff';
-            g.font = '9px monospace';
-            g.textAlign = 'center';
-            g.fillText(`M${mm.code}`, px, py - rad - 10);
-          }
-        }
-      }
-      // Burn spark
-      if (hasBurn) {
-        g.fillStyle = '#ff6d3b';
-        const flicker = Math.sin(this.clockSec * 18 + e.id) * 2;
-        g.fillRect(px - 2, py - rad - 4 + flicker, 4, 4);
-      }
-      // Shield white rim
-      if (e.shield > 0.1) {
-        g.strokeStyle = '#e0f4ff';
-        g.lineWidth = 2;
-        g.beginPath();
-        g.arc(px, py, rad + 2, 0, Math.PI * 2);
-        g.stroke();
-      }
-
-      // HP bar (always shown for Elite/Boss, 1.5s on hurt for regular enemies per Section 09)
-      const showBar = meta.shape === 'elite' || meta.shape === 'boss' || e.hp < e.maxHp || now < e.hurtUntil;
-      if (showBar) {
-        const bw = Math.max(16, rad * 2 + 6);
-        const bx = px - Math.floor(bw / 2);
-        const by = py - rad - 6;
-        g.fillStyle = '#0c1117';
-        g.fillRect(bx, by, bw, 3);
-        const ratio = Math.max(0, Math.min(1, e.hp / Math.max(1, e.maxHp)));
-        g.fillStyle = meta.shape === 'boss' ? '#ff4d6d' : meta.shape === 'elite' ? '#ffbe0b' : '#58e07c';
-        g.fillRect(bx, by, Math.ceil(bw * ratio), 3);
-        if (e.shield > 0.1) {
-          const sr = Math.min(1, e.shield / Math.max(1, e.maxHp * 0.4));
-          g.fillStyle = '#bfeaff';
-          g.fillRect(bx, by - 2, Math.ceil(bw * sr), 2);
+    }
+    if (m.poison>0) {
+      ring(g,x+r*.7,y-(phase*2)%r,3,'#b1fa52',2);
+      ring(g,x+r*.9+2,y-r+4,2,'#aafe50',2);
+    }
+    const top=Math.max(6,Math.round(y-r-(boss?17:5)));
+    const bar=boss?145:elite?41:31;
+    const left=clamp(Math.round(x-bar/2),4,W-bar-4);
+    if (boss || elite || m.hp<m.max_hp || m.id===this.hovered) {
+      const height=boss?8:3;
+      g.fillStyle='#0c1123';
+      g.fillRect(left-2,top-2,bar+4,height+4);
+      g.fillStyle='#702e42';
+      g.fillRect(left,top,bar,height);
+      const hpWidth=Math.max(1,Math.round(bar*m.hp/Math.max(1,m.max_hp)));
+      g.fillStyle=shield?'#68c5f6':boss?'#ff944a':elite?'#ffdb64':'#ff6676';
+      g.fillRect(left,top,hpWidth,height);
+      if (boss) {
+        g.fillStyle='#ffdc77';
+        g.fillRect(left,top,hpWidth,2);
+        for(let i=1;i<5;i++) {
+          g.fillStyle='#1a15387a';
+          g.fillRect(left+Math.round(i*bar/5),top,2,height);
         }
       }
     }
-  }
-
-  private drawProjectiles(g: CanvasRenderingContext2D, extrapDt: number) {
-    const isLite = this.graphicsMode === 'lite';
-    for (const p of this.projs.values()) {
-      const fx = p.x + p.vx * extrapDt;
-      const fy = p.y + p.vy * extrapDt;
-      const px = this.fieldToPxX(fx);
-      const py = this.fieldToPxY(fy);
-      const seatCol = SEAT_COLORS[p.seat % 4];
-      const elemCol = p.elem === 1 ? '#ff6d3b' : p.elem === 2 ? '#8ce8ff' : p.elem === 3 ? '#e5a43b' : seatCol;
-
-      // Lobbed target indicator ring (HeavyCannon / OilCannon)
-      if (p.kind === 2 || p.kind === 5) {
-        const tx = this.fieldToPxX(p.tx);
-        const ty = this.fieldToPxY(p.ty);
-        const rx = (p.r / 24) * this.fieldW;
-        const ry = (p.r / 12) * this.fieldH;
-        g.strokeStyle = p.kind === 5 ? 'rgba(229,164,59,0.55)' : 'rgba(245,185,66,0.55)';
-        g.lineWidth = 1.2;
-        g.beginPath();
-        g.ellipse(tx, ty, rx, ry, 0, 0, Math.PI * 2);
-        g.stroke();
-      }
-
-      // Short velocity trail (reduced in Lite mode for teammates)
-      const isTeammate = this.mySeatIdx !== null && p.seat !== this.mySeatIdx;
-      if (!isLite || !isTeammate) {
-        const tailLen = p.kind === 3 || p.kind === 6 ? 12 : 8;
-        const spd = Math.hypot(p.vx, p.vy) || 1;
-        g.strokeStyle = seatCol;
-        g.lineWidth = p.kind === 2 || p.kind === 5 ? 3 : 2;
-        g.beginPath();
-        g.moveTo(px, py);
-        g.lineTo(px - (p.vx / spd) * tailLen, py - (p.vy / spd) * tailLen);
-        g.stroke();
-      }
-
-      // Projectile head
-      g.fillStyle = elemCol;
-      if (p.kind === 4) {
-        // Boomerang spinning cross
-        g.save();
-        g.translate(px, py);
-        g.rotate(this.clockSec * 16);
-        g.fillRect(-5, -2, 10, 4);
-        g.fillRect(-2, -5, 4, 10);
-        g.restore();
-      } else if (p.kind === 2 || p.kind === 5) {
-        g.fillRect(px - 4, py - 4, 8, 8);
-      } else if (p.kind === 3 || p.kind === 6) {
-        g.fillRect(px - 3, py - 3, 6, 6);
-        g.fillStyle = '#fff';
-        g.fillRect(px - 1, py - 1, 2, 2);
-      } else {
-        g.fillRect(px - 2, py - 2, 4, 4);
-      }
+    if (k===2 || k===3 || k===7) {
+      const ratio=clamp(1-m.timer/(k===7?6:k===2?3:4),0,1);
+      const y0=top+(boss?12:6);
+      g.fillStyle='#0e1427';
+      g.fillRect(left,y0,bar,3);
+      g.fillStyle=k===3?'#ffce49':'#82ffb2';
+      g.fillRect(left,y0,Math.round(bar*ratio),3);
+    }
+    if (elite) {
+      const cx=x-8;
+      g.fillStyle='#382136';
+      g.fillRect(cx-2,top-17,20,13);
+      g.fillStyle='#ffba31';
+      g.fillRect(cx,top-12,16,6);
+      for (let i=0;i<3;i++) g.fillRect(cx+6*i,top-15,4,5);
+      g.fillStyle='#fff5be';
+      g.fillRect(cx+6,top-10,4,3);
     }
   }
 
-  private drawForegroundFx(g: CanvasRenderingContext2D) {
-    for (const fx of this.fxList) {
-      const t = 1 - fx.age / fx.maxAge;
-      if (t <= 0) continue;
-      const x1 = this.fieldToPxX(fx.x1);
-      const y1 = this.fieldToPxY(fx.y1);
-      const x2 = this.fieldToPxX(fx.x2);
-      const y2 = this.fieldToPxY(fx.y2);
-
-      if (fx.kind === 0) {
-        // Railgun piercing beam
-        g.strokeStyle = `rgba(110, 220, 255, ${t.toFixed(2)})`;
-        g.lineWidth = 4 * t + 1;
-        g.beginPath();
-        g.moveTo(x1, y1);
-        g.lineTo(x2, y2);
-        g.stroke();
-      } else if (fx.kind === 1) {
-        // Laser cutter beam
-        g.strokeStyle = `rgba(255, 82, 119, ${t.toFixed(2)})`;
-        g.lineWidth = 2.5;
-        g.beginPath();
-        g.moveTo(x1, y1);
-        g.lineTo(x2, y2);
-        g.stroke();
-      } else if (fx.kind === 2) {
-        // Sprinkler water jet
-        g.strokeStyle = `rgba(69, 202, 255, ${(t * 0.45).toFixed(2)})`;
-        g.lineWidth = Math.max(8, (fx.val / 12) * this.fieldH * 2);
-        g.beginPath();
-        g.moveTo(x1, y1);
-        g.lineTo(x2, y2);
-        g.stroke();
-      } else if (fx.kind === 3) {
-        // Arc lightning jagged polyline
-        g.strokeStyle = `rgba(170, 235, 255, ${t.toFixed(2)})`;
-        g.lineWidth = 2;
-        const mx = (x1 + x2) * 0.5 + (Math.random() - 0.5) * 14;
-        const my = (y1 + y2) * 0.5 + (Math.random() - 0.5) * 14;
-        g.beginPath();
-        g.moveTo(x1, y1);
-        g.lineTo(mx, my);
-        g.lineTo(x2, y2);
-        g.stroke();
-      } else if (fx.kind === 4 || fx.kind === 5 || fx.kind === 6 || fx.kind === 7 || fx.kind === 8) {
-        const rx = (fx.x2 / 24) * this.fieldW * (0.5 + 0.5 * (1 - t));
-        const ry = (fx.x2 / 12) * this.fieldH * (0.5 + 0.5 * (1 - t));
-        const col = fx.kind === 4 ? `rgba(255, 110, 45, ${t * 0.7})`
-          : fx.kind === 5 ? `rgba(255, 165, 65, ${t * 0.55})`
-          : fx.kind === 7 ? `rgba(220, 155, 45, ${t * 0.55})`
-          : `rgba(255, 210, 90, ${t * 0.65})`;
-        g.strokeStyle = col;
-        g.lineWidth = fx.kind === 4 ? 3 : 2;
-        g.beginPath();
-        g.ellipse(x1, y1, rx, ry, 0, 0, Math.PI * 2);
-        g.stroke();
-      } else if (fx.kind === 11) {
-        // Boss door beacon
-        g.strokeStyle = `rgba(255, 75, 95, ${t.toFixed(2)})`;
-        g.lineWidth = 2;
-        g.strokeRect(x1 - 14, y1 - 18, 28, 36);
-      } else if (fx.kind === 12) {
-        // Carrier module drop pop
-        const mm = MODULE_BY_CODE[Math.round(fx.val)];
-        g.fillStyle = `rgba(220, 160, 255, ${t.toFixed(2)})`;
-        g.font = 'bold 11px "Fusion Pixel", monospace';
-        g.textAlign = 'center';
-        g.fillText(`+${mm ? mm.name : '模块'}`, x1, y1 - (1 - t) * 22);
-      }
+  private drawTower(skin:GunSkin, index:number, t:Turret|undefined, now:number, dt:number) {
+    const g=this.g, mine=index===this.view?.me, held=mine&&this.manual();
+    const x=X, y=towerY(index,this.skins.length);
+    const aim=held?this.cursor:t;
+    const target=aim?Math.atan2(Y+DY*aim.y-y,Math.max(1,DX*aim.x)):0;
+    const angle=held || this.reduced ? target : lerp(this.angles[index]??target,target,1-Math.exp(-dt*.029));
+    this.angles[index]=angle;
+    const fire=clamp(1-(now-(this.recoil[index]??-1000))/150,0,1);
+    const progress=fire*fire;
+    const haste=t?.haste.some(Boolean);
+    const muzzle=skin.reach*2-progress*9;
+    if (held) {
+      g.setLineDash([6,6]);
+      line(g,x,y,X+DX*this.cursor.x,Y+DY*this.cursor.y,'#85ffe29a',2);
+      g.setLineDash([]);
     }
+    g.save();
+    g.translate(x,y);
+    oval(g,0,8,38,28,'#081126b3');
+    if (haste) {
+      glow(g,0,0,112,'#73fff3');
+      ring(g,0,0,32+((now/40)%10),'#a8fff6ab',2);
+    }
+    g.drawImage(skin.body,-40,-36,80,72);
+    g.fillStyle='#101222';
+    g.fillRect(-52,-13,13,26);
+    g.fillStyle=skin.color;
+    g.fillRect(-50,-11,8,22);
+    if (mine) {
+      g.fillStyle='#fff3c2';
+      g.fillRect(-49,-7,3,14);
+      g.fillRect(-46,-4,3,8);
+      g.fillRect(-43,-2,3,4);
+    }
+    g.rotate(angle);
+    g.drawImage(skin.barrel,-24-progress*9,-34,88,68);
+    if (fire>0) {
+      glow(g,muzzle+6,0,65*fire,this.flashes[index]);
+      g.globalAlpha=fire;
+      g.fillStyle=this.flashes[index];
+      g.fillRect(muzzle-2,-7,12*fire,14);
+      g.fillRect(muzzle+4,-4,22*fire,8);
+      g.fillStyle='#fffece';
+      g.fillRect(muzzle-2,-3,14*fire,6);
+      g.fillRect(muzzle,-5,7*fire,10);
+    }
+    g.restore();
   }
 
-  private drawParticles(g: CanvasRenderingContext2D) {
-    for (let i = 0; i < this.particles.length; i++) {
-      const p = this.particles[i];
-      if (!p.active) continue;
-      const alpha = Math.max(0, 1 - p.life / p.maxLife);
-      g.globalAlpha = alpha;
-      g.fillStyle = p.color;
-      g.fillRect(Math.round(this.fieldToPxX(p.x)), Math.round(this.fieldToPxY(p.y)), p.size, p.size);
+  private projectile(e:Effect,t:number) {
+    const g=this.g, w=e.weapon, c=e.color;
+    const a=e.target!=null?this.actors.get(e.target):null;
+    const x=a?.x??e.x, y=a?.y??e.y;
+    const {x:x0,y:y0}=e.source;
+    const angle=Math.atan2(y-y0,x-x0);
+    const barrel=Math.min(Math.hypot(x-x0,y-y0),44);
+    const sx=x0+Math.cos(angle)*barrel, sy=y0+Math.sin(angle)*barrel;
+    if (e.value===1) {
+      const pole=w===6?2:1;
+      const endX=w===6?sx+(x-sx)*3:x, endY=w===6?sy+(y-sy)*3:y;
+      g.globalAlpha=1-t;
+      line(g,sx,sy,endX,endY,c+'66',12*pole);
+      if (w===14) arc(g,sx,sy,x,y,c,e.seed+t*20);
+      else {
+        line(g,sx,sy,endX,endY,c,5*pole);
+        line(g,sx,sy,endX,endY,'#fffadb',2*pole);
+      }
+      g.globalAlpha=1;
+      return;
     }
-    g.globalAlpha = 1;
+    const rocket=w===4||w===8||w===43;
+    const shell=w===3||w===11||w===33||w===35||w===55;
+    const arrows=w===2||w===32||w===52||w===65;
+    const bend=rocket?Math.sin(e.seed)*65:0;
+    const rise=clamp(shell?-Math.min(sy,y)*.54:0,-92,0);
+    const arch=e.target==null?e.spread*3:bend+rise+e.spread*(w===5?17:7);
+    const arcY=(r:number)=>lerp(sy,y,r)+4*arch*r*(1-r);
+    const px=lerp(sx,x,t), py=arcY(t);
+    const trail=Math.max(0,t-(rocket ? .2 : shell ? .1 : .085));
+    const tailX=lerp(sx,x,trail), tailY=arcY(trail);
+    const spin=Math.atan2(y-sy+4*arch*(1-2*t),x-sx);
+    line(g,tailX,tailY,px,py,c+'38',shell||rocket?9:6);
+    line(g,tailX,tailY,px,py,c+'be',shell||rocket?4:2);
+    if (rocket || shell || w===12 || w===28) glow(g,px,py,rocket?35:27,c);
+    g.save();
+    g.translate(Math.floor(px),Math.floor(py));
+    g.rotate(w===7?t*20:spin);
+    g.fillStyle='#19182b';
+    if (rocket) {
+      g.fillRect(-9,-4,17,8);
+      g.fillStyle=c;
+      g.fillRect(-8,-5,4,10);
+      g.fillRect(5,-3,5,6);
+      g.fillStyle='#fffcde';
+      g.fillRect(-6,-3,11,6);
+      g.fillRect(-17,-2,8,4);
+    } else if (shell || w===53 || w===28 || w===12) {
+      g.fillRect(-7,-5,14,10);
+      g.fillStyle=shell?'#403b59':c;
+      g.fillRect(-6,-6,12,12);
+      g.fillStyle=c;
+      g.fillRect(2,-6,3,12);
+      g.fillStyle='#fffbe6';
+      g.fillRect(-4,-5,6,3);
+    } else if (w===7) {
+      g.fillStyle=c;
+      g.fillRect(-7,-7,14,4);
+      g.fillRect(3,-3,4,11);
+    } else if (arrows) {
+      g.fillStyle=c;
+      g.fillRect(-11,-1,18,2);
+      g.fillRect(-11,-3,4,6);
+      g.fillStyle='#fffeed';
+      g.fillRect(5,-3,4,6);
+      g.fillRect(9,-1,3,2);
+    } else {
+      g.fillStyle=c;
+      g.fillRect(-8,-3,14,6);
+      g.fillStyle='#fffbd1';
+      g.fillRect(-6,-1,13,2);
+      g.fillRect(2,-2,3,4);
+    }
+    g.restore();
   }
 
-  private drawAimOverlays(g: CanvasRenderingContext2D) {
-    // Teammate manual aim hints
-    if (this.showAimLines && this.frame?.turrets) {
-      for (const rt of this.frame.turrets) {
-        if (!rt.manual || rt.seat === this.mySeatIdx) continue;
-        const ox = this.fieldToPxX(0.2);
-        const oy = this.fieldToPxY(TURRET_Y[rt.seat % 4]);
-        const ax = this.fieldToPxX(rt.aim_x);
-        const ay = this.fieldToPxY(rt.aim_y);
-        g.save();
-        g.strokeStyle = `${SEAT_COLORS[rt.seat % 4]}55`;
-        g.setLineDash([4, 4]);
-        g.lineWidth = 1;
-        g.beginPath();
-        g.moveTo(ox, oy);
-        g.lineTo(ax, ay);
-        g.stroke();
-        g.restore();
-      }
+  private impact(e: Effect, t: number, label: boolean) {
+    const g=this.g, {x,y,kind:k,color:c}=e;
+    const a=1-t, ease=1-a*a;
+    g.globalAlpha=clamp(a*2,0,1);
+    switch(k) {
+      case 1:
+        glow(g,x,y,e.crit?65:34,c);
+        for (let i=0;i<4;i++) {
+          const angle=i*TAU/4+e.seed;
+          const dx=Math.cos(angle),dy=Math.sin(angle);
+          line(g,x+dx*ease*10,y+dy*ease*10,x+dx*ease*22,y+dy*ease*22,c,3);
+        }
+        g.fillStyle='#fff7da';
+        g.fillRect(x-5,y-2,10,4);
+        g.fillRect(x-2,y-5,4,10);
+        break;
+      case 2:
+        glow(g,x,y,138*a+72,c);
+        ring(g,x,y,5+ease*59,c,2+a*6);
+        if(t<.55) ring(g,x,y,4+t*65,'#fff4bb',4);
+        this.sparks(e,t,14,56);
+        break;
+      case 3:
+        arc(g,e.source.x,e.source.y,x,y,c,e.seed);
+        break;
+      case 4:
+        glow(g,x,y,55,'#66ffbb');
+        g.fillStyle='#72ffbc';
+        g.fillRect(x-10,y-3-24*t,20,6);
+        g.fillRect(x-3,y-10-24*t,6,20);
+        break;
+      case 5:
+        ring(g,x,y,20+ease*128,c,2);
+        ring(g,x,y,5+ease*123,c+'85',3);
+        break;
+      case 6:
+        if (e.remains && !this.reduced && t<.61) {
+          const scale=e.remains.width>30?3:1.75;
+          const size=scale*(1-t);
+          g.save();
+          g.translate(x+18*t,y-38*t+45*t*t);
+          g.rotate(t*(e.seed>3?1:-1));
+          g.globalAlpha=1-t/.61;
+          g.scale(size,size);
+          g.drawImage(e.remains,-e.remains.width/2,-e.remains.height/2);
+          g.restore();
+        }
+        this.sparks(e,t,9,31);
+        break;
+      case 7:
+        glow(g,x,y,130,c);
+        g.fillStyle='#ff562988';
+        g.fillRect(x-27,y-26,14,52);
+        this.sparks(e,t,18,65);
+        break;
+      case 8: case 9:
+        g.fillStyle=c;
+        g.fillRect(x+Math.sin(e.seed)*12,y-22*t,4,5);
+        break;
     }
+    if (label && e.value>0) {
+      g.fillStyle=c;
+      g.font='bold 19px monospace';
+      g.textAlign='center';
+      g.strokeStyle='#131124';
+      g.lineWidth=4;
+      const text=(e.crit?'✦':k===7?'−':'+')+e.value;
+      const yy=Math.max(21,y-22-ease*30);
+      g.strokeText(text,x,yy);
+      g.fillText(text,x,yy);
+    }
+    g.globalAlpha=1;
+  }
 
-    // Local zero-latency manual crosshair + AoE radius preview
-    if (this.manualDown && this.mySeatIdx !== null) {
-      const col = SEAT_COLORS[this.mySeatIdx % 4];
-      const ox = this.fieldToPxX(0.2);
-      const oy = this.fieldToPxY(TURRET_Y[this.mySeatIdx % 4]);
-      const ax = this.fieldToPxX(this.pointerFieldX);
-      const ay = this.fieldToPxY(this.pointerFieldY);
-
-      g.save();
-      if (this.showAimLines) {
-        g.strokeStyle = col;
-        g.globalAlpha = 0.55;
-        g.setLineDash([5, 4]);
-        g.lineWidth = 1.5;
-        g.beginPath();
-        g.moveTo(ox, oy);
-        g.lineTo(ax, ay);
-        g.stroke();
-        g.setLineDash([]);
-        g.globalAlpha = 1;
-      }
-
-      // If player owns HeavyCannon or OilCannon, show actual AoE radius ring
-      const mySeat = this.view?.seats?.[this.mySeatIdx];
-      const hasCannon = (mySeat?.deck || []).some((b: any) => b.kind === 'HeavyCannon');
-      const hasOil = (mySeat?.deck || []).some((b: any) => b.kind === 'OilCannon');
-      if (hasCannon) {
-        g.strokeStyle = 'rgba(245, 185, 66, 0.55)';
-        g.lineWidth = 1.2;
-        g.beginPath();
-        g.ellipse(ax, ay, (1.8 / 24) * this.fieldW, (1.8 / 12) * this.fieldH, 0, 0, Math.PI * 2);
-        g.stroke();
-      }
-      if (hasOil) {
-        g.strokeStyle = 'rgba(229, 164, 59, 0.45)';
-        g.lineWidth = 1.2;
-        g.beginPath();
-        g.ellipse(ax, ay, (2.5 / 24) * this.fieldW, (2.5 / 12) * this.fieldH, 0, 0, Math.PI * 2);
-        g.stroke();
-      }
-
-      // Crisp pixel crosshair
-      g.strokeStyle = col;
-      g.lineWidth = 2;
-      g.beginPath();
-      g.arc(ax, ay, 10, 0, Math.PI * 2);
-      g.moveTo(ax - 15, ay);
-      g.lineTo(ax - 6, ay);
-      g.moveTo(ax + 6, ay);
-      g.lineTo(ax + 15, ay);
-      g.moveTo(ax, ay - 15);
-      g.lineTo(ax, ay - 6);
-      g.moveTo(ax, ay + 6);
-      g.lineTo(ax, ay + 15);
-      g.stroke();
-      g.restore();
+  private sparks(e:Effect,t:number,n:number,radius:number) {
+    const g=this.g;
+    for (let i=0;i<n;i++) {
+      const angle=i*2.4+e.seed;
+      const distance=t*radius*(1+Math.sin(i)*.28);
+      const dx=Math.cos(angle)*distance;
+      const dy=Math.sin(angle)*distance+20*t*t;
+      const color=i%3===0?'#fff3b2':i%3===1?e.color:e.kind===6?'#36273d':'#ef7637';
+      const r=2+Math.round((1-t)*4);
+      g.fillStyle=color;
+      g.fillRect(Math.round(e.x+dx),Math.round(e.y+dy),r,r);
     }
   }
+}
+
+type G=CanvasRenderingContext2D;
+
+function glow(g:G,x:number,y:number,d:number,c:string) {
+  g.drawImage(flare(c),x-d/2,y-d/2,d,d);
+}
+
+function line(g:G,x:number,y:number,tx:number,ty:number,c:string,size:number) {
+  g.strokeStyle=c;
+  g.lineWidth=size;
+  g.beginPath();
+  g.moveTo(x,y);
+  g.lineTo(tx,ty);
+  g.stroke();
+}
+
+function ring(g:G,x:number,y:number,r:number,c:string,size:number) {
+  g.strokeStyle=c;
+  g.lineWidth=size;
+  g.beginPath();
+  g.arc(x,y,r,0,TAU);
+  g.stroke();
+}
+
+function oval(g:G,x:number,y:number,w:number,h:number,c:string) {
+  g.fillStyle=c;
+  g.beginPath();
+  g.ellipse(x,y,w,h,0,0,TAU);
+  g.fill();
+}
+
+function arc(g:G,x:number,y:number,tx:number,ty:number,c:string,seed:number) {
+  const n=Math.ceil(Math.hypot(tx-x,ty-y)/18);
+  g.beginPath();
+  g.moveTo(x,y);
+  for(let i=1;i<n;i++) {
+    g.lineTo(lerp(x,tx,i/n)+Math.sin(i*seed)*6,lerp(y,ty,i/n)+Math.cos(seed+i*17)*8);
+  }
+  g.lineTo(tx,ty);
+  g.lineWidth=6;
+  g.strokeStyle=c;
+  g.stroke();
+  g.lineWidth=2;
+  g.strokeStyle='#fffbdf';
+  g.stroke();
+}
+
+function reticle(g:G,x:number,y:number,r:number,c:string) {
+  for (let i=0;i<4;i++) {
+    const p=i*TAU/4;
+    const dx=Math.cos(p),dy=Math.sin(p);
+    line(g,x+dx*(r-6),y+dy*(r-6),x+dx*(r+6),y+dy*(r+6),'#102137',5);
+    line(g,x+dx*(r-5),y+dy*(r-5),x+dx*(r+5),y+dy*(r+5),c,3);
+    g.strokeStyle=c;
+    g.lineWidth=2;
+    g.beginPath();
+    g.arc(x,y,r,p+.16,p+TAU/4-.16);
+    g.stroke();
+  }
+}
+
+const lights=new WeakMap<HTMLCanvasElement,HTMLCanvasElement>();
+function silhouette(sprite:HTMLCanvasElement) {
+  if (!lights.has(sprite)) {
+    const c=sheet(sprite.width,sprite.height), g=c.getContext('2d')!;
+    g.drawImage(sprite,0,0);
+    g.globalCompositeOperation='source-in';
+    g.fillStyle='#fff5d6';
+    g.fillRect(0,0,c.width,c.height);
+    lights.set(sprite,c);
+  }
+  return lights.get(sprite)!;
 }

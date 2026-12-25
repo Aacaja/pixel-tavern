@@ -102,6 +102,11 @@ pub trait GameEngine: Send + Sync {
         (false, None, None)
     }
 
+    /// Optional per-player frames for independent practice while the table is preparing.
+    fn take_practice_frames(&mut self) -> Vec<(String, FpBattleFrame)> {
+        Vec::new()
+    }
+
     /// Lightweight continuous aim input for real-time shooters (no room snapshot broadcast).
     fn handle_aim(&mut self, _actor_id: &str, _active: bool, _x: f32, _y: f32) {}
 }

@@ -1,0 +1,321 @@
+//! The full wave enters at t=0. Entity indices are stable, even after a kill or a breach.
+use super::*;
+
+// Worker, guard, healer, drummer, ram, bull, turtle, queen, colossus.
+const LIFE: [i32; 9] = [34, 132, 62, 75, 88, 2600, 6600, 8800, 18000];
+const SPEED: [f32; 9] = [1.35, 1.05, 1.1, 1.15, 1.2, 0.68, 0.48, 0.52, 0.4];
+const BREACH: [i32; 9] = [2, 3, 2, 2, 6, 16, 28, 32, 100];
+const HP_PERCENT: [i32; 13] = [0, 22, 32, 46, 100, 78, 100, 100, 150, 210, 100, 320, 100];
+
+#[derive(Default, Debug)]
+pub(super) struct Enemy {
+    pub kind: u8,
+    pub x: f32,
+    pub y: f32,
+    x0: f32,
+    y0: f32,
+    y1: f32,
+    speed: f32,
+    pub hp: i32,
+    pub max_hp: i32,
+    pub incoming: i32,
+    pub elite: bool,
+    pub guard: Option<usize>,
+    pub freeze: i32,
+    pub frozen_at: i32,
+    pub oil: i32,
+    pub viscosity: i32,
+    pub wet: i32,
+    pub slow: [i32; 7],
+    pub no_heal: i32,
+    rush: i32,
+    clock: i32,
+    pub fire: [i32; 4],
+    pub poison: [i32; 4],
+    pub layers: VecDeque<(usize, i32)>,
+}
+impl Enemy {
+    pub fn dist2(&self, b: &Self) -> f32 {
+        (self.x - b.x).powi(2) + (self.y - b.y).powi(2)
+    }
+    pub fn live(&self) -> bool {
+        self.hp > 0
+    }
+    pub fn boss(&self) -> bool {
+        self.kind >= 5
+    }
+    pub fn charging(&self) -> bool {
+        match self.kind {
+            4 => self.x <= 5.,
+            5 => self.x <= 6.,
+            8 => 2 * self.hp < self.max_hp,
+            _ => false,
+        }
+    }
+    pub fn ignite(&mut self, u: usize, layers: i32) {
+        if !self.live() || layers <= 0 {
+            return;
+        }
+        self.fire[u] += layers;
+        if let Some((owner, n)) = self.layers.back_mut() {
+            if *owner == u {
+                *n += layers;
+                return;
+            }
+        }
+        self.layers.push_back((u, layers));
+    }
+
+    fn decay(&mut self) {
+        if let Some((u, n)) = self.layers.front_mut() {
+            self.fire[*u] -= 1;
+            *n -= 1;
+            if *n <= 0 {
+                self.layers.pop_front();
+            }
+        }
+    }
+
+    pub fn slow_by(&mut self, percent: i32, until: i32) {
+        let i = (percent.clamp(0, if self.boss() { 30 } else { 60 }) / 10) as usize;
+        self.slow[i] = self.slow[i].max(until);
+    }
+    pub fn slowness(&self, t: i32) -> i32 {
+        let n = self
+            .slow
+            .iter()
+            .rposition(|&end| end > t)
+            .unwrap_or_default() as i32
+            * 10;
+        let oil = if self.oil > t { self.viscosity } else { 0 };
+        n.max(oil).min(if self.boss() { 30 } else { 60 })
+    }
+    fn period(&self) -> i32 {
+        match self.kind {
+            2 => 60,
+            3 => 80,
+            7 => 120,
+            _ => 0,
+        }
+    }
+    pub fn snap(&self, id: usize, t: i32) -> FpEnemy {
+        let flags = (self.oil > t) as u16
+            | ((self.wet > t) as u16) << 1
+            | ((self.slowness(t) > 0) as u16) << 2
+            | ((self.freeze > t) as u16) << 3
+            | ((self.rush > t) as u16) << 4
+            | (self.charging() as u16) << 5
+            | (self.elite as u16) << 6;
+        FpEnemy {
+            id: (id + 1) as u32,
+            kind: self.kind,
+            x: self.x,
+            y: self.y,
+            hp: self.hp,
+            max_hp: self.max_hp,
+            flags,
+            burn: self.fire.iter().sum(),
+            poison: self.poison.iter().sum(),
+            guard: self.guard.map(|i| (i + 1) as u32),
+            timer: (self.period() - self.clock).max(0) as f32 * FP_TICK_DT,
+        }
+    }
+}
+
+pub(super) fn spawn(day: u8, count: usize, seed: u64, rng: &mut StdRng) -> Vec<Enemy> {
+    let plan = data::wave(day, seed);
+    let mut order = Vec::new();
+    // Front armour, rams, interleaved healers/drummers, then the swarm.
+    for k in [1, 4] {
+        order.extend(std::iter::repeat_n(k, plan[k] as usize));
+    }
+    for j in 0..plan[2].max(plan[3]) {
+        for k in [2, 3] {
+            if j < plan[k] {
+                order.push(k)
+            }
+        }
+    }
+    for k in [0, 5, 6, 7, 8] {
+        order.extend(std::iter::repeat_n(k, plan[k] as usize));
+    }
+    let elite = data::elite(day, seed).and_then(|kind| {
+        order
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| **k == kind as usize)
+            .map(|(i, _)| i)
+            .choose(rng)
+    });
+    order
+        .into_iter()
+        .enumerate()
+        .map(|(i, k)| {
+            let row = i % 6;
+            let col = i / 6;
+            let x = if k >= 5 {
+                20.
+            } else {
+                13. + col as f32 * 9. / ((plan.iter().sum::<u8>() as usize).div_ceil(6)) as f32
+                    + rng.gen_range(-0.2..0.2)
+            };
+            let y = if k >= 5 {
+                6.
+            } else {
+                1. + row as f32 * 2. + rng.gen_range(-0.32..0.32)
+            };
+            let hp = ((LIFE[k] * HP_PERCENT[day as usize] + 50) / 100) * count as i32;
+            Enemy {
+                kind: k as u8,
+                x,
+                y,
+                x0: x,
+                y0: y,
+                y1: if k >= 5 {
+                    6.
+                } else {
+                    1. + ((row + 2 + col % 3) % 6) as f32 * 2.
+                },
+                speed: if k == 0 {
+                    rng.gen_range(1.24..=1.47)
+                } else {
+                    SPEED[k]
+                },
+                hp,
+                max_hp: hp,
+                elite: elite == Some(i),
+                freeze: -20,
+                frozen_at: -20,
+                ..Enemy::default()
+            }
+        })
+        .collect()
+}
+
+impl BattleSim {
+    pub(super) fn advance_swarm(&mut self) {
+        let t = self.tick;
+        for i in 0..self.mobs.len() {
+            let m = &mut self.mobs[i];
+            m.guard = None;
+            if !m.live() || m.freeze > t || t == 0 {
+                continue;
+            }
+            m.clock += 1;
+            let speed = m.speed
+                * (1. - m.slowness(t) as f32 * 0.01)
+                * if m.rush > t { 1.5 } else { 1. }
+                * if m.charging() { 2. } else { 1. };
+            m.x = (m.x - speed * FP_TICK_DT).max(0.);
+            if !m.boss() {
+                let f = 1. - m.x / m.x0;
+                m.y =
+                    m.y0 + (m.y1 - m.y0) * f + (std::f32::consts::TAU * f + m.x0).sin() * 0.25 * f;
+            }
+            if m.x <= 0. {
+                m.hp = 0;
+                let cost = BREACH[m.kind as usize];
+                self.wall = (self.wall - cost).max(0);
+                self.fx_at(0, 0, 7, i, cost, false);
+                if self.wall == 0 {
+                    return;
+                }
+                for p in &mut self.players {
+                    for c in &mut p.deck {
+                        if c.spec.id == 59 {
+                            c.queue(t + 1, Proc::Thorns)
+                        }
+                    }
+                }
+            }
+        }
+
+        self.alive.clear();
+        self.alive
+            .extend((0..self.mobs.len()).filter(|&i| self.mobs[i].live()));
+        self.alive
+            .sort_unstable_by(|&a, &b| self.mobs[a].x.total_cmp(&self.mobs[b].x).then(a.cmp(&b)));
+        for i in 0..self.mobs.len() {
+            let m = &self.mobs[i];
+            if !m.live() || m.freeze > t {
+                continue;
+            }
+            if m.kind == 1 {
+                let mut targets = self.near(i, 3.5);
+                targets.retain(|&j| self.mobs[j].kind != 1 && self.mobs[j].guard.is_none());
+                for j in targets.into_iter().take(2) {
+                    self.mobs[j].guard = Some(i)
+                }
+            } else if m.period() > 0 && m.clock >= m.period() {
+                let kind = m.kind;
+                self.mobs[i].clock = 0;
+                match kind {
+                    2 => {
+                        let target = self
+                            .near(i, 4.)
+                            .into_iter()
+                            .filter(|&j| i != j && self.mobs[j].no_heal <= t)
+                            .max_by_key(|&j| self.mobs[j].max_hp - self.mobs[j].hp);
+                        if let Some(j) = target {
+                            self.heal(j, 25)
+                        }
+                    }
+                    3 => {
+                        for j in self.near(i, 3.75) {
+                            if i != j {
+                                self.mobs[j].rush = t + 40;
+                            }
+                        }
+                        self.fx_at(0, 0, 5, i, 0, false);
+                    }
+                    7 => self.heal(i, 450),
+                    _ => (),
+                }
+            }
+        }
+        for p in &mut self.players {
+            if p.focus.is_some_and(|j| !self.mobs[j].live()) {
+                p.focus = None
+            }
+        }
+    }
+
+    fn heal(&mut self, i: usize, base: i32) {
+        let m = &mut self.mobs[i];
+        if m.no_heal > self.tick {
+            return;
+        }
+        let n = (base * self.players.len() as i32).min(m.max_hp - m.hp);
+        if n > 0 {
+            m.hp += n;
+            self.fx_at(0, 0, 4, i, n, false);
+        }
+    }
+
+    pub(super) fn damage_over_time(&mut self) {
+        if self.tick == 0 || self.tick % 10 != 0 {
+            return;
+        }
+        // Snapshot before dealing damage so transferred embers wait for the next pulse.
+        let old: Vec<_> = self.mobs.iter().map(|m| m.fire).collect();
+        for (i, layers) in old.into_iter().enumerate() {
+            for (u, layers) in layers.into_iter().take(self.players.len()).enumerate() {
+                if layers > 0 && self.mobs[i].live() {
+                    self.hurt(u, 0, i, layers, 8, false);
+                    let p = &mut self.players[u];
+                    p.burn_ticks += 1;
+                    if p.skills.proc("P03", p.burn_ticks, [0, 4, 3, 2]) {
+                        p.fire += 2
+                    }
+                }
+                let poison = self.mobs[i].poison[u];
+                if self.tick % 20 == 0 && poison > 0 && self.mobs[i].live() {
+                    self.hurt(u, 0, i, poison, 9, false);
+                }
+            }
+            if layers.iter().sum::<i32>() > 0 {
+                self.mobs[i].decay()
+            }
+        }
+    }
+}

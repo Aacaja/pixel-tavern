@@ -1565,10 +1565,10 @@ fn schedule_realtime_loop(
                 .map(|e| {
                     let res = e.tick_realtime(dt_secs);
                     let keep_going = e.realtime_tick_interval().is_some();
-                    (res, keep_going)
+                    (res, keep_going, e.take_practice_frames())
                 });
 
-            let Some(((need_snap, frame_opt, outcome_opt), keep_going)) = tick_res else {
+            let Some(((need_snap, frame_opt, outcome_opt), keep_going, private_frames)) = tick_res else {
                 break;
             };
             if let Some(outcome) = outcome_opt {
@@ -1579,6 +1579,14 @@ fn schedule_realtime_loop(
             }
             if let Some(frame) = frame_opt {
                 guard.broadcast_table_frame(&room_key, &table_id, frame);
+            }
+            for (id, frame) in private_frames {
+                if let Some(tx) = guard.rooms.get(&room_key)
+                    .and_then(|room| room.members.iter().find(|m| m.online && m.device_id == id))
+                    .and_then(|member| member.tx.as_ref())
+                {
+                    let _ = tx.send(ServerMsg::FirepowerFrame(frame));
+                }
             }
             if !keep_going {
                 break;

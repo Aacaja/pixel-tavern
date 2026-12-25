@@ -560,7 +560,7 @@ function renderSeatedTableHud(snap, table) {
   } else if (table.table_id === 'duel') {
     optsHtml = `<div class="table-dock-opts"><span class="table-opt-pill active">1V1 盲选对决 · 支持单人练手AI</span></div>`;
   } else if (table.table_id === 'firepower') {
-    optsHtml = `<div class="table-dock-opts"><span class="table-opt-pill active">60FPS 合作塔防 · 1-4人可开（空位AI协同补位）</span></div>`;
+    optsHtml = `<div class="table-dock-opts"><span class="table-opt-pill active">1–4 人 · 一人一炮 · 共守十二夜</span></div>`;
   }
 
   let seatsHtml = '';
@@ -694,9 +694,9 @@ function renderGameHallScreen() {
       accent: '#ff9f43',
       glow: 'rgba(255, 159, 67, 0.24)',
       stageCls: '',
-      desc: '60FPS 四人合作塔防，27建筑×20模块邻接构筑，按住左键接管炮台。',
-      pills: ['60FPS 弹幕', '油火/水雷', '1-4人开局'],
-      art: `<div style="font-size:28px;color:#ff9f43;font-weight:bold;letter-spacing:2px">⚔ 24×12</div>`,
+      desc: '白天组装炮台，夜晚合力抵御虫潮。',
+      pills: ['自由构筑', '元素联动', '合作守城'],
+      art: `<div style="font-size:28px;color:#ff9f43;font-weight:bold;letter-spacing:2px">⚔ 十二夜</div>`,
     },
   ];
 

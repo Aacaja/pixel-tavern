@@ -1,816 +1,1276 @@
+import { CATALOG as catalog, MONSTERS } from './catalog';
+import { FirepowerCanvasRenderer } from './renderer';
+import { enemyPortrait, turretPortrait, seatColors } from './battleSprites';
+import { icon, sprite } from './sprites';
 import {
-  AFFIX_NAMES,
-  BUILDING_BY_KIND,
-  BUILDINGS,
-  CARRIER_NAMES,
-  ENEMY_META,
-  MODULE_BY_KIND,
-  MODULES,
-  ROUTE_NAMES,
-  SEAT_COLORS,
-  SEAT_LABELS,
-  SPECIAL_MAT_META,
-} from './catalog';
-import { FirepowerCanvasRenderer, GraphicsMode } from './renderer';
+  type Item,
+  type Rank,
+  type Seat,
+  type Frame,
+  type View,
+  type Piece,
+  type Zone,
+  esc,
+  mark,
+  card,
+  btn,
+  hint,
+  money,
+  artButton,
+  img,
+  picture,
+  rune,
+  desc,
+  info,
+  label,
+  colors,
+  span,
+  used,
+  gun,
+  links,
+  neighbors,
+  suitable,
+  isSkill,
+} from './cards';
 
 export interface FirepowerCallbacks {
-  sendAction: (fpAction: any) => void;
+  sendAction: (action: unknown) => void;
   sendAim: (active: boolean, x: number, y: number) => void;
   onReturnToHall: () => void;
 }
 
-type DrawerTab = 'shop' | 'craft' | 'intel' | 'team';
+type Pick = { zone: Zone; item: Piece };
+type Drag = Pick & {
+  pointer: number;
+  anchor: HTMLElement;
+  origin: Point;
+  ratio: number;
+  clone?: HTMLElement;
+};
+type Point = { x: number; y: number };
+const portrait = (seat: Seat) => img(turretPortrait(seat.deck, seat.seat_idx));
+const total = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
+const step = (p: Seat) =>
+  '<span class="fp-way">' +
+  [1, 2, 3, 4, 5]
+    .map((n) => '<i class="' + (n < p.stop ? 'done' : n === p.stop ? 'here' : '') + '"></i>')
+    .join('') +
+  icon('sword') +
+  '</span>';
 
-function esc(s: unknown): string {
-  return String(s ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+function bar(x: number, max: number) {
+  return (
+    '<div class="fp-track"><i style="width:' + Math.min(100, Math.max(0, (x / max) * 100)) + '%"></i></div>'
+  );
+}
+function deck(zone: 'deck' | 'bag', items: Item[], capacity: number, seat?: Seat) {
+  const slots = Array.from({ length: 10 }, (_, i) => {
+    const locked = i >= capacity;
+    const unlock = i < 4 ? 1 : i < 6 ? 2 : i < 8 ? 4 : 6;
+    return (
+      '<span class="fp-slot ' +
+      (locked ? 'locked' : '') +
+      '" style="grid-column:' +
+      (1 + i) +
+      '" data-spot="' +
+      i +
+      '" ' +
+      (locked
+        ? hint(
+            i === 9 && seat?.skills.some((s) => s.code === 'F02')
+              ? '极限改装占用此格'
+              : '第 ' + unlock + ' 天开启',
+          )
+        : '') +
+      '>' +
+      (locked ? icon('lock') : '') +
+      '</span>'
+    );
+  }).join('');
+  return (
+    '<div class="fp-rack" data-rack="' +
+    zone +
+    '">' +
+    slots +
+    items.map((item) => card(item, zone, seat)).join('') +
+    '</div>'
+  );
+}
+
+function hero(seat: Seat, mySeat: number | null, combat = false) {
+  const identity = seat.seat_idx;
+  return (
+    '<button class="fp-hero ' +
+    (seat.seat_idx === mySeat ? 'own ' : '') +
+    (seat.ready ? 'ready ' : '') +
+    (seat.online ? '' : 'offline') +
+    '" data-seat="' +
+    identity +
+    '" style="--team:' +
+    seatColors[identity] +
+    '" aria-label="' +
+    esc(seat.name) +
+    '">' +
+    (combat
+      ? '<span class="fp-player">' +
+        esc(seat.name) +
+        '</span>' +
+        '<span class="fp-meter"><small>DPS</small><b data-live="rate-' +
+        identity +
+        '">0</b>' +
+        icon('burst') +
+        '<b data-live="total-' +
+        identity +
+        '">0</b></span>'
+      : portrait(seat)) +
+    (seat.ready ? icon('check') : '') +
+    '</button>'
+  );
+}
+function skills(list: Rank[]) {
+  return list.map((r) => artButton(r, 'fp-skill')).join('');
+}
+function rollStats(frame: Frame, me: Seat) {
+  const state = frame.turrets.find((t) => t.seat === me.seat_idx);
+  if (!state) return '';
+  return (
+    icon('shot') +
+    state.shots +
+    icon('burst') +
+    state.damage +
+    icon('bug') +
+    state.kills +
+    icon('bolt') +
+    state.reactions
+  );
+}
+function overview(p: Seat, frame?: Frame) {
+  return (
+    '<strong style="color:' +
+    seatColors[p.seat_idx] +
+    '">' +
+    esc(p.name) +
+    '<small>' +
+    (!p.online ? '离线' : p.ready ? '已就绪' : frame ? '' : '第 ' + Math.min(5, p.stop) + ' 站') +
+    '</small></strong><div class="fp-inspect">' +
+    p.deck
+      .map(
+        (item) =>
+          '<div style="--rim:' + colors[item.rank] + ';flex:' + span(item) + '">' + picture(item) + '</div>',
+      )
+      .join('') +
+    '</div><div class="fp-mini">' +
+    skills(p.skills) +
+    '</div>' +
+    (frame ? '<div class="fp-totals">' + rollStats(frame, p) + '</div>' : '')
+  );
+}
+
+function feature(name: string): Rank {
+  const code = /军火|武器/.test(name)
+    ? 'B03'
+    : /化学|化工/.test(name)
+      ? 'B12'
+      : /机械|装置/.test(name)
+        ? 'B18'
+        : /战利/.test(name)
+          ? 'J01'
+          : /工坊|升级/.test(name)
+            ? 'B63'
+            : /附魔/.test(name)
+              ? 'E01'
+              : /祭坛/.test(name)
+                ? 'F02'
+                : /城防/.test(name)
+                  ? 'B62'
+                  : 'B01';
+  return { code, rank: catalog[code].min };
+}
+function featureLabel(name: string) {
+  if (name.includes('战利')) return '消耗品 · 可拖到装备上直接使用';
+  if (name.includes('附魔')) return '赋予装备额外效果，可替换原附魔';
+  if (name.includes('祭坛')) return '获得稀有技能，同时承担代价';
+  if (name.includes('技能')) return '永久生效，不占装备格';
+  return '选择地点后，今天的这一站不能再更换';
 }
 
 export class FirepowerController {
-  private container: HTMLElement;
-  private cb: FirepowerCallbacks;
-  private renderer: FirepowerCanvasRenderer | null = null;
-  private view: any = null;
-  private lastFrame: any = null;
-
-  // Persistent DOM anchors (never destroyed during battle -> rock-solid 60 FPS)
-  private topBarEl!: HTMLElement;
-  private canvasEl!: HTMLCanvasElement;
-  private overlayEl!: HTMLElement;
-  private deckBarEl!: HTMLElement;
-  private bossBarEl!: HTMLElement;
-
-  // Local UI state
-  private drawerOpen = true;
-  private drawerTab: DrawerTab = 'shop';
-  private selectedBuildingId: number | null = null;
-  private inspectSeatIdx: number | null = null;
-  private lastStage = '';
-  private lastViewKey = '';
-
-  constructor(container: HTMLElement, cb: FirepowerCallbacks) {
-    this.container = container;
-    this.cb = cb;
-    this.buildShell();
-    this.bindEvents();
+  private renderer: FirepowerCanvasRenderer;
+  private view!: View;
+  private frame?: Frame;
+  private top: HTMLElement;
+  private panel: HTMLElement;
+  private board: HTMLElement;
+  private shell: HTMLElement;
+  private tip: HTMLElement;
+  private modal: HTMLElement;
+  private ghost: HTMLElement;
+  private toasts: HTMLElement;
+  private timer?: number;
+  private deferred?: View;
+  private drag?: Drag;
+  private pick?: Pick;
+  private bag = false;
+  private intel = false;
+  private manual = false;
+  private pinned = false;
+  private tipAnchor?: HTMLElement;
+  private lastKey = '';
+  private suppress = 0;
+  private tipAfter = 0;
+  private pending?: () => void;
+  private cleanup = new AbortController();
+  private get player() {
+    return this.view.seats.find((s) => s.seat_idx === this.view.me);
+  }
+  private get seat() {
+    return this.player ?? this.view.seats[0];
+  }
+  private get shop() {
+    return this.view.personal!;
+  }
+  private get practice() {
+    return this.view.stage === 'Practice';
+  }
+  private get battle() {
+    return this.view.stage === 'Battle' || this.practice;
+  }
+  private get editable() {
+    return this.view?.stage === 'Prep' && !!this.player && !this.player.ready && !!this.view.personal;
   }
 
-  private buildShell() {
-    this.container.innerHTML = `
-      <div class="fp-shell">
-        <div class="fp-topbar" id="fp-topbar"></div>
-        <div class="fp-stage-wrap">
-          <div class="fp-bossbar" id="fp-bossbar" style="display:none"></div>
-          <canvas class="fp-canvas" id="fp-canvas"></canvas>
-          <div class="fp-overlay-layer" id="fp-overlay"></div>
-        </div>
-        <div class="fp-deckbar" id="fp-deckbar"></div>
-      </div>
-    `;
-    this.topBarEl = this.container.querySelector('#fp-topbar')!;
-    this.bossBarEl = this.container.querySelector('#fp-bossbar')!;
-    this.canvasEl = this.container.querySelector('#fp-canvas')!;
-    this.overlayEl = this.container.querySelector('#fp-overlay')!;
-    this.deckBarEl = this.container.querySelector('#fp-deckbar')!;
-
-    this.renderer = new FirepowerCanvasRenderer(this.canvasEl, {
-      onAimChange: (active, x, y) => this.cb.sendAim(active, x, y),
-      onSelectSeat: (seatIdx) => {
-        this.inspectSeatIdx = seatIdx;
-        if (this.view?.stage === 'Prep' || this.view?.stage === 'Intermission') {
-          this.drawerTab = 'team';
-          this.drawerOpen = true;
-          this.renderPanels();
-        }
+  constructor(
+    private container: HTMLElement,
+    private cb: FirepowerCallbacks,
+  ) {
+    container.innerHTML =
+      '<div class="fp-shell"><header class="fp-top"></header><div class="fp-stage"><canvas class="fp-canvas"></canvas><div class="fp-panel"></div></div><div class="fp-board"></div><div class="fp-modal" hidden></div><div class="fp-tip" role="tooltip" hidden></div><div class="fp-float"></div><div class="fp-toast" role="status" hidden></div></div>';
+    const find = (cls: string) => container.querySelector<HTMLElement>('.fp-' + cls)!;
+    this.shell = find('shell');
+    this.top = find('top');
+    this.board = find('board');
+    this.panel = find('panel');
+    this.tip = find('tip');
+    this.modal = find('modal');
+    this.toasts = find('toast');
+    this.ghost = find('float');
+    this.renderer = new FirepowerCanvasRenderer(find('canvas') as HTMLCanvasElement, {
+      onAimChange: (active: boolean, x: number, y: number) => {
+        if (this.player && this.battle) this.cb.sendAim(active, x, y);
       },
+      onFocus: (id: number | null) => {
+        if (this.player && this.battle && !this.practice) this.cb.sendAction({ Focus: { id } });
+      },
+      onSelectSeat: (id: number) => this.inspect(id),
     });
-  }
-
-  private bindEvents() {
-    this.container.addEventListener('click', this.onClick);
-    window.addEventListener('keydown', this.onKeyDown);
+    const opts = { signal: this.cleanup.signal };
+    container.addEventListener('click', this.click, opts);
+    container.addEventListener('pointerover', this.over, opts);
+    container.addEventListener('pointerout', this.out, opts);
+    container.addEventListener('focusin', this.focus, opts);
+    container.addEventListener(
+      'focusout',
+      () => {
+        if (!this.pinned) this.hide();
+      },
+      opts,
+    );
+    container.addEventListener('pointerdown', this.down, opts);
+    window.addEventListener('pointermove', this.move, opts);
+    window.addEventListener('pointerup', this.up, opts);
+    window.addEventListener('pointercancel', this.cancel, opts);
+    window.addEventListener('blur', this.cancel, opts);
+    window.addEventListener('keydown', this.key, { ...opts, capture: true });
   }
 
   public dispose() {
-    this.container.removeEventListener('click', this.onClick);
-    window.removeEventListener('keydown', this.onKeyDown);
-    this.renderer?.dispose();
-    this.renderer = null;
-    this.container.innerHTML = '';
+    this.cleanup.abort();
+    clearTimeout(this.timer);
+    this.renderer.dispose();
+    this.container.replaceChildren();
   }
-
-  public syncView(view: any) {
-    if (!view) return;
-    const prevStage = this.lastStage;
+  public syncView(view: View) {
+    if (!view?.seats.length) return;
+    const prev = this.view;
+    const change = !prev || prev.stage !== view.stage || prev.day !== view.day || prev.me !== view.me;
+    const prevStop = prev ? this.player?.stop : undefined;
+    if (this.drag && !change && prevStop === view.seats.find((s) => s.seat_idx === view.me)?.stop) {
+      this.deferred = view;
+      return;
+    }
+    this.deferred = undefined;
     this.view = view;
-    this.lastStage = view.stage;
-    this.renderer?.setView(view);
-    this.renderer?.resize();
-
-    if (prevStage !== view.stage) {
-      if (view.stage === 'Prep') {
-        this.drawerOpen = true;
-        this.drawerTab = 'shop';
-      } else if (view.stage === 'Battle') {
-        this.drawerOpen = false;
-      }
+    if (change || prevStop !== this.player?.stop) {
+      this.cancel();
+      this.close();
+      this.frame = undefined;
+      this.bag = this.intel = false;
+      this.pick = undefined;
+      this.manual = false;
     }
-
-    // Avoid redundant DOM churn if exact same view snapshot
-    const key = `${view.event_seq}|${view.stage}|${Math.ceil(view.phase_secs_left)}|${view.lock_countdown ? Math.ceil(view.lock_countdown) : ''}|${view.paused}|${view.wall_hp}`;
-    if (key !== this.lastViewKey || prevStage !== view.stage) {
-      this.lastViewKey = key;
-      this.renderPanels();
+    this.shell.classList.toggle('fighting', this.battle);
+    this.renderer.setView(view);
+    // A teammate shopping must not close another player's tooltip or interrupt dragging.
+    const key = JSON.stringify([
+      view.stage,
+      view.day,
+      view.me,
+      this.battle ? 0 : view.wall,
+      this.battle ? null : this.seat,
+      view.personal,
+      view.won,
+      view.wave,
+    ]);
+    if (this.lastKey === key) {
+      const squad = this.top.querySelector<HTMLElement>('.fp-squad');
+      if (
+        squad &&
+        prev &&
+        JSON.stringify(prev.seats.map((s) => [s.seat_idx, s.ready, s.online, s.deck])) !==
+          JSON.stringify(view.seats.map((s) => [s.seat_idx, s.ready, s.online, s.deck]))
+      )
+        squad.innerHTML = view.seats.map((s) => hero(s, view.me, view.stage === 'Battle')).join('');
+      if (view.stage === 'Report' && prev && prev.seats.some((s, i) => s.ready !== view.seats[i]?.ready))
+        this.panel.innerHTML = this.report();
+      return;
     }
+    this.lastKey = key;
+    if (this.pick) this.pick = this.piece(this.pick.zone, this.pick.item.id);
+    if (!this.editable) this.pick = undefined;
+    this.render();
+  }
+  public onBattleFrame(frame: Frame) {
+    if (!this.view || !this.battle) return;
+    this.frame = frame;
+    this.renderer.onBattleFrame(frame);
+    this.updateCounters(frame);
   }
 
-  public onBattleFrame(frame: any) {
-    this.lastFrame = frame;
-    this.renderer?.onBattleFrame(frame);
+  private updateCounters(frame: Frame) {
+    const put = (name: string, val: number | string) => {
+      const el = this.top.querySelector<HTMLElement>('[data-live="' + name + '"]');
+      if (el && el.textContent !== String(val)) el.textContent = String(val);
+    };
+    if (!this.practice) {
+      for (const t of frame.turrets) {
+        put('rate-' + t.seat, t.dps);
+        put('total-' + t.seat, t.damage);
+      }
+    }
+    put('time', frame.time.toFixed(1) + 's');
+    put('wall', frame.wall);
+    put('count', frame.enemies.length);
+    const boss = frame.enemies.find((e) => e.kind >= 5);
+    if (boss) put('boss', boss.hp + ' / ' + boss.max_hp);
+    const fill = this.top.querySelector<HTMLElement>('.fp-life i');
+    if (fill) fill.style.width = Math.max(0, frame.wall) + '%';
+    const me = frame.turrets.find((t) => t.seat === this.seat.seat_idx);
+    if (!me) return;
+    this.board.querySelectorAll<HTMLElement>('[data-zone="deck"]').forEach((el, index) => {
+      const fill = el.querySelector<HTMLElement>('.fp-progress')!;
+      fill.style.transform = 'scaleX(' + (me.progress[index] || 0) + ')';
+      el.classList.toggle('haste', !!me.haste[index]);
+    });
+    const totals = this.board.querySelector<HTMLElement>('[data-live="stats"]');
+    if (totals) totals.innerHTML = rollStats(frame, this.seat);
+  }
 
-    // Lightweight direct DOM updates for wall HP, wave counter, boss bar, and card CD bars (no innerHTML rebuild!)
-    const hpEl = this.topBarEl.querySelector<HTMLElement>('[data-fp-wall]');
-    if (hpEl) hpEl.textContent = `${frame.wall_hp}/${this.view?.wall_max_hp ?? 100}`;
-    const hpFill = this.topBarEl.querySelector<HTMLElement>('[data-fp-wall-fill]');
-    if (hpFill) hpFill.style.width = `${Math.max(0, Math.min(100, frame.wall_hp))}%`;
-    const waveEl = this.topBarEl.querySelector<HTMLElement>('[data-fp-wave]');
-    if (waveEl) waveEl.textContent = `波次 ${frame.waves_spawned}/${frame.waves_total} · 场上 ${frame.enemies?.length ?? 0}`;
+  private header() {
+    const v = this.view,
+      wall = v.wall,
+      n = this.seat;
+    const boss = v.wave.findIndex((count, i) => i >= 5 && count > 0);
+    const title = this.practice
+      ? '<div class="fp-clock">' +
+        icon('time') +
+        '<span data-live="time">0.0s</span> / 30s</div><span class="fp-count">' +
+        icon('aim') +
+        ' 空场试射</span>'
+      : this.battle
+        ? '<div class="fp-clock">' +
+          icon('time') +
+          '<span data-live="time">0.0s</span></div>' +
+          (boss < 0
+            ? '<span class="fp-count">' +
+              icon('bug') +
+              '<span data-live="count">' +
+              total(v.wave) +
+              '</span></span>'
+            : '<span class="fp-count boss">' +
+              icon('crown') +
+              '<span>' +
+              MONSTERS[boss][0] +
+              '</span>' +
+              '<span data-live="boss"></span></span>')
+        : '<div class="fp-brand">' +
+          icon('logo') +
+          '火力过载</div><span class="fp-day">第 ' +
+          v.day +
+          ' 天</span>' +
+          step(n);
+    const end = this.practice
+      ? btn('end', icon('close') + ' 结束试射', '结束试射', 'on')
+      : this.battle
+        ? this.player
+          ? btn(
+              'aim',
+              icon('aim') + (this.manual ? '手动' : '自动'),
+              this.manual ? '移动准星控制炮口，点击切回自动' : '点击敌人集火，按住拖动手控。点此锁定手动模式',
+              this.manual ? 'on' : '',
+            )
+          : btn('leave', icon('exit'), '退出观战')
+        : money(n.gold) +
+          btn('help', icon('help'), '操作帮助') +
+          (v.stage !== 'Finished'
+            ? btn('leave', icon('exit'), this.player ? '结束整桌对局' : '退出观战')
+            : '');
+    return (
+      title +
+      '<div class="fp-squad' +
+      (v.stage === 'Battle' ? ' fp-scoreboard' : '') +
+      '">' +
+      v.seats.map((s) => hero(s, v.me, v.stage === 'Battle')).join('') +
+      '</div><div class="fp-life" ' +
+      hint('共用城墙 · 耐久归零则防守失败') +
+      '>' +
+      icon('wall') +
+      '<div><span data-live="wall">' +
+      wall +
+      '</span> / 100' +
+      bar(wall, 100) +
+      '</div></div>' +
+      end
+    );
+  }
+  private rack() {
+    const me = this.seat,
+      shop = this.view.personal;
+    const counts = used(me.deck) + ' / ' + me.capacity;
+    const preview = shop?.tray.map((t) => card(t, 'tray')).join('') ?? '';
+    let quick = '';
+    if (shop && this.view.stage === 'Prep') {
+      quick =
+        btn(
+          'chest',
+          img(sprite('chest', +this.bag)) + used(shop.bag) + ' / 10<kbd>B</kbd>',
+          '装备箱 · 拖到箱子上存放，按 B 打开',
+          'fp-chest ' + (this.bag ? 'on' : ''),
+        ) +
+        '<div class="fp-tray">' +
+        preview +
+        '</div><div class="fp-flex"></div>' +
+        (this.pick ? btn('cancel', picture(this.pick.item) + icon('close'), '取消选择', 'fp-cancel') : '') +
+        (this.editable ? btn('test', icon('aim'), '空场试射 · 30 秒，不消耗金币或改变战况') : '') +
+        btn('intel', icon('bug') + total(this.view.wave), '查看今晚敌情', this.intel ? 'on' : '') +
+        (me.stop > 5
+          ? btn(
+              'ready',
+              icon('sword') + (me.ready ? '取消就绪' : '就绪'),
+              me.ready ? '撤回就绪继续整理' : '全员就绪后开始战斗',
+              me.ready ? 'on' : 'gold',
+            )
+          : '');
+    }
+    return (
+      '<div class="fp-skills"><div>' +
+      skills(me.skills) +
+      '</div>' +
+      (this.battle ? '<span class="fp-totals" data-live="stats"></span>' : '') +
+      '<span class="fp-space">' +
+      icon('gun') +
+      counts +
+      '</span></div>' +
+      deck('deck', me.deck, me.capacity, me) +
+      (quick ? '<div class="fp-actions">' + quick + '</div>' : '')
+    );
+  }
+  private intelList() {
+    const v = this.view;
+    const scale = [0, 0.22, 0.32, 0.46, 1, 0.78, 1, 1, 1.5, 2.1, 1, 3.2, 1][v.day];
+    return (
+      '<div class="fp-enemies">' +
+      v.wave
+        .map((n, k) =>
+          !n
+            ? ''
+            : '<button class="fp-enemy" data-enemy="' +
+              k +
+              '" aria-label="' +
+              MONSTERS[k][0] +
+              '">' +
+              (k === v.elite ? icon('crown') : '') +
+              img(enemyPortrait(k)) +
+              '<div>×' +
+              n +
+              '<span>' +
+              icon('heart') +
+              Math.round(Number(MONSTERS[k][2]) * scale) * v.seats.length +
+              '</span></div></button>',
+        )
+        .join('') +
+      '</div>'
+    );
+  }
+  private station() {
+    const p = this.shop,
+      seat = this.seat;
+    if (this.bag)
+      return (
+        '<div class="fp-storage"><div class="fp-sell" data-sell>' +
+        icon('sell') +
+        ' 拖到此处出售 ' +
+        btn('chest', icon('close'), '收起装备箱') +
+        '</div>' +
+        deck('bag', p.bag, 10) +
+        '</div>'
+      );
+    if (this.intel || seat.stop > 5 || !this.view.personal) {
+      const heading = [3, 6, 9].includes(this.view.day)
+        ? '精英来袭'
+        : this.view.wave.slice(5).some(Boolean)
+          ? '首领来袭'
+          : '今晚敌情';
+      const close = this.intel ? btn('intel', icon('close'), '返回') : '';
+      return (
+        '<div class="fp-counter"><div class="fp-heading">' +
+        icon('sword') +
+        heading +
+        close +
+        '</div>' +
+        this.intelList() +
+        '<div class="fp-foot">' +
+        (seat.ready ? icon('check') + ' 等待队友' : '') +
+        '</div></div>'
+      );
+    }
+    if (!p.location) {
+      const routes = p.routes
+        .map((route, i) => {
+          const pr = route.preview;
+          const poster = pr.length ? pr : [feature(route.name)];
+          return (
+            '<button type="button" class="fp-route" data-act="visit" data-index="' +
+            i +
+            '" ' +
+            hint(route.name) +
+            '><div class="fp-poster">' +
+            poster
+              .map((x) => '<span style="--rim:' + colors[x.rank] + '">' + picture(x) + '</span>')
+              .join('') +
+            '</div><span>' +
+            esc(route.name) +
+            icon('next') +
+            '</span></button>'
+          );
+        })
+        .join('');
+      return (
+        '<div class="fp-counter"><div class="fp-heading">' +
+        icon('shop') +
+        ' 第 ' +
+        seat.stop +
+        ' 站</div><div class="fp-routes">' +
+        routes +
+        '</div></div>'
+      );
+    }
+    const offers = p.offers
+      .map((o) => {
+        const dim = seat.gold < o.price ? ' poor' : '';
+        if (isSkill(o.code) || o.code[0] === 'E') {
+          return (
+            '<button type="button" class="fp-talent' +
+            dim +
+            '" data-zone="shop" data-id="' +
+            o.id +
+            '" aria-label="' +
+            esc(label(o)) +
+            '" style="--rim:' +
+            colors[o.rank] +
+            '">' +
+            picture(o) +
+            '<span>' +
+            esc(label(o)) +
+            '</span>' +
+            money(o.price) +
+            '</button>'
+          );
+        }
+        return (
+          '<div class="fp-product' + dim + '" style="--size:' + span(o) + '">' + card(o, 'shop') + '</div>'
+        );
+      })
+      .join('');
+    return (
+      '<div class="fp-counter"><div class="fp-heading">' +
+      icon('shop') +
+      esc(p.location) +
+      (/战利/.test(p.location) ? '<span>' + p.bought + ' / 2</span>' : '') +
+      '</div><div class="fp-offers">' +
+      (offers || '<div class="fp-empty">' + icon('check') + ' 已售完</div>') +
+      '</div><div class="fp-foot">' +
+      (p.reroll
+        ? btn(
+            'roll',
+            icon('refresh') +
+              money(p.location === '战利品' && p.offers.every((o) => o.targets.length === 0) ? 0 : 1),
+            '换一批 · 每店一次',
+          )
+        : '') +
+      '<div class="fp-flex"></div>' +
+      btn(
+        'next',
+        (seat.stop === 5 ? '迎战' : '下一站') + icon('next'),
+        '离开商店，本次商品不再保留',
+        'gold',
+      ) +
+      '</div></div>'
+    );
+  }
+  private report() {
+    const v = this.view,
+      f = v.report,
+      done = v.stage === 'Finished',
+      p = this.player;
+    const heading = done ? (v.won ? '十二夜 · 胜利' : '城墙失守') : '第 ' + v.day + ' 夜 · 守住了';
+    const top = Math.max(1, ...(f?.turrets.map((t) => t.damage) ?? []));
+    const stats = v.seats
+      .map((s) => {
+        const st = f?.turrets.find((t) => t.seat === s.seat_idx);
+        return (
+          '<div class="fp-result" style="--team:' +
+          seatColors[s.seat_idx] +
+          '">' +
+          portrait(s) +
+          '<span>' +
+          esc(s.name) +
+          '</span>' +
+          bar(st?.damage ?? 0, top) +
+          '<b class="fp-avg">' +
+          Math.round((st?.damage ?? 0) / Math.max(0.05, f?.time ?? 0)) +
+          ' DPS</b>' +
+          icon('burst') +
+          (st?.damage ?? 0) +
+          icon('bug') +
+          (st?.kills ?? 0) +
+          (s.ready ? icon('check') : '') +
+          '</div>'
+        );
+      })
+      .join('');
+    const actions = done
+      ? btn('exit', icon('exit') + ' 回酒馆', '返回酒馆', 'gold')
+      : p
+        ? btn(
+            'continue',
+            p.ready ? icon('check') + ' 等待队友' : '下一天 ' + icon('next'),
+            '查看下一天',
+            'gold',
+            p.ready ? ' disabled' : '',
+          )
+        : '';
+    return (
+      '<div class="fp-counter"><div class="fp-heading">' +
+      icon(done && v.won ? 'crown' : 'sword') +
+      heading +
+      '<div class="fp-flex"></div>' +
+      icon('time') +
+      (f?.time.toFixed(1) ?? 0) +
+      's ' +
+      icon('wall') +
+      '−' +
+      v.lost +
+      (v.repaired ? ' +' + v.repaired : '') +
+      '</div><div class="fp-recap">' +
+      stats +
+      '</div><div class="fp-foot">' +
+      (v.personal?.reward.map((r) => artButton(r, 'fp-skill')).join('') || '') +
+      '<div class="fp-flex"></div>' +
+      actions +
+      '</div></div>'
+    );
+  }
+  private render() {
+    this.tipAfter = performance.now() + 60;
+    this.hide();
+    this.top.innerHTML = this.header();
+    this.panel.style.backgroundImage = this.battle ? '' : 'url(' + sprite('scene') + ')';
+    this.panel.innerHTML = this.battle ? '' : this.view.stage === 'Prep' ? this.station() : this.report();
+    this.board.innerHTML = this.rack();
+    if (this.battle && this.frame) this.updateCounters(this.frame);
+    if (this.pick) this.light(this.pick);
+  }
 
-    if (frame.boss_hp) {
-      const [bhp, bmax, eta] = frame.boss_hp;
-      this.bossBarEl.style.display = 'flex';
-      const pct = Math.max(0, Math.min(100, (bhp / Math.max(1, bmax)) * 100));
-      this.bossBarEl.innerHTML = `
-        <span class="fp-boss-tag">首领 ${esc(this.view?.current_intel?.title || '')}</span>
-        <div class="fp-boss-track"><div class="fp-boss-fill" style="width:${pct.toFixed(1)}%"></div></div>
-        <span class="fp-boss-num">${Math.ceil(bhp)} / ${Math.ceil(bmax)} · 预计抵墙 ${eta.toFixed(0)}s</span>
-      `;
+  private piece(zone: Zone, id: number): Pick | undefined {
+    const p = this.view.personal;
+    const item =
+      zone === 'deck'
+        ? this.seat.deck.find((i) => i.id === id)
+        : (zone === 'shop' ? p?.offers : zone === 'bag' ? p?.bag : p?.tray)?.find((i) => i.id === id);
+    return item ? { zone, item } : undefined;
+  }
+  private from(el: HTMLElement) {
+    return this.piece(el.dataset.zone as Zone, Number(el.dataset.id));
+  }
+  private valid(p: Pick, target: Item) {
+    const a = p.item;
+    if (a.id === target.id) return false;
+    if ('targets' in a) return a.targets.includes(target.id);
+    if (a.code[0] === 'J') return suitable(a.code, target);
+    const ceiling = this.view.day < 2 ? 0 : this.view.day < 4 ? 1 : this.view.day < 7 ? 2 : 3;
+    return (
+      a.code === target.code &&
+      a.rank === target.rank &&
+      a.rank < ceiling &&
+      !a.enchant &&
+      !a.loot.length &&
+      !a.burn &&
+      !a.bank &&
+      !a.damage
+    );
+  }
+  private glowOff() {
+    this.shell
+      .querySelectorAll('.fp-lit,.fp-chosen')
+      .forEach((el) => el.classList.remove('fp-lit', 'fp-chosen'));
+  }
+  private light(p: Pick) {
+    this.glowOff();
+    this.shell.querySelectorAll<HTMLElement>('.fp-card,.fp-talent').forEach((el) => {
+      const t = this.from(el);
+      if (!t) return;
+      if (t.item.id === p.item.id) el.classList.add('fp-chosen');
+      else if ('slot' in t.item && this.valid(p, t.item)) el.classList.add('fp-lit');
+    });
+  }
+  private send(action: unknown) {
+    this.hide();
+    this.pick = undefined;
+    this.glowOff();
+    this.board.querySelector('.fp-cancel')?.remove();
+    this.cb.sendAction(action);
+  }
+  private buy(p: Pick, bag = false, slot?: number, target?: number) {
+    if (!('price' in p.item)) return;
+    if (p.item.price > this.seat.gold) return this.note('还差 ' + (p.item.price - this.seat.gold) + ' 金');
+    if (p.item.code[0] === 'J' && this.shop.bought >= 2) return this.note('这家店已买两件');
+    this.send({ Buy: { id: p.item.id, bag, slot, target } });
+  }
+  private enhance(p: Pick, target: Item) {
+    const apply = () =>
+      p.zone === 'shop'
+        ? this.buy(p, false, undefined, target.id)
+        : this.send({ Apply: { id: p.item.id, target: target.id } });
+    if (p.item.code.startsWith('E') && target.enchant) {
+      this.confirm('替换附魔', info({ code: target.enchant, rank: 0 }) + '<hr>' + info(p.item), apply);
+    } else if (p.item.code.startsWith('B')) {
+      this.confirm(
+        '合并升品',
+        info({ ...target, rank: target.rank + 1 }) + ('price' in p.item ? money(p.item.price) : ''),
+        apply,
+      );
+    } else apply();
+  }
+  private place(p: Pick, bag: boolean, slot?: number, target?: Item) {
+    if (target && this.valid(p, target)) return this.enhance(p, target);
+    const { item } = p,
+      id = item.id,
+      type = item.code[0];
+    if (type === 'E' || (type === 'J' && (!bag || (target && target.code[0] === 'B'))))
+      return this.note('请放到亮起的装备上');
+    const rack = bag ? this.shop.bag : this.seat.deck;
+    const size = span(item),
+      cap = bag ? 10 : this.seat.capacity;
+    if (slot === undefined) {
+      slot = Array.from({ length: cap }, (_, i) => i).find(
+        (i) =>
+          i + size <= cap && rack.every((x) => x.id === id || i + size <= x.slot || i >= x.slot + span(x)),
+      );
+    }
+    if (slot === undefined || slot + size > cap || slot < 0)
+      return this.note('需要 ' + size + ' 个相连的空格');
+    if (p.zone === 'shop') {
+      if (rack.some((x) => slot! < x.slot + span(x) && slot! + size > x.slot))
+        return this.note('请放入空格，或拖到同级装备升品');
+      return this.buy(p, bag, slot);
+    }
+    if (
+      p.zone === 'deck' &&
+      bag &&
+      !this.seat.deck.some((i) => i.id !== id && gun(i)) &&
+      !(target && gun(target))
+    )
+      return this.note('请留一把能主动开火的武器');
+    this.send({ Move: { id, bag, slot } });
+  }
+  private sell(p: Pick) {
+    const item = p.item;
+    if (!('sale' in item)) return;
+    if (p.zone === 'deck' && !this.seat.deck.some((i) => i.id !== item.id && gun(i)))
+      return this.note('请留一把能主动开火的武器');
+    this.send({ Sell: { id: item.id } });
+  }
+  private note(text: string) {
+    clearTimeout(this.timer);
+    this.toasts.textContent = text;
+    this.toasts.hidden = false;
+    this.timer = window.setTimeout(() => (this.toasts.hidden = true), 1700);
+  }
+  private close() {
+    this.pending = undefined;
+    this.modal.hidden = true;
+    this.modal.replaceChildren();
+    this.hide();
+  }
+  private confirm(title: string, body: string, yes?: () => void) {
+    this.hide();
+    this.pending = yes;
+    this.modal.innerHTML =
+      '<div role="dialog" aria-modal="true" class="fp-box"><div class="fp-heading">' +
+      title +
+      btn('close', icon('close'), '关闭') +
+      '</div><div class="fp-body">' +
+      body +
+      '</div>' +
+      (yes
+        ? '<div class="fp-foot">' +
+          btn('close', '取消', '取消') +
+          btn('confirm', '确认', '确认', 'gold') +
+          '</div>'
+        : '') +
+      '</div>';
+    this.modal.hidden = false;
+    this.modal.querySelector('button')?.focus();
+  }
+  private inspect(id: number) {
+    const p = this.view.seats.find((s) => s.seat_idx === id);
+    if (!p) return;
+    this.confirm(
+      '出战阵容',
+      '<div class="fp-roster">' +
+        overview(p, this.frame) +
+        '</div><div class="fp-badges">' +
+        p.deck.map((r) => artButton(r, 'fp-skill')).join('') +
+        '</div>',
+    );
+  }
+  private help() {
+    this.confirm(
+      '火力过载',
+      [
+        ['shop', '每天任选五站，所有玩家就绪后共同迎战。守住十二夜即获胜。'],
+        ['gun', '拖入下栏上阵。装置紧挨武器才会联动，亮线表示配合成功。'],
+        ['boltUp', '同级同名装备可合并。银、金、钻分别于第 2、4、7 天开放。'],
+        ['bag', '按 B 开箱，拖入收纳。拖到上方出售。战利品拖至亮起的装备上使用。'],
+        ['aim', '点击敌人集火，按住拖动接管炮台，准星按钮锁定手动模式。'],
+        ['burst', 'DPS 取最近 3 秒的实际伤害，旁边是本夜总伤害。战报显示本夜平均 DPS。'],
+        ['heart', '共用 100 点耐久。精英被击破并守住本夜，每人获得遗产。'],
+      ]
+        .map(([k, s]) => '<div class="fp-row">' + icon(k) + s + '</div>')
+        .join(''),
+    );
+  }
+  private hide() {
+    this.tip.hidden = true;
+    this.pinned = false;
+    this.tipAnchor = undefined;
+    if (!this.drag && !this.pick) this.glowOff();
+  }
+  // Transform pointer and overlay positions through the tavern's rotated portrait stage.
+  private map(x: number, y: number) {
+    const root = this.shell.getBoundingClientRect();
+    return document.body.dataset.stageRotated === '1'
+      ? {
+          x: ((y - root.top) / root.height) * this.shell.clientWidth,
+          y: ((root.right - x) / root.width) * this.shell.clientHeight,
+        }
+      : {
+          x: ((x - root.left) / root.width) * this.shell.clientWidth,
+          y: ((y - root.top) / root.height) * this.shell.clientHeight,
+        };
+  }
+  private bounds(el: HTMLElement) {
+    const r = el.getBoundingClientRect();
+    const u = this.map(r.left, r.top),
+      v = this.map(r.right, r.bottom);
+    return { x: Math.min(u.x, v.x), y: Math.min(u.y, v.y), w: Math.abs(v.x - u.x), h: Math.abs(v.y - u.y) };
+  }
+  private explain(p: Pick, pin: boolean) {
+    const r = p.item,
+      entry = catalog[r.code];
+    let content = info(r),
+      actions = '';
+    if (entry.target) content += '<small>' + esc(entry.target) + '</small>';
+    if ('slot' in r) {
+      if (r.enchant)
+        content +=
+          '<hr>' +
+          rune(r.enchant) +
+          esc(label({ code: r.enchant, rank: 0 })) +
+          ' ' +
+          mark(catalog[r.enchant].desc[0]);
+      if (r.damage || r.burn || r.bank)
+        content +=
+          '<hr>' +
+          (r.damage ? icon('shot') + ' +' + r.damage : '') +
+          (r.burn ? icon('fire') + ' +' + r.burn : '') +
+          (r.bank ? money(r.bank) : '');
+      if (r.loot.length)
+        content +=
+          '<hr>' + r.loot.map((l) => '<small>' + esc(label(l)) + ' · ' + mark(desc(l)) + '</small>').join('');
+      if (r.code[0] === 'B' && p.zone === 'deck') {
+        const peers = neighbors(r, this.seat.deck),
+          active = links(r, this.seat.deck);
+        if (active.some(Boolean))
+          content +=
+            '<small class="fp-good">' +
+            active.map((on, i) => (on ? icon(i ? 'next' : 'left') + esc(label(peers[i]!)) : '')).join(' ') +
+            '</small>';
+      }
+      if (this.editable) {
+        if (p.zone !== 'deck' && r.code[0] !== 'J') actions += btn('equip', '上阵', '上阵', 'gold');
+        if (p.zone !== 'bag') actions += btn('stash', icon('bag'), '存放');
+        actions += btn('sell', icon('sell') + money(r.sale), '出售');
+      }
     } else {
-      this.bossBarEl.style.display = 'none';
-    }
-
-    // Update live CD & haste bars on own deck cards
-    const myIdx = this.view?.my_seat_idx;
-    if (typeof myIdx === 'number' && Array.isArray(frame.turrets)) {
-      const myRt = frame.turrets.find((t: any) => t.seat === myIdx);
-      if (myRt && Array.isArray(myRt.b_state)) {
-        const cards = this.deckBarEl.querySelectorAll<HTMLElement>('[data-deck-idx]');
-        cards.forEach((card) => {
-          const idx = Number(card.dataset.deckIdx);
-          const st = myRt.b_state[idx];
-          if (!st) return;
-          const [cdRatio, hasteRem, counter, queued] = st;
-          const cdBar = card.querySelector<HTMLElement>('.fp-cd-fill');
-          if (cdBar) cdBar.style.width = `${Math.round(cdRatio * 100)}%`;
-          const hBar = card.querySelector<HTMLElement>('.fp-haste-fill');
-          if (hBar) hBar.style.width = `${Math.min(100, Math.round((hasteRem / 2) * 100))}%`;
-          const cntEl = card.querySelector<HTMLElement>('.fp-rt-badge');
-          if (cntEl) {
-            if (queued > 0) cntEl.textContent = `待发 ${queued > 99 ? '99+' : queued}`;
-            else if (counter > 0) cntEl.textContent = `计数 ${counter}`;
-            else cntEl.textContent = '';
-          }
-        });
+      if (isSkill(r.code)) actions = btn('learn', icon('plus') + ' 学习 ' + money(r.price), '学习', 'gold');
+      else {
+        if (r.code[0] === 'B') actions += btn('equip', icon('gun') + ' 上阵', '购买并上阵', 'gold');
+        if (r.code[0] !== 'E') actions += btn('stash', icon('bag') + ' 存放', '购买并存放');
+        if (r.targets.length)
+          content +=
+            '<small class="fp-good">' +
+            (r.code[0] === 'B' ? '拖到同级装备上合并升品' : '点选或拖到亮起的装备上') +
+            '</small>';
+        if (r.code[0] === 'E' && !r.targets.length) content += '<small>没有合适的装备</small>';
       }
+      if (r.price > this.seat.gold)
+        content += '<small class="fp-warn">还差 ' + (r.price - this.seat.gold) + ' 金</small>';
     }
+    return content + (actions && pin && this.editable ? '<div class="fp-foot">' + actions + '</div>' : '');
   }
-
-  private mySeat(): any | null {
-    const idx = this.view?.my_seat_idx;
-    if (typeof idx !== 'number') return null;
-    return this.view?.seats?.[idx] || null;
+  private show(anchor: HTMLElement, pin = false) {
+    if (!this.view || this.drag?.clone || (this.pinned && !pin)) return;
+    const a = anchor.dataset;
+    let text = '';
+    if (a.zone) {
+      const p = this.from(anchor);
+      if (!p) return;
+      if (this.editable && !this.pick) this.light(p);
+      text = this.explain(p, pin);
+    } else if (a.ref) text = info({ code: a.ref, rank: Number(a.q) });
+    else if (a.seat) {
+      const s = this.view.seats.find((x) => x.seat_idx === Number(a.seat));
+      if (s) text = overview(s, this.frame);
+    } else if (a.enemy) {
+      const kind = Number(a.enemy);
+      const [name, , , speed, harm, action, tip] = MONSTERS[kind];
+      const heal = (kind === 7 ? 450 : 25) * this.view.seats.length;
+      text =
+        '<strong>' +
+        name +
+        '<small>' +
+        icon('haste') +
+        speed +
+        ' ' +
+        icon('wall') +
+        ' −' +
+        harm +
+        '</small></strong>' +
+        mark(action.replace('{heal}', String(heal))) +
+        '<hr>' +
+        esc(tip);
+    } else if (a.act === 'visit') {
+      const route = this.shop.routes[Number(a.index)];
+      text = route.preview.length
+        ? route.preview.map(info).join('<hr>')
+        : '<strong>' + esc(route.name) + '</strong>' + featureLabel(route.name);
+    } else if (a.hint) text = esc(a.hint);
+    if (!text) return;
+    this.tip.className = 'fp-tip' + (pin ? ' pinned' : '') + (a.seat ? ' wide' : '');
+    this.tip.innerHTML = text;
+    this.tip.hidden = false;
+    this.pinned = pin;
+    const b = this.bounds(anchor),
+      tw = this.tip.offsetWidth,
+      th = this.tip.offsetHeight;
+    const x = b.x + b.w + tw + 14 <= this.shell.clientWidth ? b.x + b.w + 10 : b.x - tw - 10;
+    this.tip.style.left = Math.max(6, Math.min(this.shell.clientWidth - tw - 6, x)) + 'px';
+    this.tip.style.top =
+      Math.max(6, Math.min(this.shell.clientHeight - th - 6, b.y + b.h / 2 - th / 2)) + 'px';
   }
-
-  private onKeyDown = (e: KeyboardEvent) => {
-    if (!this.view) return;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && this.view.stage === 'Prep') {
-      e.preventDefault();
-      this.cb.sendAction('Undo');
-    } else if (e.key === 'Escape') {
-      if (this.selectedBuildingId !== null) {
-        this.selectedBuildingId = null;
-        this.renderPanels();
-      } else if (this.drawerOpen && this.view.stage === 'Battle') {
-        this.drawerOpen = false;
-        this.renderPanels();
-      }
-    }
+  private anchor = (e: Event) => (e.target as Element)?.closest<HTMLElement>('button,[data-hint]');
+  private over = (e: PointerEvent) => {
+    if (
+      e.pointerType === 'touch' ||
+      performance.now() < this.tipAfter ||
+      this.tip.contains(e.target as Element)
+    )
+      return;
+    const a = this.anchor(e);
+    if (a && !a.contains(e.relatedTarget as Node)) this.show(a);
   };
-
-  private onClick = (e: MouseEvent) => {
-    const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-fp]');
-    if (!btn) return;
-    const act = btn.dataset.fp!;
-    const v1 = btn.dataset.v1 || '';
-    const v2 = btn.dataset.v2 || '';
-
+  private out = (e: PointerEvent) => {
+    const a = this.anchor(e);
+    if (a && !a.contains(e.relatedTarget as Node) && !this.pinned) this.hide();
+  };
+  private focus = (e: FocusEvent) => {
+    const a = this.anchor(e);
+    if (a?.matches(':focus-visible') && !this.tip.contains(a) && !this.drag) this.show(a);
+  };
+  private clearPick() {
+    this.pick = undefined;
+    this.hide();
+    this.glowOff();
+    this.board.querySelector('.fp-cancel')?.remove();
+  }
+  private click = (e: MouseEvent) => {
+    e.stopPropagation();
+    if (!this.view || performance.now() < this.suppress) return;
+    const el = this.anchor(e);
+    if (!el) {
+      if (e.target === this.modal) return this.close();
+      const spot = (e.target as Element).closest<HTMLElement>('[data-spot]');
+      if (
+        this.editable &&
+        spot &&
+        this.pick &&
+        !spot.classList.contains('locked') &&
+        !isSkill(this.pick.item.code)
+      )
+        return this.place(
+          this.pick,
+          spot.closest<HTMLElement>('[data-rack]')?.dataset.rack === 'bag',
+          Number(spot.dataset.spot),
+        );
+      if (!this.tip.contains(e.target as Node)) this.clearPick();
+      return;
+    }
+    const { act, index, seat, zone } = el.dataset,
+      p = this.pick;
+    if (seat) return this.inspect(+seat);
+    if (zone) {
+      const target = this.from(el);
+      if (!target) return;
+      if (this.editable) {
+        if (p && 'slot' in target.item && this.valid(p, target.item)) return this.enhance(p, target.item);
+        if (p && p.item.id === target.item.id && this.pinned) return this.clearPick();
+        this.clearPick();
+        this.pick = target;
+        this.light(target);
+        this.board
+          .querySelector('.fp-actions .fp-flex')
+          ?.insertAdjacentHTML(
+            'afterend',
+            btn('cancel', picture(target.item) + icon('close'), '取消选择', 'fp-cancel'),
+          );
+      }
+      return this.show(el, true);
+    }
+    if (!act) {
+      if (this.pinned && this.tipAnchor === el) this.hide();
+      else {
+        this.tipAnchor = el;
+        this.show(el, true);
+      }
+      return;
+    }
+    this.hide();
     switch (act) {
-      case 'pick-starter':
-        this.cb.sendAction({ PickStarter: { kind: v1 } });
+      case 'test':
+        this.send({ Practice: { active: true } });
         break;
-      case 'pick-elite-mat':
-        this.cb.sendAction({ PickEliteMat: { mat: v1 } });
+      case 'end':
+        this.send({ Practice: { active: false } });
         break;
-      case 'shop-pref':
-        this.cb.sendAction({ SetShopPref: { pref: v1 } });
+      case 'aim':
+        this.manual = !this.manual;
+        this.renderer.setManual(this.manual);
+        this.top.innerHTML = this.header();
+        if (this.frame) this.updateCounters(this.frame);
         break;
-      case 'buy-offer':
-        this.cb.sendAction({ BuyOffer: { idx: Number(v1) } });
+      case 'help':
+        this.help();
         break;
-      case 'lock-offer':
-        this.cb.sendAction({ ToggleLockOffer: { idx: Number(v1) } });
+      case 'close':
+        this.close();
         break;
-      case 'reroll-offer':
-        this.cb.sendAction({ RerollOffer: { idx: Number(v1) } });
-        break;
-      case 'buy-slot':
-        this.cb.sendAction('BuyDeckSlot');
-        break;
-      case 'select-building': {
-        const id = Number(v1);
-        this.selectedBuildingId = this.selectedBuildingId === id ? null : id;
-        this.renderPanels();
+      case 'confirm': {
+        const yes = this.pending;
+        this.close();
+        yes?.();
         break;
       }
-      case 'move-building': {
-        const id = Number(v1);
-        const slotPos = Math.max(0, Number(v2));
-        this.cb.sendAction({ MoveBuilding: { building_id: id, slot_pos: slotPos } });
+      case 'cancel':
+        this.clearPick();
         break;
-      }
-      case 'deploy-building':
-        this.cb.sendAction({ DeployBuilding: { building_id: Number(v1), slot_pos: null } });
+      case 'visit':
+        this.send({ Visit: { index: Number(index) } });
         break;
-      case 'store-building':
-        this.cb.sendAction({ StoreBuilding: { building_id: Number(v1) } });
-        this.selectedBuildingId = null;
+      case 'next':
+        this.send('Next');
         break;
-      case 'sell-building':
-        this.cb.sendAction({ SellBuilding: { building_id: Number(v1) } });
-        this.selectedBuildingId = null;
+      case 'roll':
+        this.send('Reroll');
         break;
-      case 'craft-module':
-        this.cb.sendAction({
-          CraftModule: {
-            kind: v1,
-            target_building_id: this.selectedBuildingId,
-            side: null,
-          },
-        });
+      case 'equip':
+      case 'stash':
+        if (p) this.place(p, act === 'stash');
         break;
-      case 'craft-building':
-        this.cb.sendAction({ CraftBuilding: { kind: v1 } });
+      case 'learn':
+        if (p) this.buy(p);
         break;
-      case 'craft-enchant':
-        if (this.selectedBuildingId !== null) {
-          this.cb.sendAction({ CraftEnchant: { enchant: v1, target_building_id: this.selectedBuildingId } });
-        }
+      case 'sell':
+        if (p) this.sell(p);
         break;
-      case 'dismantle-mat':
-        this.cb.sendAction({ DismantleMat: { mat: v1 } });
+      case 'chest':
+        this.bag = !this.bag;
+        this.intel = false;
+        this.render();
         break;
-      case 'equip-module':
-        if (this.selectedBuildingId !== null) {
-          this.cb.sendAction({ EquipModule: { module_id: Number(v1), building_id: this.selectedBuildingId, side: null } });
-        }
-        break;
-      case 'unequip-module':
-        this.cb.sendAction({ UnequipModule: { building_id: Number(v1) } });
-        break;
-      case 'set-mod-side':
-        this.cb.sendAction({ SetModuleSide: { building_id: Number(v1), side: v2 } });
-        break;
-      case 'dismantle-module':
-        this.cb.sendAction({ DismantleModule: { module_id: Number(v1) } });
-        break;
-      case 'undo':
-        this.cb.sendAction('Undo');
+      case 'intel':
+        this.intel = !this.intel;
+        this.bag = false;
+        this.clearPick();
+        this.render();
         break;
       case 'ready':
-        this.cb.sendAction({ SetReady: { ready: v1 === '1' } });
+        if (this.shop.tray.length) return this.note('先使用或出售托盘里的战利品');
+        this.send({ Ready: { ready: !this.seat.ready } });
         break;
-      case 'extend-prep':
-        this.cb.sendAction('ExtendPrep');
+      case 'continue':
+        this.send('Continue');
         break;
-      case 'pause':
-        this.cb.sendAction('TogglePause');
+      case 'leave':
+        if (!this.player) this.cb.onReturnToHall();
+        else
+          this.confirm('返回酒馆', '结束本桌所有人的对局？本局进度会丢失。', () => this.cb.onReturnToHall());
         break;
-      case 'abandon':
-        this.cb.sendAction('VoteAbandon');
-        break;
-      case 'continue-report':
-        this.cb.sendAction('ContinueReport');
-        break;
-      case 'toggle-drawer':
-        this.drawerOpen = !this.drawerOpen;
-        this.renderPanels();
-        break;
-      case 'tab':
-        this.drawerTab = v1 as DrawerTab;
-        this.drawerOpen = true;
-        this.renderPanels();
-        break;
-      case 'toggle-route':
-        if (this.renderer) this.renderer.showRoutes = !this.renderer.showRoutes;
-        this.renderPanels();
-        break;
-      case 'toggle-grid':
-        if (this.renderer) this.renderer.showGrid = !this.renderer.showGrid;
-        this.renderPanels();
-        break;
-      case 'toggle-aim':
-        if (this.renderer) this.renderer.showAimLines = !this.renderer.showAimLines;
-        this.renderPanels();
-        break;
-      case 'cycle-gfx':
-        if (this.renderer) {
-          const order: GraphicsMode[] = ['standard', 'lite', 'comfort'];
-          const next = order[(order.indexOf(this.renderer.graphicsMode) + 1) % order.length];
-          this.renderer.graphicsMode = next;
-        }
-        this.renderPanels();
-        break;
-      case 'copy-seed':
-        if (this.view?.seed) navigator.clipboard?.writeText(String(this.view.seed));
-        break;
-      case 'return-hall':
+      case 'exit':
         this.cb.onReturnToHall();
         break;
     }
   };
-
-  private renderPanels() {
-    if (!this.view) return;
-    this.renderTopBar();
-    this.renderOverlay();
-    this.renderDeckBar();
-  }
-
-  private renderTopBar() {
-    const v = this.view;
-    const intel = v.current_intel;
-    const wallPct = Math.max(0, Math.min(100, (v.wall_hp / Math.max(1, v.wall_max_hp)) * 100));
-    const gfxLabel = this.renderer?.graphicsMode === 'lite' ? '精简弹幕' : this.renderer?.graphicsMode === 'comfort' ? '舒适无震' : '标准特效';
-    const actRoman = ['I', 'II', 'III'][Math.min(2, (v.act || 1) - 1)];
-    const kindLabel = intel?.kind === 'Boss' ? '首领' : intel?.kind === 'Elite' ? '精英' : '普通';
-
-    const timerHtml = v.lock_countdown
-      ? `<span class="fp-pill fp-pill-warn">锁定开战 ${Math.ceil(v.lock_countdown)}s</span>`
-      : v.stage === 'Prep' || v.stage === 'StarterPick' || v.stage === 'Intermission'
-        ? `<span class="fp-pill fp-pill-gold">${v.stage === 'StarterPick' ? '起手' : v.stage === 'Intermission' ? '幕间' : '整备'} ${Math.ceil(v.phase_secs_left)}s</span>`
-        : `<span class="fp-pill fp-pill-live" data-fp-wave>波次 ${this.lastFrame?.waves_spawned ?? 0}/${intel?.wave_count ?? 1}</span>`;
-
-    this.topBarEl.innerHTML = `
-      <div class="fp-top-left">
-        <span class="fp-brand">⚔ 火力过载</span>
-        <span class="fp-pill">第 ${v.battle_num}/18 战 · 幕${actRoman}</span>
-        <span class="fp-pill fp-pill-sub">${esc(intel?.card_code || '')} ${esc(intel?.title || '')} (${kindLabel})</span>
-        ${timerHtml}
-      </div>
-      <div class="fp-wall-box">
-        <span class="fp-wall-lbl">城墙</span>
-        <div class="fp-wall-track"><div class="fp-wall-fill" data-fp-wall-fill style="width:${wallPct}%"></div></div>
-        <span class="fp-wall-num" data-fp-wall>${v.wall_hp}/${v.wall_max_hp}</span>
-      </div>
-      <div class="fp-top-right">
-        <button class="fp-btn sm ${this.renderer?.showRoutes ? 'on' : ''}" data-fp="toggle-route">路线</button>
-        <button class="fp-btn sm ${this.renderer?.showAimLines ? 'on' : ''}" data-fp="toggle-aim">准星线</button>
-        <button class="fp-btn sm ${this.renderer?.showGrid ? 'on' : ''}" data-fp="toggle-grid">格网</button>
-        <button class="fp-btn sm" data-fp="cycle-gfx">${gfxLabel}</button>
-        ${(v.stage === 'Prep' || v.stage === 'Intermission') ? `<button class="fp-btn sm ${this.drawerOpen ? 'on' : ''}" data-fp="toggle-drawer">${this.drawerOpen ? '收起整备面板' : '打开商店/加工'}</button>` : ''}
-        ${(v.stage === 'Prep' || v.stage === 'Battle') ? `<button class="fp-btn sm ${v.paused ? 'warn' : ''}" data-fp="pause">${v.paused ? `恢复 (${Math.ceil(v.pause_secs_left)}s)` : '暂停'}</button>` : ''}
-        ${v.stage === 'Battle' ? `<button class="fp-btn sm danger" data-fp="abandon">${v.abandon_vote_secs ? `弃局 ${v.abandon_yes_count}/${v.abandon_needed}` : '弃局'}</button>` : ''}
-        <button class="fp-btn sm danger" data-fp="return-hall">回大厅</button>
-      </div>
-    `;
-  }
-
-  private renderOverlay() {
-    const v = this.view;
-    const me = this.mySeat();
-
-    // 1. StarterPick modal
-    if (v.stage === 'StarterPick') {
-      const starters = ['MachineGun', 'Repeater', 'HeavyCannon'];
-      const picked = me?.starter_picked;
-      this.overlayEl.innerHTML = `
-        <div class="fp-modal-backdrop">
-          <div class="fp-modal fp-starter-modal">
-            <div class="fp-modal-title">起手装备领取 · 免费选择一把初始武器</div>
-            <div class="fp-modal-sub">${esc(v.act_boss_brief)}</div>
-            <div class="fp-starter-grid">
-              ${starters.map((k) => {
-                const m = BUILDING_BY_KIND[k];
-                return `
-                  <div class="fp-starter-card">
-                    <div class="fp-sc-head" style="color:${m.color}">${String(m.code).padStart(2, '0')} ${m.name}</div>
-                    <div class="fp-sc-meta">${m.slots} 格 · 冷却 ${m.baseCd}s</div>
-                    <div class="fp-sc-desc">${m.shortDesc}</div>
-                    <button class="fp-btn primary" data-fp="pick-starter" data-v1="${k}" ${picked ? 'disabled' : ''}>${picked ? '等待队友...' : '领取开局'}</button>
-                  </div>
-                `;
-              }).join('')}
-            </div>
-            <div class="fp-starter-team">
-              ${(v.seats || []).map((s: any) => `<span class="fp-pill ${s.starter_picked ? 'fp-pill-live' : ''}">${SEAT_LABELS[s.seat_idx]}·${esc(s.name)} ${s.starter_picked ? '✓已领' : '选择中'}</span>`).join('')}
-            </div>
-          </div>
-        </div>
-      `;
+  private key = (e: KeyboardEvent) => {
+    if (
+      !this.view ||
+      (this.drag && e.key !== 'Escape') ||
+      e.repeat ||
+      e.altKey ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.target instanceof HTMLInputElement
+    )
       return;
+    if (e.key === 'Escape') {
+      if (this.practice) this.send({ Practice: { active: false } });
+      else if (this.drag) this.cancel();
+      else if (!this.modal.hidden) this.close();
+      else if (this.pinned || this.pick) this.clearPick();
+      else if (this.bag || this.intel) {
+        this.bag = this.intel = false;
+        this.render();
+      } else return;
+    } else if (e.code === 'KeyB' && this.view.stage === 'Prep' && this.modal.hidden && this.player) {
+      this.bag = !this.bag;
+      this.intel = false;
+      this.render();
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  private down = (e: PointerEvent) => {
+    if (!this.editable || this.drag || e.button !== 0 || !e.isPrimary || !this.modal.hidden) return;
+    const el = this.anchor(e);
+    if (!el?.dataset.zone) return;
+    const p = this.from(el);
+    if (!p || isSkill(p.item.code)) return;
+    const origin = this.map(e.clientX, e.clientY),
+      bounds = this.bounds(el);
+    this.drag = { ...p, pointer: e.pointerId, origin, anchor: el, ratio: (origin.x - bounds.x) / bounds.w };
+  };
+  private clearDrop() {
+    this.shell.querySelectorAll('.fp-drop').forEach((el) => el.classList.remove('fp-drop'));
+  }
+  private target(e: PointerEvent, d: Drag) {
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const rack = el?.closest<HTMLElement>('[data-rack]');
+    if (rack) {
+      const bag = rack.dataset.rack === 'bag';
+      const r = this.bounds(rack),
+        x = this.map(e.clientX, e.clientY).x;
+      const i = el?.closest<HTMLElement>('[data-zone]');
+      const t = i ? this.from(i)?.item : undefined;
+      const target = t && 'slot' in t && t.id !== d.item.id ? t : undefined;
+      const slot =
+        target && span(target) === span(d.item)
+          ? target.slot
+          : Math.min(
+              10 - span(d.item),
+              Math.max(0, Math.round(((x - r.x) / r.w) * 10 - d.ratio * span(d.item))),
+            );
+      const targets =
+        target && this.valid(d, target) && i
+          ? [i]
+          : Array.from(rack.querySelectorAll<HTMLElement>('[data-spot]')).slice(slot, slot + span(d.item));
+      return { targets, drop: () => this.place(d, bag, slot, target) };
     }
-
-    // 2. BattleReport / Victory / Defeat / Abandoned modal
-    if (v.stage === 'BattleReport' || v.stage === 'Victory' || v.stage === 'Defeat' || v.stage === 'Abandoned') {
-      const rep = v.last_report;
-      const isEnd = v.stage !== 'BattleReport';
-      const title = v.stage === 'Victory' ? '🏆 全员凯旋 · 守卫成功！'
-        : v.stage === 'Defeat' ? '💥 城墙陷落 · 防线失守'
-        : v.stage === 'Abandoned' ? '🏳 全队提前结束本局'
-        : `✅ 第 ${rep?.battle_num ?? v.battle_num} 战守卫成功`;
-      const dropMod = rep?.dropped_module ? MODULE_BY_KIND[rep.dropped_module] : null;
-      this.overlayEl.innerHTML = `
-        <div class="fp-modal-backdrop">
-          <div class="fp-modal fp-report-modal">
-            <div class="fp-modal-title">${title}</div>
-            <div class="fp-report-kpis">
-              <div class="fp-kpi"><span>到达战次</span><b>${v.battle_num}/18</b></div>
-              <div class="fp-kpi"><span>剩余城墙</span><b>${v.wall_hp}/100</b></div>
-              <div class="fp-kpi"><span>本战漏怪</span><b>${rep?.leaks_total ?? 0}</b></div>
-              <div class="fp-kpi"><span>用时</span><b>${(rep?.duration_secs ?? 0).toFixed(1)}s</b></div>
-            </div>
-            ${dropMod ? `<div class="fp-drop-banner">🎁 携带者掉落成品模块：<b>${dropMod.name}</b>（已自动存入个人背包）— ${dropMod.shortDesc}</div>` : ''}
-            ${(rep?.notes?.length) ? `<div class="fp-notes">${rep.notes.map((n: string) => `<div>• ${esc(n)}</div>`).join('')}</div>` : ''}
-            <div class="fp-team-stats">
-              ${(v.seats || []).map((s: any) => `
-                <div class="fp-tstat-row" style="border-left:3px solid ${SEAT_COLORS[s.seat_idx]}">
-                  <b>${SEAT_LABELS[s.seat_idx]}·${esc(s.name)}</b>
-                  <span>实伤 ${s.damage_dealt}</span>
-                  <span>破盾 ${s.shield_damage}</span>
-                  <span>控制 ${s.control_secs.toFixed(1)}s</span>
-                  <span>铺设 ${s.reactions_provided} / 触发 ${s.reactions_triggered}</span>
-                </div>
-              `).join('')}
-            </div>
-            ${isEnd && v.key_moments?.length ? `
-              <div class="fp-moments">
-                <div class="fp-sub-h">本局关键时刻</div>
-                ${v.key_moments.map((km: any) => `<div class="fp-moment-row"><b>${esc(km.title)}</b>：${esc(km.detail)}</div>`).join('')}
-              </div>
-            ` : ''}
-            <div class="fp-modal-actions">
-              ${isEnd
-                ? `<button class="fp-btn" data-fp="copy-seed">复制种子 ${v.seed}</button><button class="fp-btn primary" data-fp="return-hall">返回酒馆大厅</button>`
-                : `<button class="fp-btn primary" data-fp="continue-report">进入下一阶段</button>`}
-            </div>
-          </div>
-        </div>
-      `;
-      return;
-    }
-
-    // 3. Battle pause banner or compact manual-aim hint
-    if (v.stage === 'Battle') {
-      if (v.paused) {
-        this.overlayEl.innerHTML = `
-          <div class="fp-modal-backdrop">
-            <div class="fp-modal" style="max-width:360px;text-align:center">
-              <div class="fp-modal-title">⏸ 全队已暂停</div>
-              <div class="fp-modal-sub">剩余暂停时间 ${Math.ceil(v.pause_secs_left)} 秒</div>
-              <button class="fp-btn primary" data-fp="pause">立即恢复战斗</button>
-            </div>
-          </div>
-        `;
-      } else {
-        this.overlayEl.innerHTML = `<div class="fp-battle-tip">按住战场左键接管本人炮台瞄准 · 松开立即恢复自动瞄准</div>`;
+    const chest = el?.closest<HTMLElement>('[data-act="chest"]');
+    if (chest && d.zone !== 'bag') return { targets: [chest], drop: () => this.place(d, true) };
+    if (d.zone !== 'shop' && el && ((this.panel.contains(el) && !this.bag) || el.closest('[data-sell]')))
+      return { targets: [this.panel], drop: () => this.sell(d) };
+  }
+  private move = (e: PointerEvent) => {
+    const d = this.drag;
+    if (!d || d.pointer !== e.pointerId) return;
+    const pt = this.map(e.clientX, e.clientY);
+    if (!d.clone) {
+      if (Math.hypot(pt.x - d.origin.x, pt.y - d.origin.y) < 7) return;
+      this.clearPick();
+      d.clone = d.anchor.cloneNode(true) as HTMLElement;
+      d.clone.removeAttribute('data-zone');
+      d.clone.style.width = this.bounds(d.anchor).w + 'px';
+      d.clone.style.height = this.bounds(d.anchor).h + 'px';
+      this.ghost.replaceChildren(d.clone);
+      this.light(d);
+      this.shell.classList.add('dragging');
+      if (d.zone !== 'shop') {
+        this.panel.classList.add('selling');
+        this.panel.dataset.amount = '出售  +' + ('sale' in d.item ? d.item.sale : 0);
       }
+    }
+    this.ghost.style.transform =
+      'translate(' +
+      Math.round(pt.x - d.ratio * d.clone.offsetWidth) +
+      'px,' +
+      Math.round(pt.y - d.clone.offsetHeight * 0.5) +
+      'px)';
+    this.clearDrop();
+    this.target(e, d)?.targets.forEach((el) => el.classList.add('fp-drop'));
+  };
+  private up = (e: PointerEvent) => {
+    const d = this.drag;
+    if (!d || d.pointer !== e.pointerId) return;
+    this.drag = undefined;
+    if (!d.clone) {
+      this.flush();
       return;
     }
-
-    // 4. Prep / Intermission floating drawer (collapsible so player can inspect routes on canvas!)
-    if (!this.drawerOpen) {
-      this.overlayEl.innerHTML = '';
-      return;
-    }
-
-    const bodyHtml = this.drawerTab === 'shop' ? this.renderShopTab(me)
-      : this.drawerTab === 'craft' ? this.renderCraftTab(me)
-      : this.drawerTab === 'intel' ? this.renderIntelTab()
-      : this.renderTeamTab();
-
-    this.overlayEl.innerHTML = `
-      <div class="fp-drawer">
-        <div class="fp-drawer-tabs">
-          <button class="fp-dtab ${this.drawerTab === 'shop' ? 'active' : ''}" data-fp="tab" data-v1="shop">🛒 现货商店</button>
-          <button class="fp-dtab ${this.drawerTab === 'craft' ? 'active' : ''}" data-fp="tab" data-v1="craft">🔧 加工台 (20模块/附魔/特殊塔)</button>
-          <button class="fp-dtab ${this.drawerTab === 'intel' ? 'active' : ''}" data-fp="tab" data-v1="intel">📋 本战敌情</button>
-          <button class="fp-dtab ${this.drawerTab === 'team' ? 'active' : ''}" data-fp="tab" data-v1="team">👥 队友阵容</button>
-          <div class="fp-drawer-spacer"></div>
-          ${me?.can_undo ? `<button class="fp-btn sm" data-fp="undo">↩ 撤销 (Ctrl+Z)</button>` : ''}
-          ${v.stage === 'Prep' && !me?.extend_used_this_act ? `<button class="fp-btn sm" data-fp="extend-prep">+15s延期</button>` : ''}
-          <button class="fp-btn sm" data-fp="toggle-drawer">隐藏面板看路线</button>
-        </div>
-        ${me?.pending_elite_mat_pick ? `
-          <div class="fp-elite-pick">
-            <span>🌟 精英战奖励：任选 1 份专材 →</span>
-            ${(['Oil', 'Flame', 'Water', 'Volt'] as const).map((m) => `<button class="fp-btn sm primary" data-fp="pick-elite-mat" data-v1="${m}">${SPECIAL_MAT_META[m].name}</button>`).join('')}
-          </div>
-        ` : ''}
-        <div class="fp-drawer-body">${bodyHtml}</div>
-      </div>
-    `;
+    this.suppress = performance.now() + 105;
+    const where = this.target(e, d);
+    this.cancel();
+    where?.drop();
+  };
+  private flush() {
+    if (this.deferred) this.syncView(this.deferred);
   }
-
-  private renderShopTab(me: any): string {
-    if (!me) return '<div class="fp-empty">观战模式中</div>';
-    if (this.view.stage === 'Intermission') {
-      return `<div class="fp-empty">幕间休整：城墙已修复 +15（当前 ${this.view.wall_hp}/100）。可以整理布局、加工合成或查看敌情，点击右下角「准备就绪」进入下一幕整备。</div>`;
-    }
-    const pref = me.shop_pref || 'Weapon';
-    const offers: any[] = me.shop || [];
-    const nextSlot = me.next_slot_cost;
-
-    return `
-      <div class="fp-shop-toolbar">
-        <div class="fp-pref-group">
-          <span>下轮进货偏好：</span>
-          <button class="fp-btn sm ${pref === 'Weapon' ? 'on' : ''}" data-fp="shop-pref" data-v1="Weapon">武器优先</button>
-          <button class="fp-btn sm ${pref === 'Device' ? 'on' : ''}" data-fp="shop-pref" data-v1="Device">装置优先</button>
-        </div>
-        <div class="fp-slot-buy">
-          <span>卡组容量 ${me.deck_used}/${me.deck_capacity} 格（上限 12）</span>
-          ${nextSlot ? `<button class="fp-btn sm gold" data-fp="buy-slot" ${me.gold < nextSlot ? 'disabled' : ''}>扩建 +1 格（${nextSlot} 金）</button>` : `<span class="fp-muted">本幕扩格已满</span>`}
-        </div>
-      </div>
-      <div class="fp-shop-grid">
-        ${offers.map((o: any, idx: number) => {
-          const m = BUILDING_BY_KIND[o.kind];
-          if (!m) return '';
-          const canAfford = (me.gold ?? 0) >= m.gold;
-          return `
-            <div class="fp-offer-card ${o.bought ? 'bought' : ''} ${o.locked ? 'locked' : ''}">
-              <div class="fp-oc-top">
-                <span class="fp-oc-code" style="color:${m.color}">${String(m.code).padStart(2, '0')} ${m.name}</span>
-                <span class="fp-oc-cost">${m.slots}格 · ${m.gold}金</span>
-              </div>
-              <div class="fp-oc-desc">${m.shortDesc}</div>
-              <div class="fp-oc-actions">
-                <button class="fp-btn sm primary" data-fp="buy-offer" data-v1="${idx}" ${o.bought || !canAfford ? 'disabled' : ''}>${o.bought ? '已购' : '购买'}</button>
-                <button class="fp-btn sm ${o.locked ? 'on' : ''}" data-fp="lock-offer" data-v1="${idx}" ${o.bought ? 'disabled' : ''}>${o.locked ? '已锁' : '锁'}</button>
-                <button class="fp-btn sm" data-fp="reroll-offer" data-v1="${idx}" ${o.bought || o.locked || me.rerolled_this_round || me.gold < 1 ? 'disabled' : ''}>换(1金)</button>
-              </div>
-            </div>
-          `;
-        }).join('')}
-      </div>
-    `;
-  }
-
-  private renderCraftTab(me: any): string {
-    if (!me) return '<div class="fp-empty">观战模式中</div>';
-    const mats = me.materials || { parts: 0, oil: 0, flame: 0, water: 0, volt: 0 };
-    const selB = this.findSelectedBuilding(me);
-    const selMeta = selB ? BUILDING_BY_KIND[selB.kind] : null;
-
-    const filteredMods = selMeta
-      ? MODULES.filter((m) => m.fitsCodes.includes(selMeta.code))
-      : MODULES;
-
-    return `
-      <div class="fp-craft-top">
-        <div class="fp-mat-strip">
-          <span class="fp-mat-chip">⚙ 零件 <b>${mats.parts}</b></span>
-          ${(['Oil', 'Flame', 'Water', 'Volt'] as const).map((k) => {
-            const cnt = mats[k.toLowerCase()] || 0;
-            const info = SPECIAL_MAT_META[k];
-            return `
-              <span class="fp-mat-chip" style="border-color:${info.color}">
-                <span style="color:${info.color}">${info.name}</span> <b>${cnt}</b>
-                ${cnt > 0 ? `<button class="fp-mini-x" title="拆成 1 零件" data-fp="dismantle-mat" data-v1="${k}">拆</button>` : ''}
-              </span>
-            `;
-          }).join('')}
-          <span class="fp-muted">（缺 1 专材自动用 3 零件替代）</span>
-        </div>
-        <div class="fp-special-craft">
-          <button class="fp-btn sm" data-fp="craft-building" data-v1="ArcCoil">合成 14 电弧线圈 (电核×2+零件×2)</button>
-          <button class="fp-btn sm" data-fp="craft-building" data-v1="TarSprayer">合成 15 沥青喷射器 (油脂×2+零件×2)</button>
-          ${selMeta?.canEnchant ? `
-            <button class="fp-btn sm warn" data-fp="craft-enchant" data-v1="Fire">🔥 给「${selMeta.name}」火附魔 (炽芯1+零件1)</button>
-            <button class="fp-btn sm on" data-fp="craft-enchant" data-v1="Lightning">⚡ 给「${selMeta.name}」雷附魔 (电核1+零件1)</button>
-          ` : `<span class="fp-muted">点下方 01~04 武器可附魔火/雷，点任意建筑可筛选适配模块</span>`}
-        </div>
-      </div>
-      <div class="fp-mod-grid">
-        ${filteredMods.map((m) => {
-          const spLabel = m.special ? ` + ${SPECIAL_MAT_META[m.special].name}×${m.specialQty}` : '';
-          return `
-            <div class="fp-mod-card">
-              <div class="fp-mc-head"><b>M${String(m.code).padStart(2, '0')} ${m.name}</b><span>${m.parts}零件${spLabel}</span></div>
-              <div class="fp-mc-desc">${m.shortDesc}</div>
-              <button class="fp-btn sm primary" data-fp="craft-module" data-v1="${m.kind}">${selMeta ? `制作并装到${selMeta.name}` : '制作入背包'}</button>
-            </div>
-          `;
-        }).join('')}
-      </div>
-    `;
-  }
-
-  private renderIntelTab(): string {
-    const intel = this.view.current_intel;
-    if (!intel) return '';
-    const carrier = intel.carrier_group ? CARRIER_NAMES[intel.carrier_group] : null;
-    return `
-      <div class="fp-intel-grid">
-        <div class="fp-intel-card">
-          <div class="fp-ic-title">本战编制：${esc(intel.card_code)} ${esc(intel.title)} · ${ROUTE_NAMES[intel.route] || intel.route}${intel.mirrored ? ' (镜像)' : ''}</div>
-          <div class="fp-ic-tip">${esc(intel.tip)}</div>
-          <div class="fp-enemy-chips">
-            ${(intel.enemy_summary || []).map(([ek, cnt]: [string, number]) => {
-              const em = ENEMY_META[ek] || { name: ek, color: '#ccc' };
-              return `<span class="fp-echip" style="border-color:${em.color}">${em.name} ×${cnt}</span>`;
-            }).join('')}
-          </div>
-          ${intel.affixes?.length ? `
-            <div class="fp-affix-list">
-              ${intel.affixes.map((a: string) => {
-                const am = AFFIX_NAMES[a] || { label: a, desc: '' };
-                return `<span class="fp-affix-tag">★ ${am.label}：${am.desc}</span>`;
-              }).join('')}
-            </div>
-          ` : '<div class="fp-muted">本战无金边词条</div>'}
-        </div>
-        <div class="fp-intel-card">
-          <div class="fp-ic-title">本战奖励与携带者掉落</div>
-          <div>通关每人得：<b>${intel.reward_gold} 金币</b> · <b>${intel.reward_parts} 零件</b>${intel.reward_special_mat ? ` · <b>${SPECIAL_MAT_META[intel.reward_special_mat]?.name}×1</b>` : ''}${intel.elite_mat_choice ? ' · <b>自选专材×1</b>' : ''}</div>
-          ${carrier ? `<div class="fp-carrier-box">🎁 携带者：<b>${carrier[0]} / ${carrier[1]}</b> → 过关每人随机得 <b>${carrier[2]}</b> 或 <b>${carrier[3]}</b></div>` : '<div class="fp-muted">本战无模块携带者</div>'}
-          ${this.view.next_intel_brief ? `<div class="fp-next-brief">${esc(this.view.next_intel_brief)}</div>` : ''}
-          <div class="fp-boss-brief">☠ ${esc(this.view.act_boss_brief)}</div>
-        </div>
-      </div>
-    `;
-  }
-
-  private renderTeamTab(): string {
-    const seats: any[] = this.view.seats || [];
-    return `
-      <div class="fp-team-grid">
-        ${seats.map((s) => `
-          <div class="fp-team-card ${this.inspectSeatIdx === s.seat_idx ? 'focused' : ''}" style="border-top:3px solid ${SEAT_COLORS[s.seat_idx]}">
-            <div class="fp-tc-head">
-              <b>${SEAT_LABELS[s.seat_idx]}·${esc(s.name)} ${s.is_bot ? '(AI)' : ''}</b>
-              <span>${s.deck_used}/${s.deck_capacity}格 · ${s.ready ? '✓就绪' : '整备中'}</span>
-            </div>
-            <div class="fp-tc-elems">元素：${s.provided_elements?.length ? s.provided_elements.join(' / ') : '无'}</div>
-            <div class="fp-tc-deck">
-              ${(s.deck || []).map((b: any) => {
-                const m = BUILDING_BY_KIND[b.kind];
-                const mm = b.module ? MODULE_BY_KIND[b.module.kind] : null;
-                return `<span class="fp-mini-b" style="border-color:${m?.color || '#666'}">${m?.name || b.kind}${mm ? `[${mm.name}]` : ''}${b.enchant === 'Fire' ? '🔥' : b.enchant === 'Lightning' ? '⚡' : ''}</span>`;
-              }).join('')}
-            </div>
-          </div>
-        `).join('')}
-      </div>
-    `;
-  }
-
-  private findSelectedBuilding(me: any): any | null {
-    if (!me || this.selectedBuildingId === null) return null;
-    return (me.deck || []).find((b: any) => b.id === this.selectedBuildingId)
-      || (me.warehouse || []).find((b: any) => b.id === this.selectedBuildingId)
-      || null;
-  }
-
-  private renderDeckBar() {
-    const v = this.view;
-    const me = this.mySeat();
-    if (!me) {
-      this.deckBarEl.innerHTML = `<div class="fp-spectate-bar">观战视角 · 点击左墙炮位可查看对应玩家阵容</div>`;
-      return;
-    }
-
-    const mats = me.materials || { parts: 0, oil: 0, flame: 0, water: 0, volt: 0 };
-    const isEditable = (v.stage === 'Prep' || v.stage === 'Intermission') && !v.lock_countdown;
-    const selB = this.findSelectedBuilding(me);
-    const selMeta = selB ? BUILDING_BY_KIND[selB.kind] : null;
-    const inDeck = selB && (me.deck || []).some((b: any) => b.id === selB.id);
-
-    // Inspector action strip for selected building
-    let inspectorHtml = '';
-    if (selB && selMeta && isEditable) {
-      const fitsBag = (me.module_bag || []).filter((mi: any) => {
-        const mm = MODULE_BY_KIND[mi.kind];
-        return mm && mm.fitsCodes.includes(selMeta.code);
-      });
-      const sellLabel = selMeta.craftText ? '拆除(返1专材)' : selB.is_starter ? '移除(0金)' : `出售(+${Math.floor((selMeta.gold * 7) / 10)}金)`;
-      inspectorHtml = `
-        <div class="fp-inspector">
-          <span class="fp-insp-name" style="color:${selMeta.color}">${String(selMeta.code).padStart(2, '0')} ${selMeta.name}</span>
-          <span class="fp-insp-desc">${selMeta.shortDesc}</span>
-          ${inDeck ? `
-            <button class="fp-btn sm" data-fp="move-building" data-v1="${selB.id}" data-v2="${Math.max(0, (selB.slot_pos ?? 0) - 1)}">◀ 左移</button>
-            <button class="fp-btn sm" data-fp="move-building" data-v1="${selB.id}" data-v2="${(selB.slot_pos ?? 0) + 1}">右移 ▶</button>
-            <button class="fp-btn sm" data-fp="store-building" data-v1="${selB.id}">存仓库</button>
-          ` : `
-            <button class="fp-btn sm primary" data-fp="deploy-building" data-v1="${selB.id}">上阵</button>
-          `}
-          ${selB.module ? `<button class="fp-btn sm" data-fp="unequip-module" data-v1="${selB.id}">卸下[${MODULE_BY_KIND[selB.module.kind]?.name}]</button>` : ''}
-          ${selB.module && MODULE_BY_KIND[selB.module.kind]?.needsSide ? `
-            <button class="fp-btn sm on" data-fp="set-mod-side" data-v1="${selB.id}" data-v2="${selB.module.side === 'Left' ? 'Right' : 'Left'}">方向:${selB.module.side === 'Left' ? '←左' : '右→'}</button>
-          ` : ''}
-          ${fitsBag.map((mi: any) => `<button class="fp-btn sm on" data-fp="equip-module" data-v1="${mi.id}">装[${MODULE_BY_KIND[mi.kind]?.name}]</button>`).join('')}
-          <button class="fp-btn sm danger" data-fp="sell-building" data-v1="${selB.id}">${sellLabel}</button>
-        </div>
-      `;
-    }
-
-    // Build ordered visual slots for the 12-slot deck strip
-    const deck: any[] = [...(me.deck || [])].sort((a, b) => (a.slot_pos ?? 99) - (b.slot_pos ?? 99));
-    const slotCells: string[] = [];
-    let cursor = 0;
-    for (let di = 0; di < deck.length; di++) {
-      const b = deck[di];
-      const pos = b.slot_pos ?? cursor;
-      while (cursor < pos && cursor < me.deck_capacity) {
-        slotCells.push(`<div class="fp-slot-empty">空 ${cursor + 1}</div>`);
-        cursor++;
-      }
-      const m = BUILDING_BY_KIND[b.kind] || BUILDINGS[0];
-      const mm = b.module ? MODULE_BY_KIND[b.module.kind] : null;
-      const isSel = this.selectedBuildingId === b.id;
-      slotCells.push(`
-        <div class="fp-deck-card ${isSel ? 'selected' : ''}" style="flex:${m.slots};border-color:${isSel ? '#ffe066' : m.color}" data-fp="select-building" data-v1="${b.id}" data-deck-idx="${di}">
-          <div class="fp-dc-top">
-            <span class="fp-dc-name" style="color:${m.color}">${m.name}</span>
-            ${m.slots > 1 ? `<span class="fp-dc-sz">${m.slots}格</span>` : m.dirHint ? `<span class="fp-dc-sz">${m.dirHint}</span>` : ''}
-          </div>
-          <div class="fp-dc-badges">
-            ${mm ? `<span class="fp-tag-mod">${mm.name}${b.module.side ? (b.module.side === 'Left' ? '←' : '→') : ''}</span>` : ''}
-            ${b.enchant === 'Fire' ? `<span class="fp-tag-fire">🔥火</span>` : ''}
-            ${b.enchant === 'Lightning' ? `<span class="fp-tag-volt">⚡雷</span>` : ''}
-            <span class="fp-rt-badge"></span>
-          </div>
-          <div class="fp-cd-track"><div class="fp-cd-fill"></div><div class="fp-haste-fill"></div></div>
-        </div>
-      `);
-      cursor = pos + m.slots;
-    }
-    while (cursor < me.deck_capacity) {
-      slotCells.push(`<div class="fp-slot-empty">空 ${cursor + 1}</div>`);
-      cursor++;
-    }
-    for (let k = me.deck_capacity; k < 12; k++) {
-      slotCells.push(`<div class="fp-slot-locked">🔒</div>`);
-    }
-
-    // Warehouse + Module Bag mini strip
-    const whHtml = (me.warehouse || []).map((b: any) => {
-      const m = BUILDING_BY_KIND[b.kind];
-      return `<button class="fp-wh-item ${this.selectedBuildingId === b.id ? 'selected' : ''}" data-fp="select-building" data-v1="${b.id}">${m?.name || b.kind}(${m?.slots}格)</button>`;
-    }).join('');
-
-    const bagHtml = (me.module_bag || []).map((mi: any) => {
-      const mm = MODULE_BY_KIND[mi.kind];
-      return `
-        <span class="fp-bag-chip" title="${esc(mm?.shortDesc || '')}">
-          ${mm?.name || mi.kind}
-          ${isEditable && mi.dropped ? `<button class="fp-mini-x" data-fp="dismantle-module" data-v1="${mi.id}">拆+1件</button>` : ''}
-        </span>
-      `;
-    }).join('');
-
-    const warnHtml = (me.deck_warnings || []).length
-      ? `<span class="fp-warn-txt">⚠ ${esc(me.deck_warnings[0])}</span>`
-      : '';
-
-    this.deckBarEl.innerHTML = `
-      ${inspectorHtml}
-      <div class="fp-deck-head">
-        <div class="fp-dh-left">
-          <b style="color:${SEAT_COLORS[me.seat_idx]}">${SEAT_LABELS[me.seat_idx]}·我的卡组</b>
-          <span>${me.deck_used}/${me.deck_capacity} 格</span>
-          <span class="fp-res-gold">💰 ${me.gold ?? 0}金</span>
-          <span class="fp-res-parts">⚙ ${mats.parts}零件</span>
-          <span class="fp-res-mats">油${mats.oil} 火${mats.flame} 水${mats.water} 电${mats.volt}</span>
-          ${warnHtml}
-        </div>
-        <div class="fp-dh-right">
-          ${(v.stage === 'Prep' || v.stage === 'Intermission') ? `
-            <button class="fp-btn ${me.ready ? 'warn' : 'primary'}" data-fp="ready" data-v1="${me.ready ? '0' : '1'}" ${!me.legal_deck && !me.ready ? 'disabled' : ''}>
-              ${me.ready ? '取消准备' : v.stage === 'Intermission' ? '准备进入下一幕' : '准备开战'}
-            </button>
-          ` : ''}
-        </div>
-      </div>
-      <div class="fp-deck-slots">${slotCells.join('')}</div>
-      <div class="fp-deck-foot">
-        <div class="fp-wh-row"><span>仓库(${(me.warehouse || []).length}/4):</span> ${whHtml || '<span class="fp-muted">空</span>'}</div>
-        <div class="fp-bag-row"><span>模块包(${(me.module_bag || []).length}):</span> ${bagHtml || '<span class="fp-muted">空</span>'}</div>
-      </div>
-    `;
-  }
+  private cancel = () => {
+    this.drag = undefined;
+    this.ghost.replaceChildren();
+    this.panel.classList.remove('selling');
+    this.shell.classList.remove('dragging');
+    this.clearDrop();
+    this.glowOff();
+    this.flush();
+  };
 }

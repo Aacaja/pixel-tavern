@@ -29,7 +29,7 @@ pub enum GameAction {
     // Energy Duel
     DuelPick { match_id: u32, hero: Hero },
     DuelMove { match_id: u32, round: u8, choice: Move },
-    // Firepower Overload (low-frequency prep/shop/deck/pause actions)
+    // Firepower Overload (low-frequency shop, inventory and focus actions)
     Firepower(FpAction),
 }
 

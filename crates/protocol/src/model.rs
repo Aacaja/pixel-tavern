@@ -45,7 +45,7 @@ impl GameMode {
             GameMode::LiarsDeck => "双左轮嘴炮博弈",
             GameMode::Doudizhu => "三人叫分抢地主",
             GameMode::Duel => "双人盲选同时出招",
-            GameMode::Firepower => "四人合作塔防构筑",
+            GameMode::Firepower => "1–4 人合作塔防构筑",
         }
     }
 
@@ -69,7 +69,7 @@ impl GameMode {
 
     /// Whether a solo player in the room can launch a bot practice match.
     pub fn supports_practice(&self) -> bool {
-        matches!(self, GameMode::Duel | GameMode::Firepower)
+        matches!(self, GameMode::Duel)
     }
 
     /// Whether only active seated fighters may start/abort the match.
