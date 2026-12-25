@@ -40,8 +40,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Verify zero-dependency dual-UV GLB & PBR asset generator
-        run: python3 tools/assets/generate_greybox_assets.py
+      - name: Verify committed Blender Cycles lightmap, dual-UV GLBs & KayKit CC0 hero assets
+        run: |
+          test -f client-godot/assets/textures/lightmaps/tavern_lightmap.png
+          test -f client-godot/assets/models/static_tavern_shell.glb
+          test -f client-godot/assets/models/characters/kaykit/Knight.glb
+          test -f client-godot/assets/models/characters/kaykit/Mage.glb
+          test -f client-godot/assets/models/characters/kaykit/Barbarian.glb
+          echo "All production v3 dual-UV & KayKit CC0 3D assets verified present!"
 
       - name: Install Godot 4.4.1 headless binary & export templates
         run: |

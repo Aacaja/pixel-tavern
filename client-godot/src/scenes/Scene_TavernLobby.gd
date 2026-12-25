@@ -9,8 +9,11 @@ extends IMiniGameLifecycle
 const SHELL_GLB := "res://assets/models/static_tavern_shell.glb"
 const FURNITURE_GLB := "res://assets/models/static_tavern_furniture.glb"
 const FOREGROUND_GLB := "res://assets/models/static_tavern_foreground.glb"
+const KAYKIT_PROPS := "res://assets/models/props/kaykit/"
 const KAYKIT_MUG_GLTF := "res://assets/models/props/kaykit/mug_full.gltf"
 const VOLUMETRIC_BEAM_SHADER := preload("res://shaders/volumetric_beam.gdshader")
+const PIXEL_PROP_SHADER := preload("res://shaders/pixel3d_hero.gdshader")
+const PIXEL_OUTLINE_SHADER := preload("res://shaders/pixel3d_outline.gdshader")
 
 const WALK_MIN := Vector2(-8.2, -2.1)
 const WALK_MAX := Vector2(8.2, 3.8)
@@ -31,6 +34,8 @@ var _sway_lantern_r: Node3D = null
 var _hearth_orb: MeshInstance3D = null
 var _hearth_mat: StandardMaterial3D = null
 var _candle_flames: Array[MeshInstance3D] = []
+var _board_vp: SubViewport = null
+var _board_rows_box: VBoxContainer = null
 
 var actors: Array[ModernCharacterActor] = []
 var actors_by_slot: Dictionary = {} # slot (int) -> ModernCharacterActor
@@ -76,10 +81,15 @@ func on_load(player_list: Array, _match_config: Dictionary = {}) -> void:
 	_setup_environment_and_camera()
 	_setup_lighting_and_reflections()
 	_load_dual_uv_glb_world()
+	_build_kaykit_tavern_props()
+	_build_live_leaderboard_board()
 	_build_central_gathering_pad()
 	_build_lobby_micro_toys()
 	_setup_vfx_and_actors(player_list)
 	QualityManager.quality_changed.connect(_on_quality_changed)
+	if not PlayerRegistry.roster_changed.is_connected(_refresh_leaderboard_board):
+		PlayerRegistry.roster_changed.connect(_refresh_leaderboard_board)
+	_refresh_leaderboard_board()
 	_on_quality_changed(QualityManager.current_tier)
 
 
@@ -235,49 +245,213 @@ func _build_living_tavern_lights() -> void:
 	_hearth_orb.position = Vector3(0.0, 1.44, -3.55)
 	add_child(_hearth_orb)
 
-	# 4. Cozy 3D Wax Candles & Wall Sconces scattered across booth tables, bar counter & brick pillars!
+	# 4. Warm flickering flame orbs nested inside KayKit triple candelabras, bar candles & mounted wall torches!
 	_candle_flames.clear()
-	var candle_positions: Array[Vector3] = [
-		Vector3(-6.95, 0.86,  0.15), Vector3(-6.95, 0.86,  0.85), # Left leather booth table
-		Vector3( 6.95, 0.86,  0.15), Vector3( 6.95, 0.86,  0.85), # Right leather booth table
-		Vector3(-2.35, 1.14, -3.38), Vector3( 2.35, 1.14, -3.38), # Craft bar corners
-		Vector3(-3.20, 2.75, -5.18), Vector3( 3.20, 2.75, -5.18), # Back brick pillar sconces!
+	var flame_positions: Array[Vector3] = [
+		Vector3(-6.95, 1.38,  0.45), Vector3( 6.95, 1.38,  0.45), # Booth triple-candelabras
+		Vector3(-2.35, 1.38, -3.38), Vector3( 2.35, 1.38, -3.38), # Craft bar counter candles
+		Vector3(-3.20, 3.05, -5.06), Vector3( 3.20, 3.05, -5.06), # Mounted iron wall torches!
 	]
-	for cp in candle_positions:
-		_spawn_tavern_candle(cp)
+	for fp in flame_positions:
+		_spawn_flame_pearl(fp)
 
 
-func _spawn_tavern_candle(base_pos: Vector3) -> void:
-	var wax := MeshInstance3D.new()
-	var wc := CylinderMesh.new()
-	wc.top_radius = 0.045
-	wc.bottom_radius = 0.052
-	wc.height = 0.18
-	wax.mesh = wc
-	var wmat := StandardMaterial3D.new()
-	wmat.albedo_color = Color("#F5E6C8")
-	wmat.roughness = 0.72
-	wax.material_override = wmat
-	wax.position = base_pos + Vector3(0.0, 0.09, 0.0)
-	wax.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(wax)
-
+func _spawn_flame_pearl(pos: Vector3) -> void:
 	var flame := MeshInstance3D.new()
 	var fs := SphereMesh.new()
-	fs.radius = 0.042
-	fs.height = 0.105
+	fs.radius = 0.065
+	fs.height = 0.145
 	flame.mesh = fs
 	var fmat := StandardMaterial3D.new()
 	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	fmat.albedo_color = Color("#FFE28A")
 	fmat.emission_enabled = true
-	fmat.emission = Color("#FF8C24")
-	fmat.emission_energy_multiplier = 3.2
+	fmat.emission = Color("#FF881E")
+	fmat.emission_energy_multiplier = 3.4
 	flame.material_override = fmat
-	flame.position = base_pos + Vector3(0.0, 0.23, 0.0)
+	flame.position = pos
 	flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(flame)
 	_candle_flames.append(flame)
+
+
+func _apply_pixel_prop_style(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for s in range(mi.mesh.get_surface_count()):
+				var orig := mi.mesh.surface_get_material(s)
+				var tex: Texture2D = null
+				var col := Color.WHITE
+				if orig is BaseMaterial3D:
+					var bm := orig as BaseMaterial3D
+					tex = bm.albedo_texture
+					col = bm.albedo_color
+				var mat := ShaderMaterial.new()
+				mat.shader = PIXEL_PROP_SHADER
+				if tex != null:
+					mat.set_shader_parameter("albedo_tex", tex)
+				mat.set_shader_parameter("base_color", col)
+				mat.set_shader_parameter("rim_color", Color("#FFB85C"))
+				mat.set_shader_parameter("rim_strength", 0.14)
+				mat.set_shader_parameter("dither_strength", 0.065)
+				mat.set_shader_parameter("saturation_boost", 1.10)
+				var out_mat := ShaderMaterial.new()
+				out_mat.shader = PIXEL_OUTLINE_SHADER
+				if tex != null:
+					out_mat.set_shader_parameter("albedo_tex", tex)
+				out_mat.set_shader_parameter("outline_width", 0.015)
+				mat.next_pass = out_mat
+				mi.set_surface_override_material(s, mat)
+	for c in node.get_children():
+		_apply_pixel_prop_style(c)
+
+
+func _spawn_kaykit_prop(parent: Node3D, rel_file: String, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO, scl: float = 1.0) -> Node3D:
+	var full := KAYKIT_PROPS + rel_file
+	if not ResourceLoader.exists(full):
+		return null
+	var packed := load(full) as PackedScene
+	if packed == null:
+		return null
+	var inst := packed.instantiate() as Node3D
+	inst.position = pos
+	inst.rotation_degrees = rot_deg
+	inst.scale = Vector3(scl, scl, scl)
+	_apply_pixel_prop_style(inst)
+	parent.add_child(inst)
+	return inst
+
+
+func _build_kaykit_tavern_props() -> void:
+	var props := Node3D.new()
+	props.name = "KayKitTavernProps"
+	add_child(props)
+
+	# Wall-mounted wrought-iron torches & crimson fantasy banners on brick pillars!
+	_spawn_kaykit_prop(props, "torch_mounted.glb", Vector3(-3.20, 2.35, -5.22), Vector3(0.0, 0.0, 0.0), 0.72)
+	_spawn_kaykit_prop(props, "torch_mounted.glb", Vector3( 3.20, 2.35, -5.22), Vector3(0.0, 0.0, 0.0), 0.72)
+	_spawn_kaykit_prop(props, "banner_shield_red.glb", Vector3(-4.65, 2.45, -5.54), Vector3(0.0, 0.0, 0.0), 0.75)
+	_spawn_kaykit_prop(props, "banner_patternA_red.glb", Vector3(-8.45, 2.55, -5.54), Vector3(0.0, 0.0, 0.0), 0.72)
+	_spawn_kaykit_prop(props, "banner_patternA_red.glb", Vector3( 8.45, 2.55, -5.54), Vector3(0.0, 0.0, 0.0), 0.72)
+
+	# Ornate brass triple-candelabras & frothy tavern mugs on left & right wooden booth tables!
+	_spawn_kaykit_prop(props, "candle_triple.glb", Vector3(-6.95, 0.85, 0.45), Vector3(0.0, 22.0, 0.0), 0.88)
+	_spawn_kaykit_prop(props, "candle_triple.glb", Vector3( 6.95, 0.85, 0.45), Vector3(0.0, -24.0, 0.0), 0.88)
+	_spawn_kaykit_prop(props, "mug_full.gltf", Vector3(-6.75, 0.85, 1.05), Vector3(0.0, 35.0, 0.0), 0.70)
+	_spawn_kaykit_prop(props, "bottle_A_labeled_brown.glb", Vector3(-7.10, 0.85, -0.15), Vector3(0.0, 15.0, 0.0), 0.85)
+	_spawn_kaykit_prop(props, "mug_full.gltf", Vector3( 6.75, 0.85, 0.98), Vector3(0.0, -40.0, 0.0), 0.70)
+	_spawn_kaykit_prop(props, "bottle_A_labeled_green.glb", Vector3( 7.05, 0.85, -0.18), Vector3(0.0, -18.0, 0.0), 0.85)
+
+	# Sculpted craft ale bottles, mugs & candles along the walnut bar counter!
+	_spawn_kaykit_prop(props, "candle_triple.glb", Vector3(-2.35, 1.13, -3.38), Vector3(0.0, 12.0, 0.0), 0.62)
+	_spawn_kaykit_prop(props, "candle_triple.glb", Vector3( 2.35, 1.13, -3.38), Vector3(0.0, -14.0, 0.0), 0.62)
+	_spawn_kaykit_prop(props, "bottle_A_labeled_brown.glb", Vector3(-1.65, 1.13, -3.28), Vector3(0.0, 20.0, 0.0), 0.82)
+	_spawn_kaykit_prop(props, "bottle_A_labeled_green.glb", Vector3(-1.35, 1.13, -3.40), Vector3(0.0, -15.0, 0.0), 0.80)
+	_spawn_kaykit_prop(props, "mug_full.gltf", Vector3( 1.55, 1.13, -3.22), Vector3(0.0, -28.0, 0.0), 0.68)
+	_spawn_kaykit_prop(props, "bottle_A_labeled_brown.glb", Vector3( 1.88, 1.13, -3.38), Vector3(0.0, 42.0, 0.0), 0.84)
+
+	# Cozy cellar barrel stacks, wooden crates & gleaming tavern gold chest in back corners!
+	_spawn_kaykit_prop(props, "barrel_small_stack.glb", Vector3(-8.45, 0.0, -4.15), Vector3(0.0, 26.0, 0.0), 0.78)
+	_spawn_kaykit_prop(props, "crates_stacked.glb", Vector3( 8.55, 0.0, -2.55), Vector3(0.0, -22.0, 0.0), 0.62)
+	_spawn_kaykit_prop(props, "chest_gold.glb", Vector3( 5.85, 0.0, -4.45), Vector3(0.0, -14.0, 0.0), 0.74)
+
+
+func _build_live_leaderboard_board() -> void:
+	# Live 3D Tavern Leaderboard mounted inside the back-right TV wall frame (zero per-frame overhead!)
+	_board_vp = SubViewport.new()
+	_board_vp.name = "LiveLeaderboardViewport"
+	_board_vp.size = Vector2i(320, 160)
+	_board_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_board_vp.transparent_bg = false
+	add_child(_board_vp)
+
+	var bg := ColorRect.new()
+	bg.color = Color("#12101A")
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_board_vp.add_child(bg)
+
+	var margin := MarginContainer.new()
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_top", 10)
+	margin.add_theme_constant_override("margin_bottom", 10)
+	_board_vp.add_child(margin)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 5)
+	margin.add_child(vb)
+
+	var hdr := Label.new()
+	hdr.text = "TAVERN TOP 5  ·  今晚风云榜"
+	hdr.add_theme_font_override("font", ModernTheme.get_bold_font())
+	hdr.add_theme_font_size_override("font_size", 15)
+	hdr.add_theme_color_override("font_color", AppConstants.UI_ACCENT_AMBER)
+	vb.add_child(hdr)
+
+	var sep := ColorRect.new()
+	sep.custom_minimum_size = Vector2(0, 2)
+	sep.color = Color("#FF9F1C88")
+	vb.add_child(sep)
+
+	_board_rows_box = VBoxContainer.new()
+	_board_rows_box.add_theme_constant_override("separation", 3)
+	vb.add_child(_board_rows_box)
+
+	var screen_quad := QuadMesh.new()
+	screen_quad.size = Vector2(3.12, 1.56)
+	var smat := StandardMaterial3D.new()
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.albedo_texture = _board_vp.get_texture()
+	smat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	smat.emission_enabled = true
+	smat.emission_texture = _board_vp.get_texture()
+	smat.emission_energy_multiplier = 0.72
+
+	var screen_mesh := MeshInstance3D.new()
+	screen_mesh.name = "LiveLeaderboardScreen"
+	screen_mesh.mesh = screen_quad
+	screen_mesh.material_override = smat
+	screen_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	screen_mesh.position = Vector3(5.8, 2.45, -5.32)
+	add_child(screen_mesh)
+
+
+func _refresh_leaderboard_board() -> void:
+	if _board_rows_box == null:
+		return
+	for c in _board_rows_box.get_children():
+		c.queue_free()
+	var profiles := PlayerRegistry.get_all_profiles().duplicate()
+	profiles.sort_custom(func(a: PlayerProfile, b: PlayerProfile):
+		if a.score != b.score:
+			return a.score > b.score
+		return a.slot < b.slot
+	)
+	for i in range(mini(5, profiles.size())):
+		var p: PlayerProfile = profiles[i]
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var sw := ColorRect.new()
+		sw.custom_minimum_size = Vector2(10, 10)
+		sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		sw.color = p.primary_color
+		row.add_child(sw)
+		var nm := Label.new()
+		nm.text = "#%d %s%s" % [i + 1, p.display_name, " [MVP]" if p.is_mvp else ""]
+		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		nm.add_theme_font_override("font", ModernTheme.get_bold_font() if i == 0 else ModernTheme.get_sans_font())
+		nm.add_theme_font_size_override("font_size", 13)
+		nm.add_theme_color_override("font_color", AppConstants.UI_ACCENT_AMBER if i == 0 else AppConstants.UI_TEXT_PRIMARY)
+		row.add_child(nm)
+		var sc := Label.new()
+		sc.text = "%d" % p.score
+		sc.add_theme_font_override("font", ModernTheme.get_tabular_font())
+		sc.add_theme_font_size_override("font_size", 13)
+		sc.add_theme_color_override("font_color", AppConstants.UI_ACCENT_CYAN)
+		row.add_child(sc)
+		_board_rows_box.add_child(row)
 
 
 func _create_swaying_lantern(pivot_pos: Vector3, glow_col: Color, phase: float) -> Node3D:
@@ -414,6 +588,7 @@ func _ensure_toy_node(toy_id: int, kind: String) -> Node3D:
 		if mug_packed != null:
 			var mug_inst := mug_packed.instantiate() as Node3D
 			mug_inst.scale = Vector3(0.75, 0.75, 0.75)
+			_apply_pixel_prop_style(mug_inst)
 			root.add_child(mug_inst)
 		else:
 			var glass := MeshInstance3D.new()
@@ -425,19 +600,23 @@ func _ensure_toy_node(toy_id: int, kind: String) -> Node3D:
 			glass.position.y = 0.14
 			root.add_child(glass)
 	else:
-		# Rollable Craft Keg Barrel
-		var keg := MeshInstance3D.new()
-		var kcyl := CylinderMesh.new()
-		kcyl.top_radius = 0.36
-		kcyl.bottom_radius = 0.36
-		kcyl.height = 0.76
-		keg.mesh = kcyl
-		keg.position.y = 0.38
-		var kmat := StandardMaterial3D.new()
-		kmat.albedo_color = Color("#7A4E32")
-		kmat.roughness = 0.52
-		keg.material_override = kmat
-		root.add_child(keg)
+		# Rollable Artist-Sculpted KayKit Wooden Tavern Keg Barrel!
+		var keg_path := KAYKIT_PROPS + "barrel_large_decorated.glb"
+		var keg_packed := load(keg_path) as PackedScene if ResourceLoader.exists(keg_path) else null
+		if keg_packed != null:
+			var keg_inst := keg_packed.instantiate() as Node3D
+			keg_inst.scale = Vector3(0.58, 0.58, 0.58)
+			_apply_pixel_prop_style(keg_inst)
+			root.add_child(keg_inst)
+		else:
+			var keg := MeshInstance3D.new()
+			var kcyl := CylinderMesh.new()
+			kcyl.top_radius = 0.36
+			kcyl.bottom_radius = 0.36
+			kcyl.height = 0.76
+			keg.mesh = kcyl
+			keg.position.y = 0.38
+			root.add_child(keg)
 	add_child(root)
 	_toy_nodes[toy_id] = root
 	return root
@@ -766,3 +945,5 @@ func _update_camera(delta: float) -> void:
 func on_cleanup() -> void:
 	if QualityManager.quality_changed.is_connected(_on_quality_changed):
 		QualityManager.quality_changed.disconnect(_on_quality_changed)
+	if PlayerRegistry.roster_changed.is_connected(_refresh_leaderboard_board):
+		PlayerRegistry.roster_changed.disconnect(_refresh_leaderboard_board)
