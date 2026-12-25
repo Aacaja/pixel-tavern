@@ -45,8 +45,8 @@ func _run_all() -> void:
 	)
 	var anims := lobby.actors[0].get_available_animations()
 	_assert(
-		anims.size() >= 9 and anims.has("Wave") and anims.has("Dance") and anims.has("Cheer") and anims.has("Action"),
-		"3D Blender fantasy hero rigged with >= 9 skeletal animations (found=%d)" % anims.size()
+		anims.size() >= 50 and anims.has("Idle") and anims.has("Cheer") and anims.has("Interact") and anims.has("Sit_Floor_Idle"),
+		"Artist-sculpted KayKit 3D hero rigged with full skeletal animation library (found=%d)" % anims.size()
 	)
 
 	# 2. Verify Spotlight Wardrobe profile & palette swap update

@@ -8,19 +8,19 @@ signal profile_applied(display_name: String, outfit_style: int, color_idx: int)
 signal preview_emote_requested(anim_name: String)
 
 const OUTFIT_NAMES: Array[String] = [
-	"圣殿骑士 · Silver Paladin",
-	"奥术魔导 · Arcane Mage",
-	"影刃游侠 · Shadow Rogue",
-	"酒馆诗人 · Tavern Bard",
-	"猫耳炼金 · Cat-Ear Alchemist",
+	"圣殿骑士 · Knight",
+	"奥术魔导 · Mage",
+	"暗影刺客 · Hooded Rogue",
+	"森林游侠 · Ranger",
+	"狂战酒豪 · Barbarian",
 ]
 
 const PREVIEW_EMOTES: Array = [
 	{"id": "Idle", "label": "待机"},
-	{"id": "Wave", "label": "挥手 [1]"},
-	{"id": "Cheer", "label": "欢呼 [2]"},
-	{"id": "Dance", "label": "跳舞 [3]"},
-	{"id": "Action", "label": "招牌 [4]"},
+	{"id": "Cheer", "label": "欢呼 [1]"},
+	{"id": "Interact", "label": "互动 [2]"},
+	{"id": "Action", "label": "招牌 [3]"},
+	{"id": "Jump", "label": "跳跃 [4]"},
 	{"id": "Sit", "label": "坐下 [5]"},
 ]
 
@@ -96,7 +96,7 @@ func _ready() -> void:
 	vb.add_child(_name_edit)
 
 	var out_lbl := Label.new()
-	out_lbl.text = "选择 3D 奇幻英雄模型（Blender 骨骼建模 · 9 套动作）"
+	out_lbl.text = "选择精雕 3D 奇幻英雄模型（KayKit CC0 · 76 套骨骼动作）"
 	out_lbl.add_theme_font_size_override("font_size", 12)
 	out_lbl.add_theme_color_override("font_color", AppConstants.UI_TEXT_MUTED)
 	vb.add_child(out_lbl)

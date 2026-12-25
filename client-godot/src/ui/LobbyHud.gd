@@ -84,7 +84,7 @@ func _ready() -> void:
 	bar.add_child(bh)
 
 	var hint := Label.new()
-	hint.text = "WASD 移动 · Space 冲刺 · E 交互 · 1-5 动作 · Enter 聊天"
+	hint.text = "WASD 移动 · Space 冲刺 · E 交互 · 1-6 动作 · Enter 聊天"
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.add_theme_color_override("font_color", AppConstants.UI_TEXT_MUTED)
 	bh.add_child(hint)

@@ -9,6 +9,7 @@ extends IMiniGameLifecycle
 const SHELL_GLB := "res://assets/models/static_tavern_shell.glb"
 const FURNITURE_GLB := "res://assets/models/static_tavern_furniture.glb"
 const FOREGROUND_GLB := "res://assets/models/static_tavern_foreground.glb"
+const KAYKIT_MUG_GLTF := "res://assets/models/props/kaykit/mug_full.gltf"
 const VOLUMETRIC_BEAM_SHADER := preload("res://shaders/volumetric_beam.gdshader")
 
 const WALK_MIN := Vector2(-8.2, -2.1)
@@ -409,34 +410,20 @@ func _ensure_toy_node(toy_id: int, kind: String) -> Node3D:
 	var root := Node3D.new()
 	root.name = "LobbyToy_%d_%s" % [toy_id, kind]
 	if kind == "craft_mug":
-		var glass := MeshInstance3D.new()
-		var cyl := CylinderMesh.new()
-		cyl.top_radius = 0.13
-		cyl.bottom_radius = 0.11
-		cyl.height = 0.28
-		glass.mesh = cyl
-		glass.position.y = 0.14
-		var gmat := StandardMaterial3D.new()
-		gmat.albedo_color = Color("#FF9F1C")
-		gmat.roughness = 0.18
-		gmat.emission_enabled = true
-		gmat.emission = Color("#FF9F1C")
-		gmat.emission_energy_multiplier = 0.75
-		glass.material_override = gmat
-		root.add_child(glass)
-
-		var foam := MeshInstance3D.new()
-		var fcyl := CylinderMesh.new()
-		fcyl.top_radius = 0.14
-		fcyl.bottom_radius = 0.13
-		fcyl.height = 0.07
-		foam.mesh = fcyl
-		foam.position.y = 0.30
-		var fmat := StandardMaterial3D.new()
-		fmat.albedo_color = Color("#FAF6EC")
-		fmat.roughness = 0.65
-		foam.material_override = fmat
-		root.add_child(foam)
+		var mug_packed := load(KAYKIT_MUG_GLTF) as PackedScene
+		if mug_packed != null:
+			var mug_inst := mug_packed.instantiate() as Node3D
+			mug_inst.scale = Vector3(0.75, 0.75, 0.75)
+			root.add_child(mug_inst)
+		else:
+			var glass := MeshInstance3D.new()
+			var cyl := CylinderMesh.new()
+			cyl.top_radius = 0.13
+			cyl.bottom_radius = 0.11
+			cyl.height = 0.28
+			glass.mesh = cyl
+			glass.position.y = 0.14
+			root.add_child(glass)
 	else:
 		# Rollable Craft Keg Barrel
 		var keg := MeshInstance3D.new()
@@ -644,6 +631,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if local_actor.position.distance_to(Vector3(-6.2, 0.0, -2.2)) < 2.4:
 			cycle_dj_mood()
 			return
+		local_actor.trigger_emote("Throw", 0.75)
 		local_actor.trigger_hit_flash(0.14)
 		vfx_mgr.spawn_party_burst(local_actor.global_position, local_actor.primary_color, false)
 		GlobalPresentationBus.add_trauma(0.24)
@@ -669,15 +657,17 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match (event as InputEventKey).keycode:
 			KEY_1:
-				local_actor.trigger_emote("Wave", 2.0, "嗨！各位冒险者晚上好！")
+				local_actor.trigger_emote("Cheer", 2.0, "干杯！冒险者们晚上好！")
 			KEY_2:
-				local_actor.trigger_emote("Cheer", 2.0, "太棒了！干杯！")
+				local_actor.trigger_emote("Interact", 2.0, "嘿！来打一局派对小游戏！")
 			KEY_3:
-				local_actor.trigger_emote("Dance", 3.2, "跟着酒馆节奏舞起来！")
+				local_actor.trigger_emote("Action", 2.0, "看我职业招牌动作！")
 			KEY_4:
-				local_actor.trigger_emote("Action", 2.2, "接我一招招牌动作！")
+				local_actor.trigger_emote("Jump", 1.8, "原地起飞！")
 			KEY_5:
 				local_actor.trigger_emote("Sit", 4.0, "坐下来歇会儿喝一杯~")
+			KEY_6:
+				local_actor.trigger_emote("Throw", 1.4, "接招！")
 
 
 func _process(delta: float) -> void:
