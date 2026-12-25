@@ -6,6 +6,7 @@ extends Node
 
 const LOBBY_SCENE := preload("res://src/scenes/Scene_TavernLobby.tscn")
 const NEON_BOMB_SCENE := preload("res://src/scenes/Scene_MiniGame_NeonBomb.tscn")
+const TACTICAL_ZONES_SCENE := preload("res://src/scenes/Scene_MiniGame_TacticalZones.tscn")
 const POST_OVERLAY_SHADER := preload("res://shaders/post_overlays.gdshader")
 
 var _scene_host: Node3D
@@ -18,6 +19,7 @@ var _lobby_hud: LobbyHud
 var _party_overlays: PartyOverlays
 var _perf_hud: PerfHud
 var _connect_overlay: ConnectOverlay
+var _wardrobe_overlay: WardrobeOverlay
 
 var _result_return_timer: float = 0.0
 
@@ -66,6 +68,8 @@ func _ready() -> void:
 	_lobby_hud.connect_button_pressed.connect(func(): _connect_overlay.show_modal())
 	_lobby_hud.dj_button_pressed.connect(_on_dj_button_pressed)
 	_lobby_hud.play_neon_bomb_pressed.connect(func(): start_minigame("neon_bomb"))
+	_lobby_hud.play_tactical_zones_pressed.connect(func(): start_minigame("tactical_zones"))
+	_lobby_hud.wardrobe_button_pressed.connect(_open_wardrobe)
 	_ui_layer.add_child(_lobby_hud)
 
 	_party_overlays = PartyOverlays.new()
@@ -93,6 +97,11 @@ func _ready() -> void:
 	)
 	_connect_overlay.chat_submitted.connect(_on_local_chat_submitted)
 	_ui_layer.add_child(_connect_overlay)
+
+	_wardrobe_overlay = WardrobeOverlay.new()
+	_wardrobe_overlay.name = "WardrobeOverlay"
+	_wardrobe_overlay.profile_applied.connect(_on_wardrobe_applied)
+	_ui_layer.add_child(_wardrobe_overlay)
 
 	GlobalPresentationBus.grayscale_toggled.connect(_on_grayscale_toggled)
 	GlobalPresentationBus.wipe_progress_changed.connect(_on_wipe_progress)
@@ -170,20 +179,64 @@ func mount_scene(packed_scene: PackedScene, match_config: Dictionary = {}) -> vo
 			nb.glb_loader.last_validated_uv2_surfaces,
 			nb.glb_loader.last_loaded_surfaces
 		)
+	elif inst is SceneMiniGameTacticalZones:
+		var tz := inst as SceneMiniGameTacticalZones
+		_lobby_hud.set_lobby_controls_visible(false)
+		_bubble_pool.setup(tz.camera, tz.actors)
+		tz.rule_preview_tick.connect(func(title: String, secs: float):
+			_party_overlays.show_rule_preview(title, secs)
+		)
+		tz.rule_preview_done.connect(func():
+			_party_overlays.hide_rule_preview()
+		)
+		tz.hud_updated.connect(func(tl: float, r_idx: int, total_r: int, fever: bool):
+			_party_overlays.update_match_hud(tl, r_idx, total_r, fever)
+		)
+		tz.actor_chat_requested.connect(func(actor: ModernCharacterActor, txt: String):
+			_bubble_pool.show_bubble(actor, txt)
+		)
+		tz.match_finished.connect(_on_match_result)
+		_perf_hud.bind_sources(
+			tz.light_pool,
+			tz.vfx_mgr,
+			_bubble_pool,
+			tz.glb_loader.last_validated_uv2_surfaces,
+			tz.glb_loader.last_loaded_surfaces
+		)
 
 
 func start_minigame(game_id: String, rule_preview_secs: float = 3.0, duration_secs: float = 60.0) -> void:
 	if NetworkManager.is_authed:
-		NetworkManager.send_lobby_action("force_start_minigame")
+		NetworkManager.send_lobby_action("force_start_minigame", 0.0, 0.0, 1 if game_id == "tactical_zones" else 0)
 		return
 	GlobalPresentationBus.play_geometric_wipe(func():
-		if game_id == "neon_bomb":
+		if game_id == "tactical_zones":
+			mount_scene(TACTICAL_ZONES_SCENE, {"online": false, "rule_preview_secs": rule_preview_secs})
+		else:
 			mount_scene(NEON_BOMB_SCENE, {
 				"online": false,
 				"rule_preview_secs": rule_preview_secs,
 				"duration_secs": duration_secs,
 			})
 	)
+
+
+func _open_wardrobe() -> void:
+	_wardrobe_overlay.open_for(PlayerRegistry.get_profile(PlayerRegistry.local_slot))
+
+
+func _on_wardrobe_applied(new_name: String, outfit_style: int, color_idx: int) -> void:
+	var prof := PlayerRegistry.get_profile(PlayerRegistry.local_slot)
+	if prof != null:
+		prof.display_name = new_name
+		prof.outfit_style = outfit_style % 4
+		prof.primary_color = AppConstants.get_player_color(color_idx)
+		prof.accent_color = AppConstants.get_player_color((color_idx + 3) % AppConstants.MAX_PLAYERS)
+		PlayerRegistry.roster_changed.emit()
+	if NetworkManager.is_authed:
+		NetworkManager.send_update_profile(new_name, outfit_style)
+	elif _active_scene is SceneTavernLobby:
+		(_active_scene as SceneTavernLobby).rebuild_actors(PlayerRegistry.get_all_profiles())
 
 
 func return_to_lobby_with_wipe() -> void:
@@ -225,6 +278,8 @@ func _on_binary_world_snapshot(_seq_tick: int, players: Array) -> void:
 		(_active_scene as SceneTavernLobby).apply_binary_world_snapshot(players)
 	elif _active_scene is SceneMiniGameNeonBomb:
 		(_active_scene as SceneMiniGameNeonBomb).apply_binary_world_snapshot(players)
+	elif _active_scene is SceneMiniGameTacticalZones:
+		(_active_scene as SceneMiniGameTacticalZones).apply_binary_world_snapshot(players)
 
 
 func _on_server_chat_bubble(slot: int, _display_name: String, text: String) -> void:
@@ -251,6 +306,8 @@ func _on_server_scene_transition(scene_id: String, _game_id: String, rule_previe
 	GlobalPresentationBus.play_geometric_wipe(func():
 		if scene_id == "scene_minigame_neon_bomb":
 			mount_scene(NEON_BOMB_SCENE, {"online": true, "rule_preview_secs": rule_preview_secs})
+		elif scene_id == "scene_minigame_tactical_zones":
+			mount_scene(TACTICAL_ZONES_SCENE, {"online": true, "rule_preview_secs": rule_preview_secs})
 		else:
 			mount_scene(LOBBY_SCENE)
 	)
@@ -259,6 +316,8 @@ func _on_server_scene_transition(scene_id: String, _game_id: String, rule_previe
 func _on_server_minigame_state(state: Dictionary) -> void:
 	if _active_scene is SceneMiniGameNeonBomb:
 		(_active_scene as SceneMiniGameNeonBomb).apply_server_minigame_state(state)
+	elif _active_scene is SceneMiniGameTacticalZones:
+		(_active_scene as SceneMiniGameTacticalZones).apply_server_minigame_state(state)
 
 
 func _on_match_result(result: Dictionary) -> void:
@@ -291,7 +350,7 @@ func _on_local_chat_submitted(text: String) -> void:
 
 func _process(delta: float) -> void:
 	if _active_scene is SceneTavernLobby:
-		(_active_scene as SceneTavernLobby).input_blocked = _connect_overlay.is_typing()
+		(_active_scene as SceneTavernLobby).input_blocked = _connect_overlay.is_typing() or _wardrobe_overlay.is_open()
 	if _result_return_timer > 0.0:
 		_result_return_timer = maxf(0.0, _result_return_timer - delta)
 		_party_overlays.update_result_countdown(_result_return_timer)
@@ -317,20 +376,31 @@ func _unhandled_input(event: InputEvent) -> void:
 				_connect_overlay.show_modal()
 			return
 		elif key == KEY_F7:
-			if _active_scene is SceneTavernLobby and not _connect_overlay.is_typing():
+			if _active_scene is SceneTavernLobby and not _connect_overlay.is_typing() and not _wardrobe_overlay.is_open():
 				start_minigame("neon_bomb")
 			return
+		elif key == KEY_F8:
+			if _wardrobe_overlay.is_open():
+				_wardrobe_overlay.hide_modal()
+			elif not _connect_overlay.is_typing():
+				_open_wardrobe()
+			return
+		elif key == KEY_F9:
+			if _active_scene is SceneTavernLobby and not _connect_overlay.is_typing() and not _wardrobe_overlay.is_open():
+				start_minigame("tactical_zones")
+			return
 		elif key == KEY_ENTER or key == KEY_KP_ENTER:
-			if not _connect_overlay.is_typing():
+			if not _connect_overlay.is_typing() and not _wardrobe_overlay.is_open():
 				_connect_overlay.open_chat()
 				return
 		elif key == KEY_ESCAPE:
-			if _connect_overlay.is_typing():
+			if _connect_overlay.is_typing() or _wardrobe_overlay.is_open():
 				_connect_overlay.hide_modal()
 				_connect_overlay.close_chat()
+				_wardrobe_overlay.hide_modal()
 				return
 
-	if _connect_overlay.is_typing():
+	if _connect_overlay.is_typing() or _wardrobe_overlay.is_open():
 		return
 
 	if event.is_action_pressed("toggle_perf"):

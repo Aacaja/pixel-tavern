@@ -9,6 +9,8 @@ signal wipe_preview_pressed
 signal connect_button_pressed
 signal dj_button_pressed
 signal play_neon_bomb_pressed
+signal play_tactical_zones_pressed
+signal wardrobe_button_pressed
 
 var _roster_bar: HBoxContainer
 var _quality_btn: Button
@@ -17,6 +19,8 @@ var _net_pill: Label
 var _connect_btn: Button
 var _dj_btn: Button
 var _play_btn: Button
+var _tactics_btn: Button
+var _wardrobe_btn: Button
 
 
 func _ready() -> void:
@@ -86,9 +90,19 @@ func _ready() -> void:
 	bh.add_child(hint)
 
 	_play_btn = Button.new()
-	_play_btn.text = "⚡ 开局: 霓虹炸弹 [F7]"
+	_play_btn.text = "⚡ 霓虹炸弹 [F7]"
 	_play_btn.pressed.connect(func(): play_neon_bomb_pressed.emit())
 	bh.add_child(_play_btn)
+
+	_tactics_btn = Button.new()
+	_tactics_btn.text = "♟ 博弈站位 [F9]"
+	_tactics_btn.pressed.connect(func(): play_tactical_zones_pressed.emit())
+	bh.add_child(_tactics_btn)
+
+	_wardrobe_btn = Button.new()
+	_wardrobe_btn.text = "👔 换装 [F8]"
+	_wardrobe_btn.pressed.connect(func(): wardrobe_button_pressed.emit())
+	bh.add_child(_wardrobe_btn)
 
 	_dj_btn = Button.new()
 	_dj_btn.text = "🎵 DJ: Neon Lo-Fi"
@@ -148,6 +162,10 @@ func set_dj_label(track_name: String) -> void:
 func set_lobby_controls_visible(vis: bool) -> void:
 	if _play_btn != null:
 		_play_btn.visible = vis
+	if _tactics_btn != null:
+		_tactics_btn.visible = vis
+	if _wardrobe_btn != null:
+		_wardrobe_btn.visible = vis
 	if _dj_btn != null:
 		_dj_btn.visible = vis
 

@@ -26,7 +26,10 @@
   - **权威服务端玩法卡带 (`crates/server_core/src/games/neon_bomb.rs`)**：实现 `MiniGameEngine` 生命周期契约并挂载进 `dedicated_v3`（60 秒对局、1–2 颗定时霓虹炸弹、0.65s 免疫防抖贴脸冲刺甩锅、最后 15 秒 FEVER 断电缩圈、极限甩锅加分与 `MVP · 拆弹王 / 极限甩锅手 / 首爆倒霉蛋` 颁奖；静态 scratch 镜像依然仅 **657 KB**）。
   - **大厅零等待微玩具与空间化开局**：实装 2 只可抛掷精酿酒杯（弧线飞行 + 搞笑命中闪白）、1 只可踢动滚动大酒桶、DJ 台 4 套现代曲风与全场冷暖/霓虹灯光联动，以及中央发光集结投票区与 `[F7]` 一键开局。
   - **完整 60 秒三层闭环 (`Main.gd` + `Scene_MiniGame_NeonBomb.gd` + `PartyOverlays.gd`)**：跑通 `现代酒馆大厅 → 0.8s 现代几何快切 → 3 秒视觉规则卡 → 60 秒高压霓虹炸弹（最后 15s 全场断电仅留缩圈与炸弹强光） → 8 秒等宽数字战绩颁奖台 → 返回大厅展示胜者 MVP 光环`；全套 Rust 单测 + Godot 4.4.1 `Phase1/2/3` 端到端测试 **35/35 项 100% PASS**。
-- [ ] **Phase 4 — 正式现代写实 PBR 美术精修 + Blender Cycles 烘焙管线 + 玩法扩充与旧卡带按需整合**
+- [x] **Phase 4 — 正式现代写实 PBR 美术精修 + Blender Cycles 烘焙管线 + 潮流换装与轻兵法玩法扩充**
+  - **容器化真实 Blender 3.4.1 Cycles 烘焙与倒角建模 (`tools/blender/build_modern_tavern.py`)**：在 OrbStack Docker 隔离环境中运行真实 Blender Cycles 多反弹光线追踪烘焙，产出 `1024×1024` 含真实吧台/高脚凳/卡座光追接触阴影与冷暖霓虹溢色的 `tavern_lightmap.png`，并导出 3 组倒角工业风 `.glb` 合批（共 11 个表面，100% 通过 `UV1 32 px/m` + 无重叠 `UV2` 双通道校验），宿主机 macOS 零污染。
+  - **聚光灯潮流换装展台 (`WardrobeOverlay.gd` · `[F8]`)**：支持实时切换 4 套现代街头穿搭（共享图集不打断合批）、10 色盲友好高辨识调色板（Palette Swap Shader）与昵称修改，在线模式下同步广播至专服全房。
+  - **第二款 60 秒轻兵法玩法热插拔验证 (`tactical_zones.rs` + `Scene_MiniGame_TacticalZones.gd` · `[F9]`)**：实装 **《10 秒极速博弈站位》**（5 回合×10 秒、末轮 Fever 双倍积分、金库 `≤2人分900 / ≥3人警报0分` vs 稳健保底 `+120` vs 劫掠偷金库 `+260`），严格走 `IMiniGameLifecycle` / `MiniGameEngine` 契约零耦合热插拔接入；全套 Rust 4/4 单测 + Godot 4.4.1 `Phase 1/2/3/4` **40/40 项端到端校验 100% PASS**。
 
 ---
 
