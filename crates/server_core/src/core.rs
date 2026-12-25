@@ -782,7 +782,11 @@ impl ServerCore {
                 }
             }
             "force_start_minigame" => {
-                let gid = if extra == 1 { "tactical_zones" } else { "neon_bomb" };
+                let gid = match extra {
+                    1 => "tactical_zones",
+                    2 => "laser_party",
+                    _ => "neon_bomb",
+                };
                 self.try_start_minigame(&rc, gid, transport);
                 return;
             }

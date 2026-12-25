@@ -7,6 +7,7 @@ extends Node
 const LOBBY_SCENE := preload("res://src/scenes/Scene_TavernLobby.tscn")
 const NEON_BOMB_SCENE := preload("res://src/scenes/Scene_MiniGame_NeonBomb.tscn")
 const TACTICAL_ZONES_SCENE := preload("res://src/scenes/Scene_MiniGame_TacticalZones.tscn")
+const LASER_PARTY_SCENE := preload("res://src/scenes/Scene_MiniGame_LaserParty.tscn")
 const POST_OVERLAY_SHADER := preload("res://shaders/post_overlays.gdshader")
 
 const PIXEL_PRESETS: Array = [
@@ -261,15 +262,50 @@ func mount_scene(packed_scene: PackedScene, match_config: Dictionary = {}) -> vo
 			tz.glb_loader.last_validated_uv2_surfaces,
 			tz.glb_loader.last_loaded_surfaces
 		)
+	elif inst is SceneMiniGameLaserParty:
+		var lp := inst as SceneMiniGameLaserParty
+		_lobby_hud.set_lobby_controls_visible(false)
+		_bubble_pool.setup(lp.camera, lp.actors)
+		lp.rule_preview_tick.connect(func(title: String, secs: float):
+			_party_overlays.show_rule_preview(title, secs)
+		)
+		lp.rule_preview_done.connect(func():
+			_party_overlays.hide_rule_preview()
+		)
+		lp.hud_updated.connect(func(tl: float, alive: int, total: int, fever: bool):
+			_party_overlays.update_match_hud(tl, alive, total, fever)
+		)
+		lp.actor_chat_requested.connect(func(actor: ModernCharacterActor, txt: String):
+			_bubble_pool.show_bubble(actor, txt)
+		)
+		lp.match_finished.connect(_on_match_result)
+		_perf_hud.bind_sources(
+			lp.light_pool,
+			lp.vfx_mgr,
+			_bubble_pool,
+			lp.glb_loader.last_validated_uv2_surfaces,
+			lp.glb_loader.last_loaded_surfaces
+		)
 
 
 func start_minigame(game_id: String, rule_preview_secs: float = 3.0, duration_secs: float = 60.0) -> void:
 	if NetworkManager.is_authed:
-		NetworkManager.send_lobby_action("force_start_minigame", 0.0, 0.0, 1 if game_id == "tactical_zones" else 0)
+		var code := 0
+		if game_id == "tactical_zones":
+			code = 1
+		elif game_id == "laser_party":
+			code = 2
+		NetworkManager.send_lobby_action("force_start_minigame", 0.0, 0.0, code)
 		return
 	GlobalPresentationBus.play_geometric_wipe(func():
 		if game_id == "tactical_zones":
 			mount_scene(TACTICAL_ZONES_SCENE, {"online": false, "rule_preview_secs": rule_preview_secs})
+		elif game_id == "laser_party":
+			mount_scene(LASER_PARTY_SCENE, {
+				"online": false,
+				"rule_preview_secs": rule_preview_secs,
+				"duration_secs": duration_secs,
+			})
 		else:
 			mount_scene(NEON_BOMB_SCENE, {
 				"online": false,
@@ -338,6 +374,8 @@ func _on_binary_world_snapshot(_seq_tick: int, players: Array) -> void:
 		(_active_scene as SceneMiniGameNeonBomb).apply_binary_world_snapshot(players)
 	elif _active_scene is SceneMiniGameTacticalZones:
 		(_active_scene as SceneMiniGameTacticalZones).apply_binary_world_snapshot(players)
+	elif _active_scene is SceneMiniGameLaserParty:
+		(_active_scene as SceneMiniGameLaserParty).apply_binary_world_snapshot(players)
 
 
 func _on_server_chat_bubble(slot: int, _display_name: String, text: String) -> void:
@@ -366,6 +404,8 @@ func _on_server_scene_transition(scene_id: String, _game_id: String, rule_previe
 			mount_scene(NEON_BOMB_SCENE, {"online": true, "rule_preview_secs": rule_preview_secs})
 		elif scene_id == "scene_minigame_tactical_zones":
 			mount_scene(TACTICAL_ZONES_SCENE, {"online": true, "rule_preview_secs": rule_preview_secs})
+		elif scene_id == "scene_minigame_laser_party":
+			mount_scene(LASER_PARTY_SCENE, {"online": true, "rule_preview_secs": rule_preview_secs})
 		else:
 			mount_scene(LOBBY_SCENE)
 	)
@@ -376,6 +416,8 @@ func _on_server_minigame_state(state: Dictionary) -> void:
 		(_active_scene as SceneMiniGameNeonBomb).apply_server_minigame_state(state)
 	elif _active_scene is SceneMiniGameTacticalZones:
 		(_active_scene as SceneMiniGameTacticalZones).apply_server_minigame_state(state)
+	elif _active_scene is SceneMiniGameLaserParty:
+		(_active_scene as SceneMiniGameLaserParty).apply_server_minigame_state(state)
 
 
 func _on_match_result(result: Dictionary) -> void:
@@ -469,6 +511,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif key == KEY_F9:
 			if _active_scene is SceneTavernLobby and not _connect_overlay.is_typing() and not _wardrobe_overlay.is_open():
 				start_minigame("tactical_zones")
+			return
+		elif key == KEY_F10:
+			if _active_scene is SceneTavernLobby and not _connect_overlay.is_typing() and not _wardrobe_overlay.is_open():
+				start_minigame("laser_party")
 			return
 		elif key == KEY_ENTER or key == KEY_KP_ENTER:
 			if not _connect_overlay.is_typing() and not _wardrobe_overlay.is_open():
