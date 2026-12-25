@@ -156,25 +156,28 @@ def pack_shared_uv2(objs):
 
 
 def add_modern_cycles_lights():
-    # Deep moody cozy night ambient (chiaroscuro! dark indigo corners make warm swaying lights POP!)
+    # Cozy moonlit tavern night ambient (warm hearth shadows + cool twilight exterior depth!)
     world = bpy.data.worlds.new("ModernTavernWorld")
     bpy.context.scene.world = world
     world.use_nodes = True
     bg = world.node_tree.nodes.get("Background")
     if bg:
-        bg.inputs["Color"].default_value = (0.06, 0.09, 0.16, 1.0)
-        bg.inputs["Strength"].default_value = 0.14
+        bg.inputs["Color"].default_value = (0.09, 0.08, 0.14, 1.0)
+        bg.inputs["Strength"].default_value = 0.18
 
-    # Dramatic focused warm tavern light pools (2400K-2900K) vs cool moonlit rain windows (6500K)
+    # Rich layered warm tavern night lighting (2300K-2900K candlelight & oak bounce) vs cool moonlit windows (6500K)
     specs = [
-        ("Hearth_Bar_Glow", "POINT", ( 0.0, 1.85, -3.1), (1.0, 0.56, 0.22), 210.0, 0.28),
-        ("Lantern_Pool_L",  "POINT", (-4.2, 3.30,  0.2), (1.0, 0.68, 0.36), 145.0, 0.25),
-        ("Lantern_Pool_R",  "POINT", ( 4.2, 3.30,  0.2), (1.0, 0.68, 0.36), 145.0, 0.25),
-        ("Bar_Backlight",   "AREA",  ( 0.0, 2.20, -4.4), (1.0, 0.60, 0.26), 140.0, 1.4),
-        ("Window_Moon_L",   "AREA",  (-8.6, 2.60,  0.0), (0.30, 0.58, 1.0), 135.0, 2.0),
-        ("Window_Moon_R",   "AREA",  ( 8.6, 2.60,  0.0), (0.30, 0.58, 1.0), 115.0, 2.0),
-        ("Neon_Teal",       "POINT", ( 5.8, 2.30, -4.6), (0.14, 0.85, 0.88), 75.0, 0.25),
-        ("Neon_Rose",       "POINT", (-6.2, 2.00, -3.2), (1.0, 0.32, 0.42), 70.0, 0.25),
+        ("Hearth_Bar_Glow",   "POINT", ( 0.0, 1.95, -3.0), (1.00, 0.56, 0.20), 260.0, 0.34),
+        ("Center_Chandelier", "POINT", ( 0.0, 3.65,  0.6), (1.00, 0.68, 0.32), 230.0, 0.35),
+        ("Lantern_Pool_L",    "POINT", (-4.3, 3.25,  0.3), (1.00, 0.64, 0.28), 195.0, 0.32),
+        ("Lantern_Pool_R",    "POINT", ( 4.3, 3.25,  0.3), (1.00, 0.64, 0.28), 195.0, 0.32),
+        ("Booth_Candle_L",    "POINT", (-6.9, 1.35,  0.4), (1.00, 0.54, 0.18),  85.0, 0.18),
+        ("Booth_Candle_R",    "POINT", ( 6.9, 1.35,  0.4), (1.00, 0.54, 0.18),  85.0, 0.18),
+        ("Bar_Backlight",     "AREA",  ( 0.0, 2.30, -4.4), (1.00, 0.64, 0.26), 190.0, 1.6),
+        ("Sconce_Wall_L",     "POINT", (-3.2, 2.65, -4.9), (1.00, 0.58, 0.22), 105.0, 0.20),
+        ("Sconce_Wall_R",     "POINT", ( 3.2, 2.65, -4.9), (1.00, 0.58, 0.22), 105.0, 0.20),
+        ("Window_Moon_L",     "AREA",  (-8.8, 2.70,  0.0), (0.30, 0.56, 1.00), 120.0, 2.2),
+        ("Window_Moon_R",     "AREA",  ( 8.8, 2.70,  0.0), (0.30, 0.56, 1.00), 110.0, 2.2),
     ]
     for name, ltype, (gx, gy, gz), col, energy, size in specs:
         ldata = bpy.data.lights.new(name=name, type=ltype)
@@ -254,18 +257,22 @@ def export_single_glb(obj, out_path: str):
 def main():
     clear_scene()
 
-    # Pre-register matte neutral diffuse proxies so Cycles bakes true clean irradiance bounce
-    get_or_create_mat("mat_terrazzo_floor", (0.58, 0.60, 0.64, 1.0), 0.0, 0.30)
-    get_or_create_mat("mat_red_brick", (0.62, 0.42, 0.38, 1.0), 0.0, 0.85)
-    get_or_create_mat("mat_walnut_wood", (0.58, 0.44, 0.34, 1.0), 0.0, 0.50)
-    get_or_create_mat("mat_brushed_steel", (0.72, 0.74, 0.78, 1.0), 0.2, 0.30)
-    get_or_create_mat("mat_matte_leather", (0.38, 0.44, 0.48, 1.0), 0.0, 0.80)
-    get_or_create_mat("mat_neon_emissive", (0.30, 0.34, 0.42, 1.0), 0.0, 0.12)
-    get_or_create_mat("mat_night_window", (0.20, 0.28, 0.40, 1.0), 0.0, 0.15)
+    # Pre-register warm diffuse proxies so Cycles bakes lush honey-oak & firelight indirect bounce!
+    get_or_create_mat("mat_terrazzo_floor", (0.72, 0.52, 0.34, 1.0), 0.0, 0.78)
+    get_or_create_mat("mat_tavern_rug", (0.64, 0.28, 0.26, 1.0), 0.0, 0.92)
+    get_or_create_mat("mat_red_brick", (0.68, 0.44, 0.36, 1.0), 0.0, 0.85)
+    get_or_create_mat("mat_walnut_wood", (0.62, 0.45, 0.32, 1.0), 0.0, 0.58)
+    get_or_create_mat("mat_brushed_steel", (0.70, 0.68, 0.66, 1.0), 0.2, 0.34)
+    get_or_create_mat("mat_matte_leather", (0.54, 0.36, 0.28, 1.0), 0.0, 0.80)
+    get_or_create_mat("mat_neon_emissive", (0.38, 0.34, 0.32, 1.0), 0.0, 0.16)
+    get_or_create_mat("mat_night_window", (0.18, 0.26, 0.42, 1.0), 0.0, 0.15)
 
-    # 1. Static Shell (Beveled industrial craft-beer taproom architecture)
+    # 1. Static Shell (Cozy Warm Honey-Oak Planks + Tapestry Rugs + Exposed Brick & Timber Framing)
     shell_parts = [
         make_box_mesh("Floor", (0, -0.1, 0), (20.0, 0.2, 12.0), "mat_terrazzo_floor"),
+        make_box_mesh("CentralTavernRug", (0.0, 0.008, 0.75), (6.8, 0.016, 3.8), "mat_tavern_rug", 0.006),
+        make_box_mesh("BoothRugL", (-6.3, 0.007, 0.4), (2.2, 0.014, 3.6), "mat_tavern_rug", 0.005),
+        make_box_mesh("BoothRugR", ( 6.3, 0.007, 0.4), (2.2, 0.014, 3.6), "mat_tavern_rug", 0.005),
         make_box_mesh("BackWall_L", (-6.4, 2.4, -5.8), (7.2, 4.8, 0.4), "mat_red_brick"),
         make_box_mesh("BackWall_C", ( 0.0, 2.4, -5.8), (5.6, 4.8, 0.4), "mat_red_brick"),
         make_box_mesh("BackWall_R", ( 6.4, 2.4, -5.8), (7.2, 4.8, 0.4), "mat_red_brick"),

@@ -123,41 +123,82 @@ def height_to_normal(height_grid: List[List[float]], strength: float) -> Canvas:
 def generate_pbr_textures() -> None:
     rng = random.Random(20260301)
 
-    # 2.1 Moody Polished Dark-Slate Terrazzo Floor (deep rich base so warm flickering firelight & heroes POP!)
-    albedo = Canvas(TILE_PX, TILE_PX, (34, 38, 46, 255))
-    rough = Canvas(TILE_PX, TILE_PX, (64, 64, 64, 255))
+    # 2.1 Warm Aged Honey-Oak Wide-Plank Tavern Floor (matte oiled wood, roughness 0.72-0.84, ZERO cold black glare!)
+    albedo = Canvas(TILE_PX, TILE_PX, (124, 78, 44, 255))
+    rough = Canvas(TILE_PX, TILE_PX, (196, 196, 196, 255))
     metal = Canvas(TILE_PX, TILE_PX, (0, 0, 0, 255))
-    hgrid = [[0.5 for _ in range(TILE_PX)] for _ in range(TILE_PX)]
-    for y in range(TILE_PX):
-        for x in range(TILE_PX):
-            n = rng.randint(-3, 3)
-            # Subtle expansion joint every 32px (1.0m architectural stone/terrazzo slabs)
-            is_seam = (x == 0 or y == 0 or x == 32 or y == 32)
-            if is_seam:
-                albedo.set_px(x, y, (20, 23, 30, 255))
-                rough.set_px(x, y, (165, 165, 165, 255))
-                hgrid[y][x] = 0.20
-            else:
-                base = (34 + n, 38 + n, 46 + n, 255)
-                albedo.set_px(x, y, base)
-                rv = 58 + rng.randint(-8, 12)  # ~0.23 polished sheen -> gorgeous flickering light reflections!
-                rough.set_px(x, y, (rv, rv, rv, 255))
-                hgrid[y][x] = 0.52 + n * 0.008
-    # Fine warm/cool stone aggregate flecks
-    chip_cols = [(50, 54, 64, 255), (26, 30, 38, 255), (60, 52, 48, 255), (44, 52, 62, 255)]
-    for _ in range(52):
-        cx, cy = rng.randint(2, TILE_PX - 3), rng.randint(2, TILE_PX - 3)
-        if cx in (0, 32) or cy in (0, 32):
-            continue
-        col = rng.choice(chip_cols)
-        albedo.set_px(cx, cy, col)
-        if rng.random() < 0.35:
-            albedo.set_px(cx + 1, cy, col)
-        rough.set_px(cx, cy, (54, 54, 54, 255))  # polished aggregate glint
+    hgrid = [[0.55 for _ in range(TILE_PX)] for _ in range(TILE_PX)]
+    plank_tones = [
+        (134, 86, 48), (118, 72, 40), (144, 94, 54), (112, 68, 38),
+        (128, 82, 46), (138, 88, 50), (120, 74, 42), (132, 84, 48),
+    ]
+    for p_idx in range(8):
+        y0 = p_idx * 8
+        br, bg, bb = plank_tones[p_idx]
+        joint_x = (p_idx * 23 + 12) % TILE_PX
+        for dy in range(8):
+            yy = y0 + dy
+            for x in range(TILE_PX):
+                is_h_seam = (dy == 0)
+                is_v_seam = (x == joint_x)
+                if is_h_seam or is_v_seam:
+                    albedo.set_px(x, yy, (58, 34, 20, 255))
+                    rough.set_px(x, yy, (230, 230, 230, 255))
+                    hgrid[yy][x] = 0.22
+                else:
+                    # Organic warm honey-oak woodgrain fibers + gentle knot ripple
+                    grain = int(math.sin((x + p_idx * 17) * 0.28 + math.sin(dy * 0.8) * 1.4) * 6) + rng.randint(-3, 3)
+                    bevel_shade = 5 if dy == 1 else (-6 if dy == 7 else 0)
+                    r = br + grain + bevel_shade
+                    g = bg + int(grain * 0.72) + bevel_shade
+                    b = bb + int(grain * 0.45) + (bevel_shade // 2)
+                    albedo.set_px(x, yy, (r, g, b, 255))
+                    rv = 184 + rng.randint(-12, 24)  # ~0.72-0.82 warm matte oiled wood (NO mirror black glare!)
+                    rough.set_px(x, yy, (rv, rv, rv, 255))
+                    hgrid[yy][x] = 0.58 + grain * 0.012
+        # Subtle rustic wrought-iron plank nails flanking each end-seam
+        for nx in ((joint_x - 2) % TILE_PX, (joint_x + 2) % TILE_PX):
+            for ny in (y0 + 2, y0 + 5):
+                albedo.set_px(nx, ny, (68, 44, 30, 255))
+                hgrid[ny][nx] = 0.38
     albedo.save(PBR_DIR / "terrazzo_albedo.png")
-    height_to_normal(hgrid, 1.4).save(PBR_DIR / "terrazzo_normal.png")
+    height_to_normal(hgrid, 1.8).save(PBR_DIR / "terrazzo_normal.png")
     rough.save(PBR_DIR / "terrazzo_roughness.png")
     metal.save(PBR_DIR / "terrazzo_metallic.png")
+
+    # 2.1b Cozy Woven Crimson & Gold Tavern Tapestry Rug (matte cloth roughness 0.90-0.96)
+    rug_alb = Canvas(TILE_PX, TILE_PX, (124, 32, 36, 255))
+    rug_rgh = Canvas(TILE_PX, TILE_PX, (236, 236, 236, 255))
+    rug_met = Canvas(TILE_PX, TILE_PX, (0, 0, 0, 255))
+    rug_hg = [[0.5 for _ in range(TILE_PX)] for _ in range(TILE_PX)]
+    for y in range(TILE_PX):
+        for x in range(TILE_PX):
+            weave = 6 if ((x + y) % 2 == 0) else -6
+            bx = min(x, TILE_PX - 1 - x)
+            by = min(y, TILE_PX - 1 - y)
+            bmin = min(bx, by)
+            if bmin in (2, 3, 7):
+                # Warm antique gold woven border
+                rug_alb.set_px(x, y, (214 + weave, 162 + weave, 68 + weave // 2, 255))
+                rug_hg[y][x] = 0.70
+            elif bmin in (4, 5, 6):
+                # Deep midnight-navy inner trim band
+                rug_alb.set_px(x, y, (42 + weave, 46, 68 + weave, 255))
+                rug_hg[y][x] = 0.56
+            elif ((x % 16 == 8 and abs(y % 16 - 8) <= 3) or (y % 16 == 8 and abs(x % 16 - 8) <= 3)):
+                # Warm amber-gold diamond tapestry weave pattern
+                rug_alb.set_px(x, y, (194 + weave, 134 + weave, 56, 255))
+                rug_hg[y][x] = 0.65
+            else:
+                # Rich warm burgundy tavern carpet field
+                rug_alb.set_px(x, y, (126 + weave + rng.randint(-3, 3), 34 + weave // 2, 38 + weave // 2, 255))
+                rug_hg[y][x] = 0.48 + weave * 0.015
+            rv = 232 + rng.randint(-8, 12)
+            rug_rgh.set_px(x, y, (rv, rv, rv, 255))
+    rug_alb.save(PBR_DIR / "tavern_rug_albedo.png")
+    height_to_normal(rug_hg, 2.2).save(PBR_DIR / "tavern_rug_normal.png")
+    rug_rgh.save(PBR_DIR / "tavern_rug_roughness.png")
+    rug_met.save(PBR_DIR / "tavern_rug_metallic.png")
 
     # 2.2 Weathered Industrial Red Brick Wall (roughness 0.78-0.92, metallic 0)
     albedo = Canvas(TILE_PX, TILE_PX, (64, 58, 60, 255))
@@ -237,9 +278,9 @@ def generate_pbr_textures() -> None:
     rough.save(PBR_DIR / "steel_roughness.png")
     metal.save(PBR_DIR / "steel_metallic.png")
 
-    # 2.5 Matte Tufted Dark-Slate / Deep-Teal Leather Booth (roughness 0.70-0.88, metallic 0)
-    albedo = Canvas(TILE_PX, TILE_PX, (46, 58, 66, 255))
-    rough = Canvas(TILE_PX, TILE_PX, (196, 196, 196, 255))
+    # 2.5 Warm Saddle-Leather / Aged Cognac Booths (cozy night tavern seating, roughness 0.72-0.86)
+    albedo = Canvas(TILE_PX, TILE_PX, (96, 54, 36, 255))
+    rough = Canvas(TILE_PX, TILE_PX, (198, 198, 198, 255))
     metal = Canvas(TILE_PX, TILE_PX, (0, 0, 0, 255))
     hgrid = [[0.6 for _ in range(TILE_PX)] for _ in range(TILE_PX)]
     for y in range(TILE_PX):
@@ -250,12 +291,12 @@ def generate_pbr_textures() -> None:
             tuft = (abs(tx - 8) <= 1 and abs(ty - 8) <= 1)
             j = rng.randint(-3, 3)
             if seam or tuft:
-                albedo.set_px(x, y, (30, 38, 46, 255))
-                rough.set_px(x, y, (228, 228, 228, 255))
+                albedo.set_px(x, y, (56, 30, 20, 255))
+                rough.set_px(x, y, (230, 230, 230, 255))
                 hgrid[y][x] = 0.25
             else:
-                albedo.set_px(x, y, (46 + j, 60 + j, 70 + j, 255))
-                rv = 186 + rng.randint(-12, 18)
+                albedo.set_px(x, y, (98 + j, 56 + j, 36 + j // 2, 255))
+                rv = 188 + rng.randint(-10, 18)
                 rough.set_px(x, y, (rv, rv, rv, 255))
                 hgrid[y][x] = 0.66 + j * 0.01
     albedo.save(PBR_DIR / "leather_albedo.png")

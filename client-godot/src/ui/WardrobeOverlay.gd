@@ -5,6 +5,7 @@ extends Control
 ## and live nickname update synced straight to PlayerRegistry & Dedicated Server!
 
 signal profile_applied(display_name: String, outfit_style: int, color_idx: int)
+signal preview_emote_requested(anim_name: String)
 
 const OUTFIT_NAMES: Array[String] = [
 	"圣殿骑士 · Silver Paladin",
@@ -12,6 +13,15 @@ const OUTFIT_NAMES: Array[String] = [
 	"影刃游侠 · Shadow Rogue",
 	"酒馆诗人 · Tavern Bard",
 	"猫耳炼金 · Cat-Ear Alchemist",
+]
+
+const PREVIEW_EMOTES: Array = [
+	{"id": "Idle", "label": "待机"},
+	{"id": "Wave", "label": "挥手 [1]"},
+	{"id": "Cheer", "label": "欢呼 [2]"},
+	{"id": "Dance", "label": "跳舞 [3]"},
+	{"id": "Action", "label": "招牌 [4]"},
+	{"id": "Sit", "label": "坐下 [5]"},
 ]
 
 var _backdrop: ColorRect
@@ -86,7 +96,7 @@ func _ready() -> void:
 	vb.add_child(_name_edit)
 
 	var out_lbl := Label.new()
-	out_lbl.text = "选择现代服装轮廓（共享图集 · 零合批打断）"
+	out_lbl.text = "选择 3D 奇幻英雄模型（Blender 骨骼建模 · 9 套动作）"
 	out_lbl.add_theme_font_size_override("font_size", 12)
 	out_lbl.add_theme_color_override("font_color", AppConstants.UI_TEXT_MUTED)
 	vb.add_child(out_lbl)
@@ -107,6 +117,23 @@ func _ready() -> void:
 		)
 		out_grid.add_child(b)
 		_outfit_btns.append(b)
+
+	var emo_lbl := Label.new()
+	emo_lbl.text = "3D 动作预览（点击立即在场景中演绎）"
+	emo_lbl.add_theme_font_size_override("font_size", 12)
+	emo_lbl.add_theme_color_override("font_color", AppConstants.UI_TEXT_MUTED)
+	vb.add_child(emo_lbl)
+
+	var emo_row := HBoxContainer.new()
+	emo_row.add_theme_constant_override("separation", 6)
+	vb.add_child(emo_row)
+	for em in PREVIEW_EMOTES:
+		var eb := Button.new()
+		eb.text = em["label"]
+		eb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var anim_id: String = em["id"]
+		eb.pressed.connect(func(): preview_emote_requested.emit(anim_id))
+		emo_row.add_child(eb)
 
 	var col_lbl := Label.new()
 	col_lbl.text = "10 色盲友好高辨识专属色板（Palette Swap Shader）"

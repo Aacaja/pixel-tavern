@@ -71,21 +71,23 @@ func _get_or_create_material(mat_name: String) -> ShaderMaterial:
 
 	match key:
 		"mat_terrazzo_floor":
-			_bind_pbr(mat, "terrazzo", 0.30, 0.92, 0.0, 0.68, 0.0, true)
+			_bind_pbr(mat, "terrazzo", 0.36, 1.0, 0.0, 0.56, 0.0, true)
+		"mat_tavern_rug":
+			_bind_pbr(mat, "tavern_rug", 0.44, 1.0, 0.0, 0.54, 0.0, true)
 		"mat_red_brick":
-			_bind_pbr(mat, "brick", 0.68, 1.0, 0.0, 0.72, 0.0, true)
+			_bind_pbr(mat, "brick", 0.68, 1.0, 0.0, 0.58, 0.0, true)
 		"mat_walnut_wood":
-			_bind_pbr(mat, "walnut", 0.38, 0.92, 0.0, 0.78, 0.0, true)
+			_bind_pbr(mat, "walnut", 0.38, 0.96, 0.0, 0.62, 0.0, true)
 		"mat_brushed_steel":
-			_bind_pbr(mat, "steel", 0.32, 0.95, 0.95, 0.65, 0.0, true)
+			_bind_pbr(mat, "steel", 0.32, 0.95, 0.92, 0.52, 0.0, true)
 		"mat_matte_leather":
-			_bind_pbr(mat, "leather", 0.35, 1.0, 0.0, 0.70, 0.0, true)
+			_bind_pbr(mat, "leather", 0.38, 1.0, 0.0, 0.58, 0.0, true)
 		"mat_neon_emissive":
-			_bind_pbr(mat, "neon_bar", 0.0, 0.85, 0.15, 0.45, 2.25, false, true)
+			_bind_pbr(mat, "neon_bar", 0.0, 0.85, 0.15, 0.45, 1.85, false, true)
 		"mat_night_window":
-			_bind_pbr(mat, "city_window", 0.0, 0.55, 0.0, 0.20, 1.25, false, true)
+			_bind_pbr(mat, "city_window", 0.0, 0.55, 0.0, 0.22, 1.25, false, true)
 		_:
-			_bind_pbr(mat, "terrazzo", 0.30, 0.92, 0.0, 0.68, 0.0, true)
+			_bind_pbr(mat, "terrazzo", 0.36, 1.0, 0.0, 0.56, 0.0, true)
 
 	_material_cache[key] = mat
 	return mat

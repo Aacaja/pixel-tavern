@@ -43,6 +43,11 @@ func _run_all() -> void:
 			lobby.glb_loader.last_loaded_surfaces,
 		]
 	)
+	var anims := lobby.actors[0].get_available_animations()
+	_assert(
+		anims.size() >= 9 and anims.has("Wave") and anims.has("Dance") and anims.has("Cheer") and anims.has("Action"),
+		"3D Blender fantasy hero rigged with >= 9 skeletal animations (found=%d)" % anims.size()
+	)
 
 	# 2. Verify Spotlight Wardrobe profile & palette swap update
 	main_inst._on_wardrobe_applied("CyberBartender", 3, 4)

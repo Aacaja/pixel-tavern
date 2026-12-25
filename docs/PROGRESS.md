@@ -30,6 +30,10 @@
   - **容器化真实 Blender 3.4.1 Cycles 烘焙与倒角建模 (`tools/blender/build_modern_tavern.py`)**：在 OrbStack Docker 隔离环境中运行真实 Blender Cycles 多反弹光线追踪烘焙，产出 `1024×1024` 含真实吧台/高脚凳/卡座光追接触阴影与冷暖霓虹溢色的 `tavern_lightmap.png`，并导出 3 组倒角工业风 `.glb` 合批（共 11 个表面，100% 通过 `UV1 32 px/m` + 无重叠 `UV2` 双通道校验），宿主机 macOS 零污染。
   - **聚光灯潮流换装展台 (`WardrobeOverlay.gd` · `[F8]`)**：支持实时切换 4 套现代街头穿搭（共享图集不打断合批）、10 色盲友好高辨识调色板（Palette Swap Shader）与昵称修改，在线模式下同步广播至专服全房。
   - **第二款 60 秒轻兵法玩法热插拔验证 (`tactical_zones.rs` + `Scene_MiniGame_TacticalZones.gd` · `[F9]`)**：实装 **《10 秒极速博弈站位》**（5 回合×10 秒、末轮 Fever 双倍积分、金库 `≤2人分900 / ≥3人警报0分` vs 稳健保底 `+120` vs 劫掠偷金库 `+260`），严格走 `IMiniGameLifecycle` / `MiniGameEngine` 契约零耦合热插拔接入；全套 Rust 4/4 单测 + Godot 4.4.1 `Phase 1/2/3/4` **40/40 项端到端校验 100% PASS**。
+- [x] **Phase 4.2 — 独立 Blender 真 3D 奇幻英雄骨骼建模 + 9 套动作 + 暖木夜晚酒馆光影精修**
+  - **独立 Blender 3D 骨骼建模 (`tools/blender/build_fantasy_characters.py`)**：彻底告别 2D 扁平纸片，直接在 Blender 3.4.1 中独立建模并绑定 12 骨骼骨架（`Skeleton3D`），导出 5 款真 3D 奇幻英雄 `.glb`（`hero_paladin` 圣殿骑士 / `hero_mage` 奥术魔导 / `hero_rogue` 影刃游侠 / `hero_bard` 酒馆诗人 / `hero_alchemist` 猫耳炼金，配 3D 剑盾/发光法杖/双匕首/木质鲁特琴/猫耳猫尾与发光药瓶、自绘 JRPG 表情贴图与真实 3D 阴影）。
+  - **9 套丰富骨骼动作与交互**：为每位 3D 英雄内置 `Idle / Walk / Dash / Wave / Cheer / Dance / Action（职业专属挥剑/施法/弹琴/举瓶） / Sit / Stun` 9 套流畅过渡动作；大厅支持 `1-5` 快捷键触发动作表情、`[F8]` 换装展台实时动作预览，以及 9 名 AI 伙伴差异化酒馆生活演出。
+  - **暖木地板与夜晚酒馆氛围升级**：将冷暗反光水磨石地板重制为**哑光暖色蜂蜜橡木宽木板（roughness 0.72–0.84）+ 中央与卡座红金编织酒馆挂毯地毯 + 温暖干邑皮革卡座**；重新烘焙暖金火光 Cycles `1024×1024` Lightmap，新增 **3 盏钟摆摇曳黄铜吊灯 + 吧台跳动炉火盆 + 8 处桌台与砖柱摇曳蜡烛 + 双侧冷蓝月光窗束 + 64 颗漂浮火星**（实时动态点光仍严格受控 `≤ 6` 红线内）。
 
 ---
 

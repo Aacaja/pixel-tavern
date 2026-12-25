@@ -111,6 +111,12 @@ func _ready() -> void:
 	_wardrobe_overlay = WardrobeOverlay.new()
 	_wardrobe_overlay.name = "WardrobeOverlay"
 	_wardrobe_overlay.profile_applied.connect(_on_wardrobe_applied)
+	_wardrobe_overlay.preview_emote_requested.connect(func(anim_name: String):
+		if _active_scene is SceneTavernLobby:
+			var lobby := _active_scene as SceneTavernLobby
+			if lobby.local_actor != null:
+				lobby.local_actor.trigger_emote(anim_name, 3.0)
+	)
 	ui_root.add_child(_wardrobe_overlay)
 	_wardrobe_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
