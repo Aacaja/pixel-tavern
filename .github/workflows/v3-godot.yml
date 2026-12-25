@@ -3,6 +3,7 @@ name: Build & Verify Pixel Tavern v3 (Godot 4.4)
 on:
   push:
     branches: [ "v3/**" ]
+    tags: [ "v3.*" ]
   pull_request:
     branches: [ "v3/**" ]
   workflow_dispatch:
@@ -86,7 +87,7 @@ jobs:
   publish-v3-release:
     name: Publish New v3.0.x Release (Never Overwrites v2.0.x)
     needs: [ verify-and-export ]
-    if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
+    if: startsWith(github.ref, 'refs/tags/v3.') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
@@ -98,13 +99,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CUSTOM_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
-          if [ -n "${CUSTOM_TAG}" ]; then
+          if [ "${REF_TYPE}" = "tag" ]; then
+            TAG="${REF_NAME}"
+          elif [ -n "${CUSTOM_TAG}" ]; then
             TAG="${CUSTOM_TAG}"
           else
             TAG="v3.0.${GITHUB_RUN_NUMBER}-alpha"
           fi
-          # Safety guard: refuse to ever touch any v2.x or existing tag!
+          # Safety guard: refuse to ever touch any v2.x or existing release!
           if [[ "${TAG}" != v3.* ]]; then
             echo "Refusing non-v3 release tag: ${TAG}" >&2
             exit 1
@@ -118,7 +123,7 @@ jobs:
             release-assets/windows/PixelTavernV3.exe \
             release-assets/macos/PixelTavernV3-macOS.zip \
             --target "${GITHUB_SHA}" \
-            --title "Pixel Tavern ${TAG} (${SHORT_SHA})" \
-            --notes "Modern HD-2D v3 native desktop build (Godot 4.4 Forward+). Independent from v2.0.x releases." \
+            --title "Pixel Tavern ${TAG} (${SHORT_SHA}) · 精致 3D 像素酒馆预览版" \
+            --notes "Pixel Tavern v3 独立架构预发布版（Godot 4.4 Forward+ 双端客户端 + Rust 无头专服框架，完全独立于 v2.0.x 正式版）。包含 5 大 KayKit CC0 精雕 3D 像素英雄（76 套骨骼动作）、Bayer 像素抖动与 1px 彩色描边、F3 三档像素密度切换、暖木夜色酒馆与 11 款精雕道具、实时 Top 5 排行榜大屏、F8 换装台及《高压霓虹炸弹》《10 秒极速博弈站位》原型。" \
             --prerelease \
             --repo "${GITHUB_REPOSITORY}"
