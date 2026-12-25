@@ -91,6 +91,14 @@ func _get_or_create_material(mat_name: String) -> ShaderMaterial:
 	return mat
 
 
+func set_global_lightmap_multiplier(mul: float) -> void:
+	for key in _material_cache.keys():
+		var mat: ShaderMaterial = _material_cache[key]
+		if mat != null:
+			var base_lm := 0.55 if key == "mat_neon_emissive" else (0.25 if key == "mat_night_window" else 1.05)
+			mat.set_shader_parameter("lightmap_strength", base_lm * mul)
+
+
 func _bind_pbr(
 	mat: ShaderMaterial,
 	prefix: String,

@@ -69,7 +69,7 @@ func _build_rule_card() -> void:
 	tips.alignment = BoxContainer.ALIGNMENT_CENTER
 	tips.add_theme_constant_override("separation", 10)
 	vb.add_child(tips)
-	for tip_text in ["⚡ Space 冲刺贴脸甩锅", "💥 倒计时归零炸飞出局", "🔥 最后 15 秒断电缩圈"]:
+	for tip_text in ["Space 冲刺贴脸甩锅", "倒计时归零炸飞出局", "最后 15 秒断电缩圈"]:
 		var p := PanelContainer.new()
 		p.add_theme_stylebox_override("panel", ModernTheme.make_pill_box(Color("#1D2334EE"), AppConstants.UI_BORDER_HAIRLINE, 12, 6))
 		var l := Label.new()

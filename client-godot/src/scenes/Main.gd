@@ -50,15 +50,22 @@ func _ready() -> void:
 	_post_rect.material = _post_mat
 	post_layer.add_child(_post_rect)
 
-	# Modern Party UI Layer
+	# Modern Party UI Layer (single full-rect Control root so every child anchor centers cleanly at 1280x720!)
 	_ui_layer = CanvasLayer.new()
 	_ui_layer.name = "ModernPartyUILayer"
 	_ui_layer.layer = 10
 	add_child(_ui_layer)
 
+	var ui_root := Control.new()
+	ui_root.name = "UIRoot"
+	ui_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_ui_layer.add_child(ui_root)
+
 	_bubble_pool = PillBubblePool.new()
 	_bubble_pool.name = "PillBubblePool"
-	_ui_layer.add_child(_bubble_pool)
+	ui_root.add_child(_bubble_pool)
+	_bubble_pool.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	_lobby_hud = LobbyHud.new()
 	_lobby_hud.name = "LobbyHud"
@@ -70,20 +77,22 @@ func _ready() -> void:
 	_lobby_hud.play_neon_bomb_pressed.connect(func(): start_minigame("neon_bomb"))
 	_lobby_hud.play_tactical_zones_pressed.connect(func(): start_minigame("tactical_zones"))
 	_lobby_hud.wardrobe_button_pressed.connect(_open_wardrobe)
-	_ui_layer.add_child(_lobby_hud)
+	ui_root.add_child(_lobby_hud)
+	_lobby_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	_party_overlays = PartyOverlays.new()
 	_party_overlays.name = "PartyOverlays"
 	_party_overlays.skip_result_pressed.connect(func(): return_to_lobby_with_wipe())
-	_ui_layer.add_child(_party_overlays)
+	ui_root.add_child(_party_overlays)
+	_party_overlays.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	_perf_hud = PerfHud.new()
 	_perf_hud.name = "PerfHud"
-	_perf_hud.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	ui_root.add_child(_perf_hud)
+	_perf_hud.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	_perf_hud.offset_left = -286
 	_perf_hud.offset_top = 16
 	_perf_hud.offset_right = -18
-	_ui_layer.add_child(_perf_hud)
 
 	_connect_overlay = ConnectOverlay.new()
 	_connect_overlay.name = "ConnectOverlay"
@@ -96,12 +105,14 @@ func _ready() -> void:
 		return_to_lobby_with_wipe()
 	)
 	_connect_overlay.chat_submitted.connect(_on_local_chat_submitted)
-	_ui_layer.add_child(_connect_overlay)
+	ui_root.add_child(_connect_overlay)
+	_connect_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	_wardrobe_overlay = WardrobeOverlay.new()
 	_wardrobe_overlay.name = "WardrobeOverlay"
 	_wardrobe_overlay.profile_applied.connect(_on_wardrobe_applied)
-	_ui_layer.add_child(_wardrobe_overlay)
+	ui_root.add_child(_wardrobe_overlay)
+	_wardrobe_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	GlobalPresentationBus.grayscale_toggled.connect(_on_grayscale_toggled)
 	GlobalPresentationBus.wipe_progress_changed.connect(_on_wipe_progress)

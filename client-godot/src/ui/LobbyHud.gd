@@ -90,22 +90,22 @@ func _ready() -> void:
 	bh.add_child(hint)
 
 	_play_btn = Button.new()
-	_play_btn.text = "⚡ 霓虹炸弹 [F7]"
+	_play_btn.text = "霓虹炸弹 [F7]"
 	_play_btn.pressed.connect(func(): play_neon_bomb_pressed.emit())
 	bh.add_child(_play_btn)
 
 	_tactics_btn = Button.new()
-	_tactics_btn.text = "♟ 博弈站位 [F9]"
+	_tactics_btn.text = "博弈站位 [F9]"
 	_tactics_btn.pressed.connect(func(): play_tactical_zones_pressed.emit())
 	bh.add_child(_tactics_btn)
 
 	_wardrobe_btn = Button.new()
-	_wardrobe_btn.text = "👔 换装 [F8]"
+	_wardrobe_btn.text = "换装 [F8]"
 	_wardrobe_btn.pressed.connect(func(): wardrobe_button_pressed.emit())
 	bh.add_child(_wardrobe_btn)
 
 	_dj_btn = Button.new()
-	_dj_btn.text = "🎵 DJ: Neon Lo-Fi"
+	_dj_btn.text = "DJ: Neon Lo-Fi"
 	_dj_btn.pressed.connect(func(): dj_button_pressed.emit())
 	bh.add_child(_dj_btn)
 

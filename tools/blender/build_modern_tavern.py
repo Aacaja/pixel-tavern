@@ -314,14 +314,14 @@ def main():
     furn_parts.append(make_box_mesh("TvScreen", (5.8, 2.45, -5.36), (3.15, 1.58, 0.04), "mat_neon_emissive"))
     furn_obj = join_group(furn_parts, "StaticTavernFurniture")
 
-    # 3. Foreground Industrial Framing (Overhead ducts, caged Edison shades, corner planters)
+    # 3. Foreground Industrial Framing (Framed cleanly at top lens edge & bottom corners, ZERO mid-screen obstruction!)
     fg_parts = [
-        make_box_mesh("FgDuct", (0.0, 4.45, 4.6), (20.0, 0.32, 0.32), "mat_brushed_steel", 0.02),
-        make_box_mesh("FgPlanterL", (-8.4, 0.55, 5.4), (2.4, 1.1, 0.6), "mat_walnut_wood", 0.03),
-        make_box_mesh("FgPlanterR", ( 8.4, 0.55, 5.4), (2.4, 1.1, 0.6), "mat_walnut_wood", 0.03),
+        make_box_mesh("FgDuct", (0.0, 6.25, 5.2), (22.0, 0.30, 0.30), "mat_brushed_steel", 0.02),
+        make_box_mesh("FgPlanterL", (-8.8, 0.55, 5.5), (2.2, 1.05, 0.55), "mat_walnut_wood", 0.03),
+        make_box_mesh("FgPlanterR", ( 8.8, 0.55, 5.5), (2.2, 1.05, 0.55), "mat_walnut_wood", 0.03),
     ]
-    for lx in (-4.6, 0.0, 4.6):
-        fg_parts.append(make_cyl_mesh(f"PendantShade_{lx}", (lx, 4.02, 4.15), 0.34, 0.24, "mat_brushed_steel", 12))
+    for lx in (-4.8, 0.0, 4.8):
+        fg_parts.append(make_cyl_mesh(f"PendantShade_{lx}", (lx, 5.75, 4.9), 0.34, 0.22, "mat_brushed_steel", 12))
     fg_obj = join_group(fg_parts, "StaticTavernForeground")
 
     all_objs = [shell_obj, furn_obj, fg_obj]

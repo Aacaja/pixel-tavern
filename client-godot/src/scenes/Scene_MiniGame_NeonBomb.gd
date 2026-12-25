@@ -394,10 +394,12 @@ func _process(delta: float) -> void:
 	else:
 		_step_offline_bomb_rules(delta)
 
-	# Modern HD-2D Fever Blackout Lighting Transition!
-	var target_dir_energy := 0.22 if _fever else 1.05
-	dir_light.light_energy = lerpf(dir_light.light_energy, target_dir_energy, 1.0 - exp(-4.0 * delta))
-	world_env.environment.ambient_light_energy = lerpf(world_env.environment.ambient_light_energy, 0.14 if _fever else 0.42, 1.0 - exp(-4.0 * delta))
+	# Modern HD-2D Fever Blackout Lighting Transition (dims BOTH real-time key light AND baked lightmap!)
+	var target_dir_energy := 0.14 if _fever else 1.05
+	dir_light.light_energy = lerpf(dir_light.light_energy, target_dir_energy, 1.0 - exp(-5.0 * delta))
+	world_env.environment.ambient_light_energy = lerpf(world_env.environment.ambient_light_energy, 0.10 if _fever else 0.42, 1.0 - exp(-5.0 * delta))
+	if glb_loader != null:
+		glb_loader.set_global_lightmap_multiplier(0.24 if _fever else 1.0)
 	_safe_ring.visible = _fever
 	if _fever:
 		_safe_ring.scale = Vector3(_safe_radius, 0.15, _safe_radius * 0.65)
@@ -464,7 +466,7 @@ func _step_offline_bomb_rules(delta: float) -> void:
 						b["pass_cd"] = 0.65
 						other.trigger_hit_flash(0.16)
 						vfx_mgr.spawn_party_burst(other.global_position, AppConstants.UI_ACCENT_CORAL, true)
-						actor_chat_requested.emit(other, "接锅！！💣")
+						actor_chat_requested.emit(other, "接锅！！[!]")
 						break
 
 	var exploded: Array[int] = []
