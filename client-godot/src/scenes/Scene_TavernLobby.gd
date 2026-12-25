@@ -9,6 +9,7 @@ extends IMiniGameLifecycle
 const SHELL_GLB := "res://assets/models/static_tavern_shell.glb"
 const FURNITURE_GLB := "res://assets/models/static_tavern_furniture.glb"
 const FOREGROUND_GLB := "res://assets/models/static_tavern_foreground.glb"
+const VOLUMETRIC_BEAM_SHADER := preload("res://shaders/volumetric_beam.gdshader")
 
 const WALK_MIN := Vector2(-8.2, -2.1)
 const WALK_MAX := Vector2(8.2, 3.8)
@@ -21,6 +22,12 @@ var reflection_probe: ReflectionProbe
 var light_pool: LightPool
 var vfx_mgr: ModernVfxManager
 var glb_loader: GlbDualUvLoader
+
+# Living swaying hanging brass lanterns + warm bar hearth + translucent Volumetric God Rays!
+var _sway_lantern_l: Node3D = null
+var _sway_lantern_r: Node3D = null
+var _hearth_orb: MeshInstance3D = null
+var _hearth_mat: StandardMaterial3D = null
 
 var actors: Array[ModernCharacterActor] = []
 var actors_by_slot: Dictionary = {} # slot (int) -> ModernCharacterActor
@@ -76,31 +83,32 @@ func on_load(player_list: Array, _match_config: Dictionary = {}) -> void:
 func _setup_environment_and_camera() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color("#0D111A")
+	env.background_color = Color("#080B12")
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("#344058")
-	env.ambient_light_energy = 0.45
+	# Deep cool indigo twilight shadow floor -> makes swaying warm golden firelight POP!
+	env.ambient_light_color = Color("#1B2540")
+	env.ambient_light_energy = 0.18
 
-	# Section 3.6: ACES Filmic + High-Threshold Selective HDR Bloom (1.25) + Crisp Color Grading
+	# Section 3.6: ACES Filmic + Dramatic Warm/Cool Chiaroscuro + Selective HDR Bloom
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.05
-	env.tonemap_white = 4.2
+	env.tonemap_exposure = 1.08
+	env.tonemap_white = 4.0
 	env.glow_enabled = true
-	env.glow_hdr_threshold = 1.25
-	env.glow_intensity = 0.45
-	env.glow_bloom = 0.08
+	env.glow_hdr_threshold = 1.12
+	env.glow_intensity = 0.56
+	env.glow_bloom = 0.12
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.06
-	env.adjustment_saturation = 1.05
+	env.adjustment_contrast = 1.12
+	env.adjustment_saturation = 1.10
 
-	# Subtle atmospheric depth haze separating far urban rainy windows (Layer 4)
+	# Atmospheric depth haze separating rainy night windows (Layer 4)
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.fog_light_color = Color("#182235")
-	env.fog_depth_begin = 16.5
-	env.fog_depth_end = 36.0
-	env.fog_density = 0.26
+	env.fog_light_color = Color("#11192C")
+	env.fog_depth_begin = 15.0
+	env.fog_depth_end = 34.0
+	env.fog_density = 0.34
 
 	world_env = WorldEnvironment.new()
 	world_env.name = "ModernHD2DEnvironment"
@@ -131,36 +139,151 @@ func _setup_environment_and_camera() -> void:
 
 
 func _setup_lighting_and_reflections() -> void:
-	# Section 5.2: Strictly ONE shadow-casting main directional light (warm 3200K indoor key)
+	# Section 5.2: Strictly ONE soft angled shadow-casting key light (low energy so flickering pools dominate!)
 	dir_light = DirectionalLight3D.new()
 	dir_light.name = "MainKeyDirectionalLight"
-	dir_light.light_color = Color("#FFE4C0")
-	dir_light.light_energy = 1.15
+	dir_light.light_color = Color("#FFD296")
+	dir_light.light_energy = 0.42
 	dir_light.shadow_enabled = true
 	dir_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	dir_light.directional_shadow_max_distance = 30.0
 	dir_light.shadow_bias = 0.04
 	dir_light.shadow_normal_bias = 1.2
-	dir_light.shadow_blur = 1.5
-	dir_light.rotation_degrees = Vector3(-52.0, -24.0, 0.0)
+	dir_light.shadow_blur = 1.8
+	dir_light.rotation_degrees = Vector3(-48.0, -28.0, 0.0)
 	add_child(dir_light)
 
-	# Baked once cubemap reflection probe -> realistic reflections on polished terrazzo & steel at 0 runtime cost!
+	# Baked once cubemap reflection probe -> realistic reflections on polished slate & brass
 	reflection_probe = ReflectionProbe.new()
 	reflection_probe.name = "TavernReflectionProbe"
 	reflection_probe.position = Vector3(0.0, 2.2, -0.5)
 	reflection_probe.size = Vector3(22.0, 7.0, 14.0)
 	reflection_probe.update_mode = ReflectionProbe.UPDATE_ONCE
-	reflection_probe.intensity = 0.72
+	reflection_probe.intensity = 0.65
 	reflection_probe.interior = true
 	reflection_probe.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
 	add_child(reflection_probe)
 
-	# Hard-capped 4-slot dynamic light pool (NEVER exceeds hard ceiling of 6!)
+	# Hard-capped dynamic light pool (5 slots default, hard cap 6)
 	light_pool = LightPool.new()
 	light_pool.name = "DynamicLightPool"
 	add_child(light_pool)
 	light_pool.setup(QualityManager.get_dynamic_light_budget())
+
+	_build_living_tavern_lights()
+
+
+func _build_living_tavern_lights() -> void:
+	# 1. Two swaying brass hanging chandeliers with glowing Edison bulbs & soft golden Volumetric God Rays!
+	_sway_lantern_l = _create_swaying_lantern(Vector3(-4.0, 4.9, 0.2), Color("#FFB042"), 0.0)
+	_sway_lantern_r = _create_swaying_lantern(Vector3( 4.0, 4.9, 0.2), Color("#FFB042"), 2.4)
+
+	# 2. Cool moonlit rainy window God Ray slanting into the tavern from left window (warm vs cool drama!)
+	var moon_beam := MeshInstance3D.new()
+	var mcyl := CylinderMesh.new()
+	mcyl.top_radius = 0.55
+	mcyl.bottom_radius = 2.6
+	mcyl.height = 7.2
+	mcyl.cap_top = false
+	mcyl.cap_bottom = false
+	moon_beam.mesh = mcyl
+	var mmat := ShaderMaterial.new()
+	mmat.shader = VOLUMETRIC_BEAM_SHADER
+	mmat.set_shader_parameter("beam_color", Color("#4EA2FF"))
+	mmat.set_shader_parameter("intensity", 0.20)
+	mmat.set_shader_parameter("flicker_phase", 1.2)
+	moon_beam.material_override = mmat
+	moon_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	moon_beam.position = Vector3(-7.4, 2.1, -0.2)
+	moon_beam.rotation_degrees = Vector3(0.0, 0.0, -48.0)
+	add_child(moon_beam)
+
+	# 3. Crackling glowing warm hearth/candle brazier flame centerpiece on the craft bar!
+	var sph := SphereMesh.new()
+	sph.radius = 0.24
+	sph.height = 0.42
+	_hearth_mat = StandardMaterial3D.new()
+	_hearth_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_hearth_mat.albedo_color = Color("#FF9A36")
+	_hearth_mat.emission_enabled = true
+	_hearth_mat.emission = Color("#FF6A14")
+	_hearth_mat.emission_energy_multiplier = 3.2
+	_hearth_orb = MeshInstance3D.new()
+	_hearth_orb.name = "BarHearthFlame"
+	_hearth_orb.mesh = sph
+	_hearth_orb.material_override = _hearth_mat
+	_hearth_orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_hearth_orb.position = Vector3(0.0, 1.38, -3.55)
+	add_child(_hearth_orb)
+
+
+func _create_swaying_lantern(pivot_pos: Vector3, glow_col: Color, phase: float) -> Node3D:
+	var pivot := Node3D.new()
+	pivot.position = pivot_pos
+	add_child(pivot)
+
+	# Sleek dark-steel suspension chain & industrial brass dome shade
+	var rod := MeshInstance3D.new()
+	var rcyl := CylinderMesh.new()
+	rcyl.top_radius = 0.025
+	rcyl.bottom_radius = 0.025
+	rcyl.height = 1.05
+	rod.mesh = rcyl
+	rod.position = Vector3(0.0, -0.50, 0.0)
+	var smat := StandardMaterial3D.new()
+	smat.albedo_color = Color("#242832")
+	smat.metallic = 0.85
+	smat.roughness = 0.35
+	rod.material_override = smat
+	pivot.add_child(rod)
+
+	var shade := MeshInstance3D.new()
+	var scyl := CylinderMesh.new()
+	scyl.top_radius = 0.08
+	scyl.bottom_radius = 0.28
+	scyl.height = 0.22
+	shade.mesh = scyl
+	shade.position = Vector3(0.0, -0.98, 0.0)
+	shade.material_override = smat
+	pivot.add_child(shade)
+
+	# Warm amber Edison filament bulb nestled cleanly under brass shade
+	var bulb := MeshInstance3D.new()
+	var bsph := SphereMesh.new()
+	bsph.radius = 0.11
+	bsph.height = 0.22
+	bulb.mesh = bsph
+	bulb.position = Vector3(0.0, -1.12, 0.0)
+	var bmat := StandardMaterial3D.new()
+	bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bmat.albedo_color = Color("#FFCC66")
+	bmat.emission_enabled = true
+	bmat.emission = glow_col
+	bmat.emission_energy_multiplier = 3.2
+	bulb.material_override = bmat
+	bulb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pivot.add_child(bulb)
+
+	# Soft translucent golden Volumetric God Ray cone sweeping down onto the play plane!
+	var cone := MeshInstance3D.new()
+	var ccyl := CylinderMesh.new()
+	ccyl.top_radius = 0.22
+	ccyl.bottom_radius = 2.55
+	ccyl.height = 5.0
+	ccyl.cap_top = false
+	ccyl.cap_bottom = false
+	cone.mesh = ccyl
+	cone.position = Vector3(0.0, -3.55, 0.0)
+	var cmat := ShaderMaterial.new()
+	cmat.shader = VOLUMETRIC_BEAM_SHADER
+	cmat.set_shader_parameter("beam_color", glow_col)
+	cmat.set_shader_parameter("intensity", 0.22)
+	cmat.set_shader_parameter("flicker_phase", phase)
+	cone.material_override = cmat
+	cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pivot.add_child(cone)
+
+	return pivot
 
 
 func _load_dual_uv_glb_world() -> void:
@@ -518,11 +641,32 @@ func _process(delta: float) -> void:
 
 	_step_offline_toys(delta)
 
-	# Subtle priority-0 dynamic TV wall shimmer & DJ neon pulse inside LightPool (evicted immediately by VFX!)
+	# Living Tavern Lighting: Crackling hearth firelight + pendulum-swaying warm lanterns + cool arcane rim!
+	var sway_l := sin(_elapsed * 1.45)
+	var sway_r := sin(_elapsed * 1.32 + 2.2)
+	if _sway_lantern_l != null:
+		_sway_lantern_l.rotation_degrees = Vector3(cos(_elapsed * 0.9) * 3.5, 0.0, sway_l * 7.5)
+	if _sway_lantern_r != null:
+		_sway_lantern_r.rotation_degrees = Vector3(cos(_elapsed * 0.85 + 1.4) * 3.5, 0.0, sway_r * 7.5)
+
+	var flame_wave := sin(_elapsed * 8.7) * 0.55 + sin(_elapsed * 17.3) * 0.30 + cos(_elapsed * 29.1) * 0.18
+	if _hearth_orb != null:
+		_hearth_orb.scale = Vector3(1.0 + flame_wave * 0.12, 1.0 + flame_wave * 0.22, 1.0 + flame_wave * 0.12)
+		_hearth_mat.emission_energy_multiplier = 3.0 + flame_wave * 1.1
+
 	if light_pool != null:
-		var tv_energy := 1.15 + sin(_elapsed * 7.5) * 0.20 + cos(_elapsed * 13.0) * 0.12
-		light_pool.set_ambient_pulse("tv_wall", Vector3(5.8, 2.3, -4.6), Color("#2EC4B6"), tv_energy, 5.2, 0)
-		light_pool.set_ambient_pulse("dj_booth", Vector3(-6.2, 1.8, -3.1), _dj_mood_color, 1.35 + 0.25 * sin(_elapsed * 4.5), 5.4, 0)
+		# Slot 1: Fiery flickering center bar hearth light (dancing position + organic flame flicker!)
+		var hearth_pos := Vector3(sin(_elapsed * 11.0) * 0.16, 2.0 + cos(_elapsed * 14.0) * 0.08, -2.55)
+		light_pool.set_ambient_pulse("bar_hearth", hearth_pos, Color("#FF7A1F"), 4.2 + flame_wave * 1.35, 9.8, 0)
+
+		# Slot 2 & 3: Swaying warm honey-gold chandelier pools sweeping across characters & polished floor!
+		var lp_l := Vector3(-3.8 + sway_l * 0.85, 2.9, 0.35 + cos(_elapsed * 0.9) * 0.35)
+		var lp_r := Vector3( 3.8 + sway_r * 0.85, 2.9, 0.35 + cos(_elapsed * 0.85 + 1.4) * 0.35)
+		light_pool.set_ambient_pulse("lantern_l", lp_l, Color("#FFB245"), 3.1 + sin(_elapsed * 5.2) * 0.45, 8.2, 0)
+		light_pool.set_ambient_pulse("lantern_r", lp_r, Color("#FFB245"), 3.1 + cos(_elapsed * 4.8 + 1.1) * 0.45, 8.2, 0)
+
+		# Slot 4: Cool moonlit/DJ arcane rim light creating dramatic warm-vs-cool HD-2D contrast!
+		light_pool.set_ambient_pulse("dj_booth", Vector3(-6.2, 2.1, -2.2), _dj_mood_color, 2.2 + 0.45 * sin(_elapsed * 3.8), 7.6, 0)
 
 	# Pulse central floor gathering pad
 	if _gather_mat != null:

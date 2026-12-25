@@ -24,7 +24,7 @@ const CHAR_ANIM_WALK_FPS: float = 10.0
 
 # Section 5.2 & 6.4: 10-Player & Dynamic Light Pool Hard Caps
 const MAX_PLAYERS: int = 10
-const DYNAMIC_LIGHT_POOL_DEFAULT: int = 4
+const DYNAMIC_LIGHT_POOL_DEFAULT: int = 5
 const DYNAMIC_LIGHT_POOL_HARD_MAX: int = 6
 
 # Section 3.7: Modern Party UI Palette (Sleek Dark Acrylic + Vibrant Party Accents)

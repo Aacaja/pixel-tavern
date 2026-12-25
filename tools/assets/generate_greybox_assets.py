@@ -123,28 +123,28 @@ def height_to_normal(height_grid: List[List[float]], strength: float) -> Canvas:
 def generate_pbr_textures() -> None:
     rng = random.Random(20260301)
 
-    # 2.1 Polished Terrazzo / Concrete Floor (low-contrast play plane, roughness 0.24-0.38)
-    albedo = Canvas(TILE_PX, TILE_PX, (58, 62, 70, 255))
-    rough = Canvas(TILE_PX, TILE_PX, (78, 78, 78, 255))
+    # 2.1 Moody Polished Dark-Slate Terrazzo Floor (deep rich base so warm flickering firelight & heroes POP!)
+    albedo = Canvas(TILE_PX, TILE_PX, (34, 38, 46, 255))
+    rough = Canvas(TILE_PX, TILE_PX, (64, 64, 64, 255))
     metal = Canvas(TILE_PX, TILE_PX, (0, 0, 0, 255))
     hgrid = [[0.5 for _ in range(TILE_PX)] for _ in range(TILE_PX)]
     for y in range(TILE_PX):
         for x in range(TILE_PX):
-            n = rng.randint(-4, 4)
-            # Subtle expansion joint every 32px (1.0m architectural concrete slabs)
+            n = rng.randint(-3, 3)
+            # Subtle expansion joint every 32px (1.0m architectural stone/terrazzo slabs)
             is_seam = (x == 0 or y == 0 or x == 32 or y == 32)
             if is_seam:
-                albedo.set_px(x, y, (42, 46, 54, 255))
-                rough.set_px(x, y, (145, 145, 145, 255))
-                hgrid[y][x] = 0.22
+                albedo.set_px(x, y, (20, 23, 30, 255))
+                rough.set_px(x, y, (165, 165, 165, 255))
+                hgrid[y][x] = 0.20
             else:
-                base = (58 + n, 62 + n, 70 + n, 255)
+                base = (34 + n, 38 + n, 46 + n, 255)
                 albedo.set_px(x, y, base)
-                rv = 68 + rng.randint(-8, 12)  # ~0.27 roughness -> subtle neon/warm reflections!
+                rv = 58 + rng.randint(-8, 12)  # ~0.23 polished sheen -> gorgeous flickering light reflections!
                 rough.set_px(x, y, (rv, rv, rv, 255))
                 hgrid[y][x] = 0.52 + n * 0.008
-    # Fine modern terrazzo aggregate chips (subtle, never noisy!)
-    chip_cols = [(74, 78, 86, 255), (48, 52, 60, 255), (84, 78, 74, 255), (66, 74, 84, 255)]
+    # Fine warm/cool stone aggregate flecks
+    chip_cols = [(50, 54, 64, 255), (26, 30, 38, 255), (60, 52, 48, 255), (44, 52, 62, 255)]
     for _ in range(52):
         cx, cy = rng.randint(2, TILE_PX - 3), rng.randint(2, TILE_PX - 3)
         if cx in (0, 32) or cy in (0, 32):

@@ -65,10 +65,11 @@ func _build_connect_modal() -> void:
 	vbox.add_child(style_lbl)
 
 	_style_opt = OptionButton.new()
-	_style_opt.add_item("潮流连帽卫衣 + 毛线帽", 0)
-	_style_opt.add_item("飞行夹克 + 监听耳机", 1)
-	_style_opt.add_item("都市风衣 + 霓虹墨镜", 2)
-	_style_opt.add_item("精酿调酒师围裙", 3)
+	_style_opt.add_item("圣殿骑士 · Silver Paladin", 0)
+	_style_opt.add_item("奥术魔导 · Arcane Mage", 1)
+	_style_opt.add_item("影刃游侠 · Shadow Rogue", 2)
+	_style_opt.add_item("酒馆诗人 · Tavern Bard", 3)
+	_style_opt.add_item("猫耳炼金 · Cat-Ear Alchemist", 4)
 	vbox.add_child(_style_opt)
 
 	_err_lbl = Label.new()

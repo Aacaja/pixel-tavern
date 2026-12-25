@@ -156,25 +156,25 @@ def pack_shared_uv2(objs):
 
 
 def add_modern_cycles_lights():
-    # Subtle urban night ambient world
+    # Deep moody cozy night ambient (chiaroscuro! dark indigo corners make warm swaying lights POP!)
     world = bpy.data.worlds.new("ModernTavernWorld")
     bpy.context.scene.world = world
     world.use_nodes = True
     bg = world.node_tree.nodes.get("Background")
     if bg:
-        bg.inputs["Color"].default_value = (0.14, 0.17, 0.24, 1.0)
-        bg.inputs["Strength"].default_value = 0.72
+        bg.inputs["Color"].default_value = (0.06, 0.09, 0.16, 1.0)
+        bg.inputs["Strength"].default_value = 0.14
 
-    # Warm 3000K Edison pendants + 2800K Bar glow + 6500K Rainy City Window + Teal/Coral Neon
+    # Dramatic focused warm tavern light pools (2400K-2900K) vs cool moonlit rain windows (6500K)
     specs = [
-        ("Edison_L", "POINT", (-4.6, 3.85, -0.5), (1.0, 0.76, 0.50), 260.0, 0.35),
-        ("Edison_C", "POINT", ( 0.0, 3.95,  0.5), (1.0, 0.80, 0.56), 340.0, 0.45),
-        ("Edison_R", "POINT", ( 4.6, 3.85, -0.5), (1.0, 0.76, 0.50), 260.0, 0.35),
-        ("Bar_Backlight", "AREA", (0.0, 2.2, -4.2), (1.0, 0.66, 0.34), 220.0, 1.8),
-        ("Window_Cool_L", "AREA", (-8.4, 2.5, 0.0), (0.42, 0.68, 1.0), 240.0, 2.4),
-        ("Window_Cool_R", "AREA", ( 8.4, 2.5, 0.0), (0.42, 0.68, 1.0), 210.0, 2.4),
-        ("Neon_Teal", "POINT", ( 5.6, 2.4, -4.6), (0.18, 0.88, 0.82), 140.0, 0.3),
-        ("Neon_Coral", "POINT", (-6.0, 2.2, -3.2), (1.0, 0.36, 0.40), 120.0, 0.3),
+        ("Hearth_Bar_Glow", "POINT", ( 0.0, 1.85, -3.1), (1.0, 0.56, 0.22), 210.0, 0.28),
+        ("Lantern_Pool_L",  "POINT", (-4.2, 3.30,  0.2), (1.0, 0.68, 0.36), 145.0, 0.25),
+        ("Lantern_Pool_R",  "POINT", ( 4.2, 3.30,  0.2), (1.0, 0.68, 0.36), 145.0, 0.25),
+        ("Bar_Backlight",   "AREA",  ( 0.0, 2.20, -4.4), (1.0, 0.60, 0.26), 140.0, 1.4),
+        ("Window_Moon_L",   "AREA",  (-8.6, 2.60,  0.0), (0.30, 0.58, 1.0), 135.0, 2.0),
+        ("Window_Moon_R",   "AREA",  ( 8.6, 2.60,  0.0), (0.30, 0.58, 1.0), 115.0, 2.0),
+        ("Neon_Teal",       "POINT", ( 5.8, 2.30, -4.6), (0.14, 0.85, 0.88), 75.0, 0.25),
+        ("Neon_Rose",       "POINT", (-6.2, 2.00, -3.2), (1.0, 0.32, 0.42), 70.0, 0.25),
     ]
     for name, ltype, (gx, gy, gz), col, energy, size in specs:
         ldata = bpy.data.lights.new(name=name, type=ltype)

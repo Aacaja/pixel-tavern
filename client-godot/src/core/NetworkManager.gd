@@ -62,7 +62,7 @@ func connect_dedicated(url: String, code: String, key: String, pname: String, st
 	room_code = code.strip_edges().to_upper()
 	auth_key = key.strip_edges()
 	display_name = pname.strip_edges() if not pname.strip_edges().is_empty() else "酒馆常客"
-	outfit_style = style % 4
+	outfit_style = style % 5
 	_want_connected = true
 	_reconnect_timer = 0.0
 
@@ -121,7 +121,7 @@ func send_minigame_action(kind: String, x: float = 0.0, z: float = 0.0) -> void:
 
 func send_update_profile(new_name: String, new_style: int) -> void:
 	display_name = new_name
-	outfit_style = new_style % 4
+	outfit_style = new_style % 5
 	if not is_authed or transport == null:
 		return
 	transport.send_text(JSON.stringify({

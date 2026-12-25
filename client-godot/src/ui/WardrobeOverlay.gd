@@ -7,10 +7,11 @@ extends Control
 signal profile_applied(display_name: String, outfit_style: int, color_idx: int)
 
 const OUTFIT_NAMES: Array[String] = [
-	"潮流卫衣 · 毛线帽",
-	"飞行夹克 · 监听耳机",
-	"都市风衣 · 霓虹墨镜",
-	"精酿调酒师围裙",
+	"圣殿骑士 · Silver Paladin",
+	"奥术魔导 · Arcane Mage",
+	"影刃游侠 · Shadow Rogue",
+	"酒馆诗人 · Tavern Bard",
+	"猫耳炼金 · Cat-Ear Alchemist",
 ]
 
 var _backdrop: ColorRect
@@ -152,7 +153,7 @@ func _ready() -> void:
 func open_for(profile: PlayerProfile) -> void:
 	if profile != null:
 		_name_edit.text = profile.display_name
-		_selected_outfit = profile.outfit_style % 4
+		_selected_outfit = profile.outfit_style % OUTFIT_NAMES.size()
 		_selected_color = profile.slot % AppConstants.PLAYER_COLORS.size()
 	_refresh_preview()
 	_backdrop.visible = true

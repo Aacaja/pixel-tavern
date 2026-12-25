@@ -28,15 +28,15 @@ func _capture_all() -> void:
 	var main_inst := main_packed.instantiate()
 	add_child(main_inst)
 
-	# 1. Modern HD-2D Craft-Beer Tavern Lobby (10 players + pill bubbles + micro-toys + Cycles lightmap!)
+	# 1. Living Octopath HD-2D Tavern Lobby (10 Fantasy Heroes + Swaying Lanterns + God Rays + Flickering Hearth!)
 	await _settle(14)
 	var lobby := main_inst.get_node("ActiveSceneHost").get_child(0) as SceneTavernLobby
 	if lobby != null:
-		lobby.actors[0].trigger_wave_and_chat("现代写实 HD-2D · 60 FPS 拉满！")
+		lobby.actors[0].trigger_wave_and_chat("八方旅人风 HD-2D 英雄登场！")
 		if lobby.actors.size() > 2:
-			lobby.actors[2].trigger_wave_and_chat("来中央集结区开霓虹炸弹！")
+			lobby.actors[2].trigger_wave_and_chat("吊灯和火光都在摇曳了！")
 		if lobby.actors.size() > 5:
-			lobby.actors[5].trigger_wave_and_chat("这波 Cycles 烘焙质感绝了！")
+			lobby.actors[5].trigger_wave_and_chat("这波酒馆氛围直接拉满！")
 		lobby.actors[0].trigger_dash()
 	await _settle(10)
 	await _save_shot("01_modern_tavern_lobby.png")

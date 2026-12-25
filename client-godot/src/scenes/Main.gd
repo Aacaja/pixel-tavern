@@ -240,7 +240,7 @@ func _on_wardrobe_applied(new_name: String, outfit_style: int, color_idx: int) -
 	var prof := PlayerRegistry.get_profile(PlayerRegistry.local_slot)
 	if prof != null:
 		prof.display_name = new_name
-		prof.outfit_style = outfit_style % 4
+		prof.outfit_style = outfit_style % 5
 		prof.primary_color = AppConstants.get_player_color(color_idx)
 		prof.accent_color = AppConstants.get_player_color((color_idx + 3) % AppConstants.MAX_PLAYERS)
 		PlayerRegistry.roster_changed.emit()

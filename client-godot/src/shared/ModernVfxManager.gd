@@ -100,34 +100,40 @@ func _spawn_ambient_rain_windows() -> void:
 
 
 func _spawn_ambient_tavern_mist() -> void:
-	# Subtle drifting modern craft-bar dust motes & chilled beer vapor near bar
-	var mist := GPUParticles3D.new()
-	mist.name = "TavernAmbientMotes"
-	mist.amount = 36
-	mist.lifetime = 5.0
-	mist.position = Vector3(0.0, 1.8, -0.8)
+	# Warm glowing rising tavern embers & golden candle fireflies drifting through swaying light shafts!
+	var embers := GPUParticles3D.new()
+	embers.name = "TavernGlowingEmbers"
+	embers.amount = 64
+	embers.lifetime = 4.2
+	embers.position = Vector3(0.0, 0.9, -0.6)
 
 	var pm := ParticleProcessMaterial.new()
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pm.emission_box_extents = Vector3(7.5, 1.6, 3.8)
-	pm.direction = Vector3(0.2, 1.0, 0.0)
-	pm.spread = 45.0
-	pm.initial_velocity_min = 0.08
-	pm.initial_velocity_max = 0.24
-	pm.gravity = Vector3(0.0, 0.02, 0.0)
-	pm.color = Color(1.0, 0.86, 0.66, 0.35)
-	mist.process_material = pm
+	pm.emission_box_extents = Vector3(7.6, 1.2, 3.8)
+	pm.direction = Vector3(0.18, 1.0, 0.05)
+	pm.spread = 38.0
+	pm.initial_velocity_min = 0.22
+	pm.initial_velocity_max = 0.55
+	pm.gravity = Vector3(0.0, 0.08, 0.0)
+	pm.scale_min = 0.65
+	pm.scale_max = 1.45
+	pm.color = Color(1.0, 0.72, 0.28, 0.85)
+	embers.process_material = pm
 
 	var mote := QuadMesh.new()
-	mote.size = Vector2(0.045, 0.045)
+	mote.size = Vector2(0.055, 0.055)
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	mat.albedo_color = Color(1.0, 0.88, 0.72, 0.32)
+	mat.albedo_color = Color(1.0, 0.76, 0.34, 0.85)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.68, 0.22)
+	mat.emission_energy_multiplier = 2.4
 	mote.material = mat
-	mist.draw_pass_1 = mote
-	add_child(mist)
+	embers.draw_pass_1 = mote
+	add_child(embers)
 
 
 func spawn_party_burst(world_pos: Vector3, accent_color: Color, is_dash: bool = false) -> void:

@@ -21,7 +21,7 @@ func seed_greybox_roster() -> void:
 		p.display_name = names[i]
 		p.primary_color = AppConstants.get_player_color(i)
 		p.accent_color = AppConstants.get_player_color((i + 3) % AppConstants.MAX_PLAYERS)
-		p.outfit_style = i % 4
+		p.outfit_style = i % 5
 		p.score = (10 - i) * 120 + (i * 37) % 90
 		p.is_mvp = (i == 0)
 		p.is_local = (i == 0)
@@ -65,7 +65,7 @@ func apply_server_snapshot(snapshot: Dictionary) -> void:
 		p.display_name = str(item.get("display_name", "P%d" % (s + 1)))
 		p.primary_color = AppConstants.get_player_color(s)
 		p.accent_color = AppConstants.get_player_color((s + 3) % AppConstants.MAX_PLAYERS)
-		p.outfit_style = int(item.get("outfit_style", 0)) % 4
+		p.outfit_style = int(item.get("outfit_style", 0)) % 5
 		p.score = int(item.get("score", 0))
 		p.is_mvp = bool(item.get("is_mvp", false))
 		p.is_local = (s == local_slot)

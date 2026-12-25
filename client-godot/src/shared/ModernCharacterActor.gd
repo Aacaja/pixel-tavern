@@ -7,11 +7,11 @@ extends Node3D
 ## - Switches cleanly between Alpha-Cutout real shadows (High/Med) and Blob floor shadow (Performance).
 
 const SPRITE_SHADER_PATH := "res://shaders/hd2d_lit_sprite.gdshader"
-const ATLAS_PATH := "res://assets/textures/characters/modern_char_atlas.png"
-const MASK_PATH := "res://assets/textures/characters/modern_char_mask.png"
+const ATLAS_PATH := "res://assets/textures/characters/fantasy_heroes_atlas.png"
+const NORMAL_PATH := "res://assets/textures/characters/fantasy_heroes_normal.png"
 
 const ATLAS_COLS: int = 6
-const ATLAS_ROWS: int = 4
+const ATLAS_ROWS: int = 5
 
 # Shared static GPU resources across ALL 10 players (zero duplicate materials/meshes!)
 static var _shared_mat: ShaderMaterial = null
@@ -65,15 +65,15 @@ static func _ensure_shared_gpu_resources() -> void:
 		_shared_mat = ShaderMaterial.new()
 		_shared_mat.shader = load(SPRITE_SHADER_PATH) as Shader
 		_shared_mat.set_shader_parameter("atlas_tex", load(ATLAS_PATH))
-		_shared_mat.set_shader_parameter("mask_tex", load(MASK_PATH))
-		_shared_mat.set_shader_parameter("normal_up_tilt", 0.42)
+		_shared_mat.set_shader_parameter("normal_tex", load(NORMAL_PATH))
+		_shared_mat.set_shader_parameter("normal_up_tilt", 0.35)
 
 	if _shared_quad == null:
 		_shared_quad = QuadMesh.new()
-		# Strict 32 px/m width & perspective-compensated height (1 / cos(28°))
+		# Octopath-style commanding fantasy hero proportion (96x96 full silhouette with weapons/hats!)
 		_shared_quad.size = Vector2(
-			AppConstants.CHAR_WORLD_W,
-			AppConstants.CHAR_WORLD_H * AppConstants.PERSPECTIVE_HEIGHT_COMP
+			2.12,
+			2.12 * AppConstants.PERSPECTIVE_HEIGHT_COMP
 		)
 
 	if _shared_blob_mesh == null:
@@ -191,7 +191,7 @@ func trigger_wave_and_chat(msg: String = "") -> void:
 	var line := msg
 	if line.is_empty():
 		var phrases: Array[String] = [
-			"开一把霓虹炸弹！", "这波精酿拉满 🍺", "60帧丝滑起飞", "快来中央集结区！",
+			"开一把霓虹炸弹！", "这波精酿拉满！", "60帧丝滑起飞", "快来中央集结区！",
 			"谁把灯关了？！", "看我蛇皮走位", "DJ 切首炸的！", "MVP 稳了",
 			"别传给我！！", "10人满员太热闹了",
 		]
