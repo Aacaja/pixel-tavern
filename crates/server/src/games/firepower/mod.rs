@@ -73,6 +73,12 @@ impl Player {
             .find(|s| s.code == code)
             .map(|s| s.rank)
     }
+
+    fn public_seat(&self) -> FpSeatView {
+        let mut seat = self.seat.clone();
+        sim::preview_ultimates(&mut seat);
+        seat
+    }
     fn prep(&mut self, action: FpAction) -> Result<(), String> {
         if self.seat.ready && !matches!(action, FpAction::Ready { ready: false }) {
             return Err("先取消准备".into());
@@ -178,7 +184,7 @@ impl FirepowerEngine {
     }
 
     fn seats(&self) -> Vec<FpSeatView> {
-        self.players.iter().map(|p| p.seat.clone()).collect()
+        self.players.iter().map(Player::public_seat).collect()
     }
 
     // Disconnected friends retain their builds. They neither block the table nor
@@ -335,7 +341,7 @@ impl GameEngine for FirepowerEngine {
     fn view_for(&self, id: &str) -> GameView {
         let me = self.index(id);
         if let Some(i) = me.filter(|&i| self.ranges[i].is_some()) {
-            let mut seat = self.players[i].seat.clone();
+            let mut seat = self.players[i].public_seat();
             seat.seat_idx = 0;
             return GameView::Firepower(FirepowerView {
                 stage: FpStage::Practice,

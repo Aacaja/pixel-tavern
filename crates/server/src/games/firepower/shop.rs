@@ -80,6 +80,28 @@ impl Player {
                 name: name.to_string(),
                 preview,
             };
+        } else if day >= 4 && stop == self.stops[4] {
+            // A choice between two visible prototypes at one ordinary stop.
+            // Sample independently so these extra slots never displace a regular offer.
+            let mut prototypes: Vec<_> = pool()
+                .iter()
+                .filter(|(_, card)| card.featured && card.day <= day)
+                .collect();
+            prototypes.shuffle(&mut self.rng.clone());
+            let showcase = match day {
+                6 => "B68",
+                10 => "B69",
+                _ => "",
+            };
+            if let Some(i) = prototypes.iter().position(|(code, _)| *code == showcase) {
+                prototypes.swap(0, i);
+            }
+            for (route, (code, card)) in choices.iter_mut().take(2).zip(prototypes) {
+                route.preview.push(FpRank {
+                    code: code.clone(),
+                    rank: if day >= 9 { 3 } else { card.min },
+                });
+            }
         }
         self.personal.routes = choices;
     }
@@ -187,6 +209,7 @@ impl Player {
             .iter()
             .filter(|(code, c)| {
                 c.source == source
+                    && !c.featured
                     && c.day <= self.day
                     && c.min <= rank
                     && rank <= c.max
@@ -200,7 +223,7 @@ impl Player {
         let source = if loot { "战利品" } else { "建筑" };
         self.personal
             .offers
-            .retain(|o| pool()[&o.code].source == "商人");
+            .retain(|o| pool()[&o.code].source == "商人" || pool()[&o.code].featured);
         // Preserve lower tiers for merging. Only the last building compensates
         // for a shop that would otherwise miss the late-game quality floor.
         let floor = match self.day {

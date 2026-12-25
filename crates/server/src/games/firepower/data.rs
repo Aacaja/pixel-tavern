@@ -13,6 +13,8 @@ pub struct Card {
     pub size: u8,
     pub price: u16,
     pub shop: String,
+    #[serde(default)]
+    pub featured: bool,
 }
 
 pub fn pool() -> &'static BTreeMap<String, Card> {
@@ -101,6 +103,10 @@ pub fn gun(code: &str) -> bool {
             | "B54"
             | "B55"
             | "B65"
+            | "B69"
+            | "B70"
+            | "B71"
+            | "B72"
     )
 }
 pub fn weapon(code: &str) -> bool {
@@ -114,17 +120,17 @@ pub fn accepts(b: &FpItem, code: &str) -> bool {
     let cd = gun(id)
         || matches!(
             id,
-            "B11" | "B12" | "B13" | "B15" | "B18" | "B22" | "B28" | "B31" | "B33" | "B38"
+            "B11" | "B12" | "B13" | "B15" | "B18" | "B22" | "B28" | "B31" | "B33" | "B38" | "B68"
         );
     match code {
         "E01" | "E02" | "E05" | "E06" | "E07" | "E12" | "J10" => gun(id),
         "E03" | "E04" | "J01" | "J03" | "J09" => weapon(id),
         "E08" => matches!(id, "B02" | "B32" | "B36" | "B54"),
         "E09" | "E10" | "J02" => cd,
-        "J04" => matches!(id, "B12" | "B28" | "B30") || b.enchant == "E01",
+        "J04" => matches!(id, "B12" | "B28" | "B30" | "B72") || b.enchant == "E01",
         "J05" => matches!(id, "B32" | "B33") || b.enchant == "E02",
         "J06" => matches!(id, "B16" | "B18" | "B22") || b.enchant == "E09",
-        "J07" => matches!(id, "B17" | "B19") || b.enchant == "E10",
+        "J07" => matches!(id, "B17" | "B19" | "B68") || b.enchant == "E10",
         "J08" => matches!(id, "B03" | "B08" | "B11" | "B33" | "B35" | "B37" | "B55"),
         "J11" => id == "B38" || b.enchant == "E05",
         "J13" => matches!(id, "B06" | "B52"),

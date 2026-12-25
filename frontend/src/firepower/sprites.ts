@@ -1395,6 +1395,127 @@ function art(cv: HTMLCanvasElement, code: number, q: number, span: number) {
           o(2, -11, 3, 3, gold);
           for (let x of [-6, 4]) b(x, 7, 4, 4, '#ffbcb3');
           break;
+        case 68: {
+          // Brass boiler, steam whistle, lit cab and linked driving wheels.
+          for (const [x, y, r] of [[10, -14, 1], [5, -14, 2], [-1, -13, 3], [-9, -14, 2]]) {
+            o(x, y, r + 1, r, steel);
+            o(x, y - 1, r, 1, lit);
+          }
+          block(-27, -9, 14, 14, '#ae3632', gold);
+          block(-29, -11, 18, 3, z, steel);
+          for (const x of [-25, -19]) block(x, -6, 4, 6, gold, lit, rust);
+          block(-12, -9, 4, 6, rust, gold);
+          block(-5, -8, 6, 4, gold, lit);
+          block(10, -11, 6, 7, z, steel);
+          block(8, -12, 10, 3, rust, gold);
+          block(-13, -6, 34, 12, z, steel);
+          b(-12, -4, 30, 2, '#4c6b84');
+          for (const x of [-11, -2, 7, 16]) block(x, -6, 3, 12, rust, gold);
+          block(20, -5, 4, 11, z, steel);
+          block(23, -4, 4, 5, gold, lit);
+          spark(27, -3, '#fff3a4');
+          block(-29, 4, 55, 4, '#a6312d', red);
+          for (const x of [-22, -11, 0, 11, 20]) hub(x, 8, x === 20 ? 3 : 5);
+          b(-12, 8, 25, 2, rust);
+          b(-12, 8, 25, 1, gold);
+          for (const x of [-11, 0, 11]) b(x - 1, 7, 2, 2, lit);
+          for (const x of [24, 28]) l(x, 6, x + 4, 11, red, 2);
+          b(-32, 13, 68, 1, steel);
+          break;
+        }
+        case 69: {
+          // Twin rails converge on a four-colour reactor.
+          block(-19, 9, 36, 4, z, steel);
+          block(-13, 5, 23, 5, steel, lit);
+          for (const side of [-1, 1]) {
+            const y = side * 6 - 2;
+            tube(-4, y - 2, 33, 5);
+            b(5, y, 19, 2, side < 0 ? cyan : violet);
+            for (let x = -28; x <= -17; x += 5) block(x, y - 3, 4, 8, z, gold);
+          }
+          block(-22, -8, 24, 13, z, lit);
+          for (const [i, color] of [cyan, gold, red, violet].entries()) {
+            b(-20 + i * 3, -6, 2, 9, color);
+          }
+          l(2, -2, 35, -2, cyan, 2);
+          b(3, -2, 32, 1, lit);
+          o(-4, -1, 11, 11, ink);
+          o(-4, -1, 10, 10, steel);
+          o(-4, -1, 9, 9, z);
+          for (const y of [-12, 7]) b(-6, y, 5, 4, gold);
+          for (const x of [-15, 4]) b(x, -3, 4, 5, gold);
+          p([[-11, -1], [-4, -9], [4, -1], [-4, 7]], cyan);
+          p([[-8, -1], [-4, -6], [1, -1], [-4, 4]], '#ffffff');
+          spark(34, -2, lit);
+          break;
+        }
+        case 70:
+          p([[-5, 1], [-15, 5], [-9, 6], [-13, 12], [-1, 5]], ink);
+          l(-11, 9, -4, 3, gold, 2);
+          l(-13, 5, -4, 2, mint);
+          p([[-3, 3], [-15, -12], [-6, -11], [0, -5], [0, 2]], ink);
+          for (let i = 0; i < 3; i++) l(-12 + i * 3, -10, -3 + i, -2, i === 1 ? lit : mint, 2);
+          o(4, -4, 5, 5, ink);
+          o(4, -4, 4, 4, gold);
+          b(5, -6, 2, 2, ink);
+          l(8, -4, 15, -2, ink, 2);
+          l(8, -4, 15, -2, lit);
+          o(-1, 2, 6, 6, ink);
+          o(-1, 2, 5, 5, rust);
+          o(-1, 2, 4, 4, gold);
+          o(-1, 2, 3, 3, z);
+          l(-1, 2, -1, 0, lit);
+          l(-1, 2, 1, 3, lit);
+          b(3, -1, 3, 2, red);
+          break;
+        case 71:
+          base();
+          block(-17, -7, 32, 12, z, steel);
+          for (const side of [-1, 1]) {
+            block(side * 16 - 2, -6, 5, 11, rust, gold);
+            b(side * 16, -3, 2, 5, red);
+          }
+          for (let row = -1; row <= 1; row++) {
+            const extent = row === 0 ? 9 : 6;
+            for (let x = -extent; x <= extent; x += 6) {
+              const y = row * 6 - 2;
+              o(x, y, 3, 4, ink);
+              o(x, y, 2, 3, gold);
+              o(x, y, 1, 2, ink);
+              b(x, y - 1, 1, 2, red);
+              b(x, y - 1, 1, 1, lit);
+            }
+          }
+          break;
+        case 72:
+          base();
+          tube(-2, -10, 21, 11);
+          for (let x = 2; x < 14; x += 4) block(x, -9, 3, 9, rust, red);
+          b(1, -5, 14, 2, gold);
+          b(18, -8, 3, 7, red);
+          b(19, -7, 2, 5, '#fff19a');
+          o(-6, -1, 12, 12, ink);
+          o(-6, -1, 11, 11, steel);
+          o(-6, -1, 10, 10, z);
+          o(-6, -1, 8, 8, rust);
+          flame(-6, 3);
+          b(-7, 1, 3, 4, '#fff4b4');
+          for (const x of [-16, 3]) b(x, -2, 2, 3, gold);
+          break;
+        case 73:
+          block(-3, -12, 5, 23, z, steel);
+          block(-10, 7, 20, 6, rust, gold);
+          for (let x = -6; x <= 6; x += 4) b(x, 9, 2, 2, ink);
+          block(-13, -9, 13, 5, '#c83032', red);
+          b(-10, -9, 3, 4, lit);
+          block(0, -1, 13, 5, '#20886f', mint);
+          b(7, -1, 3, 4, lit);
+          for (const y of [-7, 1]) {
+            hub(-1, y, 4);
+            o(-1, y, 2, 2, y < 0 ? red : mint);
+            b(-2, y - 1, 2, 1, lit);
+          }
+          break;
       }
       return;
     }

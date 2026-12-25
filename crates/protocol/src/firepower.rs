@@ -72,6 +72,15 @@ pub struct FpRank {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
+pub struct FpUltimate {
+    pub damage: i32,
+    pub shots: i32,
+    pub fire: i32,
+    pub cooldown: f32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FpItem {
     pub id: u32,
     pub code: String,
@@ -83,6 +92,9 @@ pub struct FpItem {
     pub burn: i32,
     pub bank: u16,
     pub sale: u16,
+    /// Computed per equipped copy, never stored in the campaign inventory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ultimate: Option<FpUltimate>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

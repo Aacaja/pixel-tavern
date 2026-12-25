@@ -348,7 +348,7 @@ impl BattleSim {
                 }
                 35 => {
                     for j in self.near(i, a.radius) {
-                        self.hurt(u, a.id, j, rank([0, 48, 120, 240]), 1, false)
+                        self.hurt(u, a.id, j, a.effect_damage, 1, false)
                     }
                 }
                 _ => (),

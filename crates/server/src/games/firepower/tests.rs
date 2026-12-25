@@ -274,8 +274,63 @@ fn coin_refunds_each_loot_purchase_whether_applied_or_stored() {
 }
 
 #[test]
+fn featured_routes_offer_real_purchases_and_keep_them_on_refresh() {
+    let mut g = game(1);
+    let p = &mut g.players[0];
+    for day in 4..=12 {
+        p.begin_day(day);
+        let mut featured_stops = 0;
+        for _ in 0..5 {
+            let featured: Vec<_> = p
+                .personal
+                .routes
+                .iter()
+                .filter_map(|r| {
+                    r.preview
+                        .first()
+                        .filter(|x| x.code.starts_with('B'))
+                        .cloned()
+                })
+                .collect();
+            if !featured.is_empty() {
+                featured_stops += 1;
+                assert_eq!(featured.len(), 2);
+                assert_ne!(featured[0].code, featured[1].code);
+                if day == 6 {
+                    assert_eq!(featured[0].code, "B68");
+                }
+                if day == 10 {
+                    assert_eq!(featured[0].code, "B69");
+                }
+                for item in &featured {
+                    assert!(data::pool()[&item.code].day <= day);
+                    assert_eq!(item.rank, if day >= 9 { 3 } else { 2 });
+                }
+                p.prep(FpAction::Visit { index: 0 }).unwrap();
+                let offer = p.personal.offers[0].clone();
+                assert_eq!(offer.code, featured[0].code);
+                p.prep(FpAction::Reroll).unwrap();
+                assert_eq!(p.personal.offers.len(), 5);
+                assert_eq!(p.personal.offers[0].id, offer.id);
+                p.prep(FpAction::Buy {
+                    id: offer.id,
+                    bag: true,
+                    slot: None,
+                    target: None,
+                })
+                .unwrap();
+                assert!(p.personal.bag.iter().any(|item| item.code == offer.code));
+                p.prep(FpAction::Sell { id: offer.id }).unwrap();
+            }
+            p.prep(FpAction::Next).unwrap();
+        }
+        assert_eq!(featured_stops, 1);
+    }
+}
+
+#[test]
 fn routes_and_merchants_obey_the_twelve_day_schedule() {
-    assert_eq!(data::pool().len(), 197);
+    assert_eq!(data::pool().len(), 203);
     let mut g = game(4);
     for p in &mut g.players {
         let mut altars = 0;

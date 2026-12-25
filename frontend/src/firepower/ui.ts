@@ -582,18 +582,19 @@ export class FirepowerController {
       const routes = p.routes
         .map((route, i) => {
           const pr = route.preview;
+          const title = pr[0]?.code.startsWith('B') ? route.name + ' · ' + label(pr[0]) : route.name;
           const poster = pr.length ? pr : [feature(route.name)];
           return (
             '<button type="button" class="fp-route" data-act="visit" data-index="' +
             i +
             '" ' +
-            hint(route.name) +
+            hint(title) +
             '><div class="fp-poster">' +
             poster
               .map((x) => '<span style="--rim:' + colors[x.rank] + '">' + picture(x) + '</span>')
               .join('') +
             '</div><span>' +
-            esc(route.name) +
+            esc(title) +
             icon('next') +
             '</span></button>'
           );
@@ -958,6 +959,15 @@ export class FirepowerController {
       if (r.code[0] === 'B' && p.zone === 'deck') {
         const peers = neighbors(r, this.seat.deck),
           active = links(r, this.seat.deck);
+        if (r.code === 'B69' && r.ultimate) {
+          const { damage, shots, fire, cooldown } = r.ultimate;
+          content +=
+            '<small class="fp-good">' +
+            mark(`开战时每轮 ${shots} 发，每发 ${damage} 伤、${fire} 层灼烧，冷却 ${cooldown}s。`) +
+            '</small>';
+        }
+        if (r.code === 'B73' && !active[0])
+          content += '<small class="fp-warn">左侧紧挨能被充能的装备，右侧紧挨读条武器。</small>';
         if (r.code === 'B37' && !active[0])
           content += '<small class="fp-warn">两侧都要紧挨读条装备。左边越快，越容易攒满。</small>';
         if (r.code === 'B39') {

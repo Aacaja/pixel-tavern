@@ -695,6 +695,102 @@ fn fire_enchantment_keeps_per_pellet_base_but_applies_skill_bonuses_once() {
     assert_eq!(sim.mobs[0].fire[0], 5 * 2 + 5);
 }
 
+#[test]
+fn train_counts_activations_not_pellets_and_charges_only_its_own_board() {
+    let loadout = seat(&[(0, 5, 3), (2, 68, 2), (5, 72, 3), (7, 24, 0)], &[]);
+    let mut sim = BattleSim::new(12, 100, &[loadout, seat(&[(0, 68, 2)], &[])], 8);
+    sim.players[0].deck[0].loaded = 48;
+    sim.step();
+    assert_eq!(sim.players[0].shots, 12);
+    assert_eq!(sim.players[0].deck[1].loaded, 20);
+    assert_eq!(sim.players[1].deck[0].loaded, 0);
+
+    sim.players[0].deck[1].loaded = 199;
+    sim.step();
+    let p = &sim.players[0];
+    assert_eq!(
+        p.deck.iter().map(|c| c.loaded).collect::<Vec<_>>(),
+        [21, 0, 21, 0]
+    );
+    assert_eq!(p.counts[Event::Charge as usize], 3);
+    assert_eq!(sim.players[1].deck[0].loaded, 1);
+}
+
+#[test]
+fn hummingbird_echoes_feed_the_train_and_dispatch_uses_real_charges() {
+    let deck = [(0, 70, 3), (1, 68, 2)];
+    let mut sim = BattleSim::new(12, 100, &[seat(&deck, &[])], 42);
+    for _ in 0..37 {
+        sim.step();
+    }
+    let p = &sim.players[0];
+    assert_eq!((p.deck[0].natural, p.deck[0].rounds), (4, 6));
+    assert_eq!(p.deck[1].loaded, 36 + 6 * 20);
+
+    let deck = [(0, 70, 3), (1, 68, 2), (4, 73, 3), (5, 72, 2)];
+    let mut sim = BattleSim::new(12, 100, &[seat(&deck, &[])], 42);
+    for _ in 0..19 {
+        sim.step();
+    }
+    let p = &sim.players[0];
+    assert_eq!((p.deck[3].natural, p.deck[3].rounds), (0, 1));
+    assert!(p.deck.iter().all(|c| c.dropped == 0));
+
+    let mut p = Turret::new(&seat(&[(0, 71, 3), (2, 73, 2), (3, 72, 3)], &[]), 6.);
+    for _ in 0..4 {
+        assert!(p.buff(0, false, 20, 0));
+    }
+    assert!(!p.buff(0, false, 20, 0));
+    assert_eq!((p.deck[1].counter, p.deck[1].pending.len()), (1, 1));
+}
+
+#[test]
+fn ultimate_combines_four_donors_and_ignites_on_each_projectile() {
+    let mut build = seat(
+        &[(0, 69, 3), (3, 6, 3), (6, 1, 2), (8, 12, 3), (9, 10, 3)],
+        &[],
+    );
+    preview_ultimates(&mut build);
+    let stats = build.deck[0].ultimate.as_ref().unwrap();
+    assert_eq!(
+        (stats.damage, stats.shots, stats.fire, stats.cooldown),
+        (260, 8, 14, 0.5)
+    );
+    let mut sim = BattleSim::new(12, 100, &[build], 34);
+    sim.players[0].deck[0].loaded = 10;
+    sim.step();
+    assert_eq!(sim.shots.len(), 8);
+    for _ in 0..5 {
+        sim.step();
+    }
+    assert_eq!(sim.players[0].damage, 8 * (260 - 2));
+    assert_eq!(sim.mobs[0].fire[0], 8 * 14);
+}
+
+#[test]
+fn ultimate_refreshes_growing_donors_but_never_copies_another_ultimate() {
+    let mut build = seat(&[(0, 69, 3), (3, 69, 3), (6, 71, 3), (8, 72, 3)], &[]);
+    build.deck[0].damage = 100;
+    build.deck[2].loot.push(FpRank {
+        code: "J02".into(),
+        rank: 3,
+    });
+    let mut p = Turret::new(&build, 6.);
+    assert_eq!(p.firing_stats(0).damage, 335);
+    assert_eq!(p.firing_stats(1).damage, 235);
+    assert_eq!(p.firing_stats(1).fire, 28);
+    assert_eq!(p.firing_stats(1).cd, 76);
+    assert_eq!(p.firing_stats(1).shots, 12);
+    for _ in 0..10 {
+        assert!(p.buff(2, false, 5, 0));
+    }
+    assert_eq!(p.firing_stats(1).shots, 20);
+    build.deck.truncate(2);
+    let p = Turret::new(&build, 6.);
+    let a = p.firing_stats(1);
+    assert_eq!((a.damage, a.shots, a.fire, a.cd), (1, 1, 0, 60));
+}
+
 // Fixed boards isolate positioning and one-card swaps from shop luck.
 #[test]
 #[ignore = "Run when tuning late-game builds"]
@@ -704,6 +800,9 @@ fn compare_late_builds() {
         ("hammer", &[2, 16, 10, 37, 18, 2, 18, 9]),
         ("rod-mortar", &[10, 18, 2, 39, 55, 40, 24]),
         ("rod-sniper", &[10, 18, 2, 55, 39, 40, 24]),
+        ("train", &[70, 68, 73, 72, 71, 10]),
+        ("ultimate", &[70, 71, 72, 69, 18, 2]),
+        ("train-ultimate", &[70, 68, 69, 72, 10]),
     ] {
         let mut slot = 0;
         let mut items = vec![];

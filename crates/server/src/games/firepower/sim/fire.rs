@@ -70,6 +70,10 @@ impl BattleSim {
         let t = self.tick;
         let p = &mut self.players[u];
         let a = p.deck[i].spec;
+        // Passive relays also activate, but do not pass through activate().
+        if matches!(action, Proc::Relay(_) | Proc::Thorns) {
+            p.feed_trains(i, t);
+        }
         match action {
             Proc::Fire(target) => self.activate(u, i, false, target, count),
             Proc::Shatter(shards) => self.activate(u, i, false, None, shards),
@@ -80,7 +84,7 @@ impl BattleSim {
                 17 | 19 => {
                     p.buff(index, false, a.charge, t);
                 }
-                46 => p.deck[index].queue(t + 1, Proc::Fire(None)),
+                46 | 73 => p.deck[index].queue(t + 1, Proc::Fire(None)),
                 _ => (),
             },
             Proc::Thorns => {
@@ -88,7 +92,7 @@ impl BattleSim {
                 for j in 0..self.alive.len() {
                     let id = self.alive[j];
                     if self.mobs[id].live() {
-                        self.hurt(u, a.id, id, [0, 18, 55, 110][a.q as usize], 1, false);
+                        self.hurt(u, a.id, id, a.effect_damage, 1, false);
                         hits += 1;
                         if hits == 5 {
                             break;
@@ -117,12 +121,21 @@ impl BattleSim {
                 if a.enchant == 12 && card.natural % 3 == 0 {
                     repeats += 1
                 }
+                if a.id == 70 && card.natural % 4 == 0 {
+                    repeats += 2;
+                }
                 for _ in 0..repeats {
                     card.queue(t + 2, Proc::Fire(None))
                 }
             }
             // Echoes can feed a hammer, but cannot close another lightning circuit.
             p.complete_timer(a.id, t);
+        }
+        // A multi-pellet salvo is one activation. Simultaneous Gatling triggers
+        // are batched by the scheduler, but represent separate activations.
+        let activations = if a.id == 9 { count } else { 1 };
+        for _ in 0..activations {
+            p.feed_trains(i, t);
         }
 
         if let Some(r) = a.right {
@@ -172,6 +185,13 @@ impl BattleSim {
         }
 
         match a.id {
+            68 => {
+                for j in 0..p.deck.len() {
+                    if j != i {
+                        p.buff(j, false, a.train_charge, t);
+                    }
+                }
+            }
             18 | 22 => {
                 let duration = a.haste;
                 for j in 0..p.deck.len() {
@@ -185,11 +205,7 @@ impl BattleSim {
                     let layers = self.mobs[j].fire.iter().sum::<i32>();
                     if layers > 0 {
                         // Reheat the team's existing fire without consuming it or igniting again.
-                        let damage = if a.q == 2 {
-                            60 + 2 * layers
-                        } else {
-                            100 + 3 * layers
-                        };
+                        let damage = a.effect_damage + a.q * layers;
                         self.hurt(u, a.id, j, damage, 2, false);
                     }
                 }
@@ -208,7 +224,7 @@ impl BattleSim {
                 }
             }
             _ => {
-                let n = (a.shots + if p.belt == Some(i) { p.ammo } else { 0 }) * count;
+                let n = p.firing_stats(i).shots * count;
                 self.volleys.push(Volley {
                     u,
                     card: i,
@@ -272,12 +288,12 @@ impl BattleSim {
             ..
         } = v;
         let t = self.tick;
-        let a = self.players[u].deck[card].spec;
+        let a = self.players[u].firing_stats(card);
         let beam = matches!(a.id, 6 | 10 | 14 | 37 | 39);
         let travel = match a.id {
             _ if beam => 1,
-            3 | 11 | 33 | 35 | 55 => 12,
-            4 | 8 => 9,
+            3 | 11 | 33 | 35 | 55 | 72 => 12,
+            4 | 8 | 71 => 9,
             _ => 5,
         };
         // Keep a burst represented by one pending entry, regardless of chain growth.

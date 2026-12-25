@@ -49,6 +49,7 @@ const weaponColors: Record<number,string> = {
   28:'#ff6431',30:'#ffaa41',31:'#ff7053',32:'#90fc65',33:'#b3ec3e',35:'#ffa045',
   36:'#8cf7ff',37:'#86dbff',38:'#6fcaff',39:'#bcabff',40:'#ffd4a6',43:'#ff74c4',52:'#6cffdf',
   53:'#ff90ff',55:'#ffae38',59:'#afff69',
+  69:'#7cf7ff',70:'#66ffb1',71:'#ffae31',72:'#ff5625',
 };
 const glows = new Map<string,HTMLCanvasElement>();
 function flare(color:string) {
@@ -595,12 +596,12 @@ export class FirepowerCanvasRenderer {
       g.globalAlpha=1;
       return;
     }
-    const rocket=w===4||w===8||w===43;
-    const shell=w===3||w===11||w===33||w===35||w===55;
-    const arrows=w===2||w===32||w===52||w===65;
+    const rocket=w===4||w===8||w===43||w===71;
+    const shell=w===3||w===11||w===33||w===35||w===55||w===72;
+    const arrows=w===2||w===32||w===52||w===65||w===70;
     const bend=rocket?Math.sin(e.seed)*65:0;
     const rise=clamp(shell?-Math.min(sy,y)*.54:0,-92,0);
-    const arch=e.target==null?e.spread*3:bend+rise+e.spread*(w===5?17:7);
+    const arch=e.target==null?e.spread*3:bend+rise+e.spread*(w===5||w===69?17:7);
     const arcY=(r:number)=>lerp(sy,y,r)+4*arch*r*(1-r);
     const px=lerp(sx,x,t), py=arcY(t);
     const trail=Math.max(0,t-(rocket ? .2 : shell ? .1 : .085));
@@ -613,7 +614,16 @@ export class FirepowerCanvasRenderer {
     g.translate(Math.floor(px),Math.floor(py));
     g.rotate(w===7?t*20:spin);
     g.fillStyle='#19182b';
-    if (rocket) {
+    if (w===69) {
+      const rim=e.spread%2===0?'#ef8eff':'#ff923f';
+      g.fillStyle=rim;
+      g.fillRect(-15,-2,18,4);
+      g.fillStyle=c;
+      g.fillRect(-8,-4,12,8);
+      g.fillStyle='#ffffff';
+      g.fillRect(-10,-1,18,2);
+      g.fillRect(-2,-3,4,6);
+    } else if (rocket) {
       g.fillRect(-9,-4,17,8);
       g.fillStyle=c;
       g.fillRect(-8,-5,4,10);
@@ -621,6 +631,15 @@ export class FirepowerCanvasRenderer {
       g.fillStyle='#fffcde';
       g.fillRect(-6,-3,11,6);
       g.fillRect(-17,-2,8,4);
+    } else if (w===72) {
+      g.fillRect(-9,-6,18,12);
+      g.fillStyle=c;
+      g.fillRect(-8,-8,16,16);
+      g.fillRect(-17,-3,12,6);
+      g.fillStyle='#ffbb36';
+      g.fillRect(-6,-5,12,10);
+      g.fillStyle='#fff9a5';
+      g.fillRect(-2,-3,7,6);
     } else if (shell || w===53 || w===28 || w===12) {
       g.fillRect(-7,-5,14,10);
       g.fillStyle=shell?'#403b59':c;
@@ -657,6 +676,8 @@ export class FirepowerCanvasRenderer {
     switch(k) {
       case 1:
         glow(g,x,y,e.crit?65:34,c);
+        if (e.weapon===72) this.sparks(e,t,7,35);
+        if (e.weapon===69) ring(g,x,y,4+ease*15,'#ffe1a4',2);
         for (let i=0;i<4;i++) {
           const angle=i*TAU/4+e.seed;
           const dx=Math.cos(angle),dy=Math.sin(angle);

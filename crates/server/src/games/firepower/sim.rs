@@ -16,6 +16,24 @@ use rand::{rngs::StdRng, seq::IteratorRandom, Rng, SeedableRng};
 use std::collections::VecDeque;
 use swarm::Enemy;
 
+pub(super) fn preview_ultimates(seat: &mut FpSeatView) {
+    if !seat.deck.iter().any(|item| item.code == "B69") {
+        return;
+    }
+    let turret = Turret::new(seat, 0.);
+    for (i, item) in seat.deck.iter_mut().enumerate() {
+        if item.code == "B69" {
+            let a = turret.firing_stats(i);
+            item.ultimate = Some(protocol::FpUltimate {
+                damage: ((a.damage + turret.bonus) * a.multiplier + 50) / 100,
+                shots: a.shots,
+                fire: if a.fire > 0 { a.fire + turret.fire } else { 0 },
+                cooldown: a.cd as f32 / 20.,
+            });
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Shot {
     u: usize,
@@ -301,7 +319,7 @@ impl BattleSim {
                             }
                             17 => [0, 6, 4, 3][c.spec.q as usize],
                             37 => 3,
-                            46 => 5 - c.spec.q,
+                            46 | 73 => 5 - c.spec.q,
                             _ => 0,
                         };
                         if threshold > 0 {
