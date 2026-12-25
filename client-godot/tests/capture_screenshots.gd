@@ -125,6 +125,15 @@ func _capture_all() -> void:
 	await _settle(14)
 	await _save_shot("05_tactical_zones.png")
 
+	# 7. 《断电危机 · 激光派对》 FEVER DUAL LASER SHOWCASE!
+	main_inst.mount_scene(main_inst.LASER_PARTY_SCENE, {
+		"online": false,
+		"rule_preview_secs": 0.0,
+		"duration_secs": 14.2,
+	})
+	await _settle(16)
+	await _save_shot("07_laser_party_fever.png")
+
 	main_inst.queue_free()
 	await _settle(2)
 	get_tree().quit(0)

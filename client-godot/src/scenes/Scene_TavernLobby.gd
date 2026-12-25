@@ -49,6 +49,9 @@ var _vote_charge: float = 0.0
 var _vote_last_sec: int = -1
 var _vote_armed: bool = false
 var _last_prompt: String = ""
+var _click_target: Vector3 = Vector3.ZERO
+var _has_click_target: bool = false
+var _click_marker: MeshInstance3D = null
 var _elapsed: float = 0.0
 var _net_send_accum: float = 0.0
 var _base_cam_pos: Vector3 = Vector3(0.0, 7.6, 12.2)
@@ -91,6 +94,7 @@ func on_load(player_list: Array, _match_config: Dictionary = {}) -> void:
 	_build_kaykit_tavern_props()
 	_build_live_leaderboard_board()
 	_build_central_gathering_pad()
+	_build_click_marker()
 	_build_lobby_micro_toys()
 	_setup_vfx_and_actors(player_list)
 	QualityManager.quality_changed.connect(_on_quality_changed)
@@ -614,6 +618,62 @@ func _build_central_gathering_pad() -> void:
 		})
 
 
+func _build_click_marker() -> void:
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.24
+	torus.outer_radius = 0.34
+	torus.rings = 18
+	torus.ring_segments = 6
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color("#FF9F1CCC")
+	mat.emission_enabled = true
+	mat.emission = AppConstants.UI_ACCENT_AMBER
+	mat.emission_energy_multiplier = 2.2
+	_click_marker = MeshInstance3D.new()
+	_click_marker.name = "ClickMoveMarker"
+	_click_marker.mesh = torus
+	_click_marker.material_override = mat
+	_click_marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_click_marker.scale = Vector3(1.0, 0.16, 1.0)
+	_click_marker.visible = false
+	add_child(_click_marker)
+
+
+func set_click_move_target(world_pos: Vector3) -> void:
+	_click_target = Vector3(
+		clampf(world_pos.x, WALK_MIN.x, WALK_MAX.x),
+		0.0,
+		clampf(world_pos.z, WALK_MIN.y, WALK_MAX.y)
+	)
+	_has_click_target = true
+	_vote_armed = true
+	if _click_marker != null:
+		_click_marker.position = Vector3(_click_target.x, 0.03, _click_target.z)
+		_click_marker.visible = true
+
+
+func handle_screen_click(screen_pos: Vector2, ui_size: Vector2) -> bool:
+	if camera == null or local_actor == null or input_blocked:
+		return false
+	if ui_size.x <= 1.0 or ui_size.y <= 1.0:
+		return false
+	var vp_sz := camera.get_viewport().get_visible_rect().size
+	var mapped := Vector2(screen_pos.x * (vp_sz.x / ui_size.x), screen_pos.y * (vp_sz.y / ui_size.y))
+	var ray_orig := camera.project_ray_origin(mapped)
+	var ray_dir := camera.project_ray_normal(mapped)
+	if absf(ray_dir.y) < 0.001:
+		return false
+	var t := -ray_orig.y / ray_dir.y
+	if t <= 0.0 or t > 45.0:
+		return false
+	var hit := ray_orig + ray_dir * t
+	set_click_move_target(hit)
+	TavernAudioBus.play_sfx("step", 0.08, -6.0)
+	return true
+
+
 func _build_lobby_micro_toys() -> void:
 	_offline_toys = [
 		{"toy_id": 1, "kind": "craft_mug", "x": -1.4, "y": 0.0, "z": -1.5, "vx": 0.0, "vy": 0.0, "vz": 0.0},
@@ -979,17 +1039,25 @@ func _process(delta: float) -> void:
 		_update_camera(delta)
 		return
 
-	# Local player movement input (WASD / Arrows)
+	# Local player movement input (WASD / Arrows / Gamepad Left Stick / Click-to-Move!)
 	var move_in := Vector2.ZERO
 	if not input_blocked:
-		if Input.is_action_pressed("move_left"):
-			move_in.x -= 1.0
-		if Input.is_action_pressed("move_right"):
-			move_in.x += 1.0
-		if Input.is_action_pressed("move_up"):
-			move_in.y -= 1.0
-		if Input.is_action_pressed("move_down"):
-			move_in.y += 1.0
+		move_in = Input.get_vector("move_left", "move_right", "move_up", "move_down")
+		if move_in.length_squared() > 0.04:
+			_has_click_target = false
+			if _click_marker != null:
+				_click_marker.visible = false
+		elif _has_click_target and local_actor != null:
+			var to_c := Vector2(_click_target.x - local_actor.position.x, _click_target.z - local_actor.position.z)
+			if to_c.length() < 0.28:
+				_has_click_target = false
+				if _click_marker != null:
+					_click_marker.visible = false
+			else:
+				move_in = to_c.normalized()
+				if _click_marker != null:
+					var s := 1.0 + 0.14 * sin(_elapsed * 9.0)
+					_click_marker.scale = Vector3(s, 0.16, s)
 
 	for actor in actors:
 		actor.step_simulation(delta, move_in if actor.is_local else Vector2.ZERO, WALK_MIN, WALK_MAX)

@@ -68,6 +68,7 @@ jobs:
           timeout 45 /tmp/godot/godot --headless --path client-godot res://tests/Phase1SmokeTest.tscn
           timeout 45 /tmp/godot/godot --headless --path client-godot res://tests/Phase3LoopSmokeTest.tscn
           timeout 45 /tmp/godot/godot --headless --path client-godot res://tests/Phase4PolishSmokeTest.tscn
+          timeout 45 /tmp/godot/godot --headless --path client-godot res://tests/Phase5IterationSmokeTest.tscn
 
       - name: Export Windows x64 & macOS Universal standalone clients
         run: |

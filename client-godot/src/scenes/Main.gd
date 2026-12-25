@@ -540,6 +540,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		GlobalPresentationBus.play_geometric_wipe()
 		return
 
+	# Click-to-Move on tavern floor (left click outside modals/HUD buttons)
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed and _active_scene is SceneTavernLobby:
+			(_active_scene as SceneTavernLobby).handle_screen_click(mb.position, get_viewport().get_visible_rect().size)
+			return
+
 	# Forward gameplay hotkeys cleanly into the PixelWorld SubViewport!
 	if _scene_host != null:
 		_scene_host.push_input(event)

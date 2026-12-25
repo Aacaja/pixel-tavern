@@ -1304,4 +1304,43 @@ mod tests {
         core.tick(92_000, 0.05, &mut tp);
         assert_eq!(core.active_room_count(), 0);
     }
+
+    #[test]
+    fn stage2_loopback_rotates_all_three_minigames_zero_io() {
+        let mut core = ServerCore::new(ServerConfig {
+            auth_key: None,
+            ..Default::default()
+        });
+        core.set_minigame_factory(Box::new(|gid: &str| crate::create_minigame(gid, 42)));
+        let mut tp = LoopbackTransport::default();
+
+        // Host + Guest join cleanly via pure in-memory LoopbackTransport (Stage 2 Listen Server proof!)
+        for (cid, name) in [(1u64, "Host"), (2u64, "Guest")] {
+            core.on_connect(cid, 1000, &mut tp);
+            core.on_packet(cid, hello_json("HOST1", "", &format!("dev_{cid}"), name), 1000, &mut tp);
+        }
+
+        for (code, expected_scene) in [
+            (0u8, "scene_minigame_neon_bomb"),
+            (1u8, "scene_minigame_tactical_zones"),
+            (2u8, "scene_minigame_laser_party"),
+        ] {
+            tp.clear();
+            let req = format!(
+                "{{\"type\":\"LobbyAction\",\"kind\":\"force_start_minigame\",\"target_x\":0,\"target_z\":0,\"extra\":{}}}",
+                code
+            );
+            core.on_packet(1, Packet::Text(req), 2000, &mut tp);
+            let msgs = tp.drain_for(2);
+            assert!(
+                msgs.iter().any(|p| matches!(p, Packet::Text(t) if t.contains(expected_scene))),
+                "expected Stage 2 Loopback transition to {expected_scene}"
+            );
+            // Reset back to lobby cleanly between games by stepping through preview + finish or re-triggering
+            if let Some(room) = core.rooms.get_mut("HOST1") {
+                room.active_minigame = None;
+                room.scene_id = "scene_tavern_lobby".into();
+            }
+        }
+    }
 }
