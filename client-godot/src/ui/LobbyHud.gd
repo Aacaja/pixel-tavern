@@ -11,9 +11,11 @@ signal dj_button_pressed
 signal play_neon_bomb_pressed
 signal play_tactical_zones_pressed
 signal wardrobe_button_pressed
+signal pixel_mode_pressed
 
 var _roster_bar: HBoxContainer
 var _quality_btn: Button
+var _pixel_btn: Button
 var _gray_btn: Button
 var _net_pill: Label
 var _connect_btn: Button
@@ -76,16 +78,16 @@ func _ready() -> void:
 	bottom_anchor.add_child(center)
 
 	var bar := PanelContainer.new()
-	bar.add_theme_stylebox_override("panel", ModernTheme.make_pill_box(AppConstants.UI_SURFACE_DARK, AppConstants.UI_BORDER_HAIRLINE, 16, 7))
+	bar.add_theme_stylebox_override("panel", ModernTheme.make_pill_box(AppConstants.UI_SURFACE_DARK, AppConstants.UI_BORDER_HAIRLINE, 12, 6))
 	center.add_child(bar)
 
 	var bh := HBoxContainer.new()
-	bh.add_theme_constant_override("separation", 12)
+	bh.add_theme_constant_override("separation", 8)
 	bar.add_child(bh)
 
 	var hint := Label.new()
-	hint.text = "WASD 移动 · Space 冲刺 · E 交互 · 1-6 动作 · Enter 聊天"
-	hint.add_theme_font_size_override("font_size", 12)
+	hint.text = "WASD 移动 · Space 冲刺 · E 交互 · 1-6 动作 · Enter 聊"
+	hint.add_theme_font_size_override("font_size", 11)
 	hint.add_theme_color_override("font_color", AppConstants.UI_TEXT_MUTED)
 	bh.add_child(hint)
 
@@ -105,12 +107,17 @@ func _ready() -> void:
 	bh.add_child(_wardrobe_btn)
 
 	_dj_btn = Button.new()
-	_dj_btn.text = "DJ: Neon Lo-Fi"
+	_dj_btn.text = "DJ: Lo-Fi"
 	_dj_btn.pressed.connect(func(): dj_button_pressed.emit())
 	bh.add_child(_dj_btn)
 
+	_pixel_btn = Button.new()
+	_pixel_btn.text = "精致像素 [F3]"
+	_pixel_btn.pressed.connect(func(): pixel_mode_pressed.emit())
+	bh.add_child(_pixel_btn)
+
 	_quality_btn = Button.new()
-	_quality_btn.text = "画质: %s [F5]" % QualityManager.get_tier_name()
+	_quality_btn.text = "画质 [F5]"
 	_quality_btn.pressed.connect(func(): quality_button_pressed.emit())
 	bh.add_child(_quality_btn)
 
@@ -159,6 +166,11 @@ func set_dj_label(track_name: String) -> void:
 		_dj_btn.text = "🎵 DJ: %s" % track_name
 
 
+func set_pixel_label(mode_name: String) -> void:
+	if _pixel_btn != null:
+		_pixel_btn.text = "%s [F3]" % mode_name
+
+
 func set_lobby_controls_visible(vis: bool) -> void:
 	if _play_btn != null:
 		_play_btn.visible = vis
@@ -172,9 +184,9 @@ func set_lobby_controls_visible(vis: bool) -> void:
 
 func _on_quality_changed(_tier: int) -> void:
 	if _quality_btn != null:
-		_quality_btn.text = "画质: %s [F5]" % QualityManager.get_tier_name()
+		_quality_btn.text = "画质 [F5]"
 
 
 func _on_grayscale_toggled(enabled: bool) -> void:
 	if _gray_btn != null:
-		_gray_btn.text = "灰度检视: 开 [F4]" if enabled else "灰度检视 [F4]"
+		_gray_btn.text = "灰度:开 [F4]" if enabled else "灰度 [F4]"

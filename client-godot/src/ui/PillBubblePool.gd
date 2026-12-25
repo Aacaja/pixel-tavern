@@ -151,18 +151,31 @@ func show_bubble(actor: ModernCharacterActor, text: String, duration: float = 3.
 	tw.tween_property(slot.root, "scale", Vector2.ONE, 0.10).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 
+func _project_to_ui(world_p: Vector3) -> Vector2:
+	var sp := _camera.unproject_position(world_p)
+	var cam_vp := _camera.get_viewport()
+	var ui_vp := get_viewport()
+	if cam_vp != null and ui_vp != null and cam_vp != ui_vp:
+		var cam_sz := cam_vp.get_visible_rect().size
+		var ui_sz := ui_vp.get_visible_rect().size
+		if cam_sz.x > 1.0 and cam_sz.y > 1.0:
+			sp.x *= ui_sz.x / cam_sz.x
+			sp.y *= ui_sz.y / cam_sz.y
+	return sp
+
+
 func _process(delta: float) -> void:
 	if _camera == null:
 		return
 
-	# Project 10 minimal nameplates smoothly (zero heap allocations)
+	# Project 10 minimal nameplates smoothly (scales cleanly from Pixel SubViewport -> native HD UI!)
 	for np in _nameplates:
 		var world_p := np.actor.get_head_world_pos()
 		if _camera.is_position_behind(world_p):
 			np.root.visible = false
 			continue
 		np.root.visible = true
-		var screen_p := _camera.unproject_position(world_p)
+		var screen_p := _project_to_ui(world_p)
 		var sz := np.root.size
 		np.root.position = Vector2(screen_p.x - sz.x * 0.5, screen_p.y - sz.y)
 
@@ -179,7 +192,7 @@ func _process(delta: float) -> void:
 			b.root.visible = false
 			continue
 		b.root.visible = true
-		var sp := _camera.unproject_position(wp)
+		var sp := _project_to_ui(wp)
 		var bsz := b.root.size
 		b.root.pivot_offset = bsz * 0.5
 		b.root.position = Vector2(sp.x - bsz.x * 0.5, sp.y - bsz.y)

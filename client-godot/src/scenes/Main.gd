@@ -9,7 +9,15 @@ const NEON_BOMB_SCENE := preload("res://src/scenes/Scene_MiniGame_NeonBomb.tscn"
 const TACTICAL_ZONES_SCENE := preload("res://src/scenes/Scene_MiniGame_TacticalZones.tscn")
 const POST_OVERLAY_SHADER := preload("res://shaders/post_overlays.gdshader")
 
-var _scene_host: Node3D
+const PIXEL_PRESETS: Array = [
+	{"name": "精致像素", "size": Vector2i(480, 270)},
+	{"name": "经典像素", "size": Vector2i(384, 216)},
+	{"name": "细腻像素", "size": Vector2i(640, 360)},
+]
+
+var _scene_host: SubViewport
+var _pixel_display: TextureRect
+var _pixel_preset_idx: int = 0
 var _active_scene: IMiniGameLifecycle = null
 var _ui_layer: CanvasLayer
 var _post_rect: ColorRect
@@ -27,9 +35,33 @@ var _result_return_timer: float = 0.0
 func _ready() -> void:
 	PlayerRegistry.seed_greybox_roster()
 
-	_scene_host = Node3D.new()
+	# Crisp Pixel-Art 3D SubViewport (renders ALL 3D heroes + warm oak tavern onto one unified pixel grid!)
+	# Keeps the node name "ActiveSceneHost" directly under Main for 100% test & lifecycle compatibility.
+	_scene_host = SubViewport.new()
 	_scene_host.name = "ActiveSceneHost"
+	_scene_host.own_world_3d = true
+	_scene_host.size = PIXEL_PRESETS[_pixel_preset_idx]["size"]
+	_scene_host.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_scene_host.msaa_3d = Viewport.MSAA_DISABLED
+	_scene_host.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	_scene_host.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
 	add_child(_scene_host)
+
+	# Nearest-neighbor crisp pixel upscaler layer (layer 0 -> behind PostOverlay & crisp HD Modern Party UI!)
+	var pixel_layer := CanvasLayer.new()
+	pixel_layer.name = "PixelWorldDisplayLayer"
+	pixel_layer.layer = 0
+	add_child(pixel_layer)
+
+	_pixel_display = TextureRect.new()
+	_pixel_display.name = "PixelWorldRect"
+	_pixel_display.texture = _scene_host.get_texture()
+	_pixel_display.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_pixel_display.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_pixel_display.stretch_mode = TextureRect.STRETCH_SCALE
+	_pixel_display.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_pixel_display.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pixel_layer.add_child(_pixel_display)
 
 	# Fullscreen Vignette + F4 Grayscale Readability Inspector + Modern Geometric Wipe Transition
 	var post_layer := CanvasLayer.new()
@@ -77,6 +109,7 @@ func _ready() -> void:
 	_lobby_hud.play_neon_bomb_pressed.connect(func(): start_minigame("neon_bomb"))
 	_lobby_hud.play_tactical_zones_pressed.connect(func(): start_minigame("tactical_zones"))
 	_lobby_hud.wardrobe_button_pressed.connect(_open_wardrobe)
+	_lobby_hud.pixel_mode_pressed.connect(cycle_pixel_preset)
 	ui_root.add_child(_lobby_hud)
 	_lobby_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
@@ -383,10 +416,29 @@ func _on_wipe_progress(p: float) -> void:
 	_post_mat.set_shader_parameter("wipe_progress", p)
 
 
+func cycle_pixel_preset() -> void:
+	_pixel_preset_idx = (_pixel_preset_idx + 1) % PIXEL_PRESETS.size()
+	var preset: Dictionary = PIXEL_PRESETS[_pixel_preset_idx]
+	_scene_host.size = preset["size"]
+	if _lobby_hud != null:
+		_lobby_hud.set_pixel_label(str(preset["name"]))
+
+
+func set_pixel_preset(idx: int) -> void:
+	_pixel_preset_idx = posmod(idx, PIXEL_PRESETS.size())
+	var preset: Dictionary = PIXEL_PRESETS[_pixel_preset_idx]
+	_scene_host.size = preset["size"]
+	if _lobby_hud != null:
+		_lobby_hud.set_pixel_label(str(preset["name"]))
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var key := (event as InputEventKey).keycode
-		if key == KEY_F2:
+		if key == KEY_F3:
+			cycle_pixel_preset()
+			return
+		elif key == KEY_F2:
 			if _connect_overlay.is_typing():
 				_connect_overlay.hide_modal()
 			else:
@@ -428,3 +480,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		QualityManager.cycle_tier()
 	elif event.is_action_pressed("trigger_wipe"):
 		GlobalPresentationBus.play_geometric_wipe()
+		return
+
+	# Forward gameplay hotkeys cleanly into the PixelWorld SubViewport!
+	if _scene_host != null:
+		_scene_host.push_input(event)

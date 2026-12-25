@@ -35,6 +35,9 @@ const HERO_HIDE_NODES: Array = [
 ]
 
 const HERO_SCALE: float = 0.88
+const PIXEL_HERO_SHADER := preload("res://shaders/pixel3d_hero.gdshader")
+const PIXEL_OUTLINE_SHADER := preload("res://shaders/pixel3d_outline.gdshader")
+const PIXEL_ANIM_FPS: float = 12.0
 
 # Shared static GPU resources across ALL 10 players (zero duplicate PackedScenes/meshes!)
 static var _cached_hero_scenes: Dictionary = {} # int -> PackedScene
@@ -81,6 +84,8 @@ var _model_pivot: Node3D
 var _hero_instance: Node3D
 var _anim_player: AnimationPlayer
 var _hero_meshes: Array[MeshInstance3D] = []
+var _hero_pixel_mats: Array[ShaderMaterial] = []
+var _anim_step_accum: float = 0.0
 var _blob_shadow: MeshInstance3D
 var _floor_ring: MeshInstance3D
 var _ring_mat: StandardMaterial3D
@@ -168,11 +173,13 @@ func _build_visuals() -> void:
 		_hero_instance.name = "HeroModel"
 		_model_pivot.add_child(_hero_instance)
 		_hero_meshes.clear()
+		_hero_pixel_mats.clear()
 		var hide_list: Array = HERO_HIDE_NODES[outfit_style]
 		_setup_kaykit_hierarchy(_hero_instance, hide_list)
 
-	# Set loop mode cleanly on locomotion & idle/social animations
+	# Set loop mode cleanly & step skeletal poses at authentic 12 FPS HD-2D pixel cadence!
 	if _anim_player != null:
+		_anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 		for anim_name in _anim_player.get_animation_list():
 			var anim := _anim_player.get_animation(anim_name)
 			if anim != null:
@@ -232,9 +239,45 @@ func _setup_kaykit_hierarchy(node: Node, hide_list: Array) -> void:
 	if node is AnimationPlayer and _anim_player == null:
 		_anim_player = node as AnimationPlayer
 	elif node is MeshInstance3D:
-		_hero_meshes.append(node as MeshInstance3D)
+		var mi := node as MeshInstance3D
+		_hero_meshes.append(mi)
+		_apply_refined_pixel_shader(mi)
 	for c in node.get_children():
 		_setup_kaykit_hierarchy(c, hide_list)
+
+
+func _apply_refined_pixel_shader(mi: MeshInstance3D) -> void:
+	if mi.mesh == null:
+		return
+	for s in range(mi.mesh.get_surface_count()):
+		var orig := mi.mesh.surface_get_material(s)
+		var tex: Texture2D = null
+		var col := Color.WHITE
+		if orig is BaseMaterial3D:
+			var bm := orig as BaseMaterial3D
+			tex = bm.albedo_texture
+			col = bm.albedo_color
+		var mat := ShaderMaterial.new()
+		mat.shader = PIXEL_HERO_SHADER
+		if tex != null:
+			mat.set_shader_parameter("albedo_tex", tex)
+		mat.set_shader_parameter("base_color", col)
+		mat.set_shader_parameter("rim_color", primary_color.lerp(Color("#FFD27D"), 0.55))
+		mat.set_shader_parameter("rim_strength", 0.26 if is_local else 0.18)
+		mat.set_shader_parameter("dither_strength", 0.085)
+		mat.set_shader_parameter("saturation_boost", 1.14)
+		mat.set_shader_parameter("hit_flash", 0.0)
+
+		# Selective 1px colored pixel-art ink outline pass (never muddy pure black!)
+		var out_mat := ShaderMaterial.new()
+		out_mat.shader = PIXEL_OUTLINE_SHADER
+		if tex != null:
+			out_mat.set_shader_parameter("albedo_tex", tex)
+		out_mat.set_shader_parameter("outline_width", 0.022)
+		mat.next_pass = out_mat
+
+		mi.set_surface_override_material(s, mat)
+		_hero_pixel_mats.append(mat)
 
 
 func _resolve_kaykit_clip(semantic: String) -> String:
@@ -519,6 +562,19 @@ func step_simulation(delta: float, input_dir: Vector2, bounds_min: Vector2, boun
 func _apply_pivot_transform(delta: float) -> void:
 	if hit_flash_timer > 0.0:
 		hit_flash_timer = maxf(0.0, hit_flash_timer - delta)
+	var hf := clampf(hit_flash_timer / 0.16, 0.0, 1.0)
+	for pm in _hero_pixel_mats:
+		pm.set_shader_parameter("hit_flash", hf)
+
+	# Authentic 12 FPS stepped skeletal animation cadence paired with 60 FPS world motion!
+	if _anim_player != null and _anim_player.is_playing():
+		_anim_step_accum += delta
+		var step := 1.0 / PIXEL_ANIM_FPS
+		if _anim_step_accum >= step:
+			var ticks := floorf(_anim_step_accum / step)
+			_anim_step_accum -= ticks * step
+			_anim_player.advance(ticks * step)
+
 	if _model_pivot != null:
 		var pulse := 1.0 + (0.06 * sin(hit_flash_timer * 48.0) if hit_flash_timer > 0.0 else 0.0)
 		_model_pivot.scale = Vector3(HERO_SCALE * squash.x * pulse, HERO_SCALE * squash.y, HERO_SCALE * squash.x * pulse)
