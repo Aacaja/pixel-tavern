@@ -88,14 +88,6 @@ impl Player {
                 .filter(|(_, card)| card.featured && card.day <= day)
                 .collect();
             prototypes.shuffle(&mut self.rng.clone());
-            let showcase = match day {
-                6 => "B68",
-                10 => "B69",
-                _ => "",
-            };
-            if let Some(i) = prototypes.iter().position(|(code, _)| *code == showcase) {
-                prototypes.swap(0, i);
-            }
             for (route, (code, card)) in choices.iter_mut().take(2).zip(prototypes) {
                 route.preview.push(FpRank {
                     code: code.clone(),

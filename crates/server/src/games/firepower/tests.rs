@@ -296,12 +296,6 @@ fn featured_routes_offer_real_purchases_and_keep_them_on_refresh() {
                 featured_stops += 1;
                 assert_eq!(featured.len(), 2);
                 assert_ne!(featured[0].code, featured[1].code);
-                if day == 6 {
-                    assert_eq!(featured[0].code, "B68");
-                }
-                if day == 10 {
-                    assert_eq!(featured[0].code, "B69");
-                }
                 for item in &featured {
                     assert!(data::pool()[&item.code].day <= day);
                     assert_eq!(item.rank, if day >= 9 { 3 } else { 2 });
@@ -325,6 +319,33 @@ fn featured_routes_offer_real_purchases_and_keep_them_on_refresh() {
             p.prep(FpAction::Next).unwrap();
         }
         assert_eq!(featured_stops, 1);
+    }
+}
+
+#[test]
+fn featured_buildings_can_appear_or_be_absent_on_their_former_guarantee_days() {
+    for (day, code) in [(6, "B68"), (10, "B69")] {
+        let mut appearances = 0;
+        for seed in 0..32 {
+            let mut g = seeded_game(1, seed);
+            let p = &mut g.players[0];
+            p.begin_day(day);
+            for _ in 0..5 {
+                if p.personal
+                    .routes
+                    .iter()
+                    .flat_map(|r| &r.preview)
+                    .any(|item| item.code == code)
+                {
+                    appearances += 1;
+                }
+                p.prep(FpAction::Next).unwrap();
+            }
+        }
+        assert!(
+            (1..32).contains(&appearances),
+            "{code} appeared {appearances}/32 times"
+        );
     }
 }
 

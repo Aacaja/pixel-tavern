@@ -27,35 +27,42 @@ async fn main() {
     let storage = Storage::open(&data_dir);
     let state: SharedState = Arc::new(Mutex::new(ServerState::new(storage, cleanup_grace_secs)));
 
-    let listener = TcpListener::bind(&bind_addr)
-        .await
-        .expect("failed to bind TCP listener");
+    // Bind all requested interfaces before serving. Loopback and VPN clients
+    // must use the same rooms, device IDs and storage.
+    let mut listeners = Vec::new();
+    for address in bind_addr.split(',').map(str::trim) {
+        let listener = TcpListener::bind(address)
+            .await
+            .unwrap_or_else(|err| panic!("failed to listen on {address}: {err}"));
+        listeners.push(listener);
+    }
 
     eprintln!(
         "Pixel Tavern Server listening on {bind_addr} (data={data_dir}, all-offline-cleanup={cleanup_grace_secs}s)"
     );
 
+    for listener in listeners {
+        tokio::spawn(serve(listener, Arc::clone(&state)));
+    }
+    let _ = tokio::signal::ctrl_c().await;
+    eprintln!("Pixel Tavern Server shutting down.");
+}
+
+async fn serve(listener: TcpListener, state: SharedState) {
     loop {
-        tokio::select! {
-            res = listener.accept() => {
-                match res {
-                    Ok((stream, peer)) => {
-                        let _ = stream.set_nodelay(true);
-                        let state_clone = Arc::clone(&state);
-                        tokio::spawn(async move {
-                            if let Err(err) = handle_connection(stream, state_clone).await {
-                                eprintln!("[conn:{peer}] closed: {err}");
-                            }
-                        });
+        match listener.accept().await {
+            Ok((stream, peer)) => {
+                let _ = stream.set_nodelay(true);
+                let state = Arc::clone(&state);
+                tokio::spawn(async move {
+                    if let Err(err) = handle_connection(stream, state).await {
+                        eprintln!("[conn:{peer}] closed: {err}");
                     }
-                    Err(err) => {
-                        eprintln!("accept error: {err}");
-                    }
-                }
+                });
             }
-            _ = tokio::signal::ctrl_c() => {
-                eprintln!("Pixel Tavern Server shutting down.");
-                break;
+            Err(err) => {
+                eprintln!("accept error: {err}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }
     }
