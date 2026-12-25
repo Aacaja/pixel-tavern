@@ -1,7 +1,29 @@
 # Queue — 实时项目进度追踪 (Live Progress Tracker)
 
-> **最后更新**：2026-12-24（Queue 2.0 · M6 提前完成：Windows `Queue.exe` 升级为轻量原生 WebView2 HD-2D 统一引擎壳，直通 3D 酒馆大厅与全部 4 款游戏）
+> **最后更新**：2026-12-25（**v3.0 `v3/modern-tavern` 分支启动**：Phase 0 审计完成 & **Phase 1 现代写实 HD-2D Godot 4.4 60 帧灰盒验证通过**）
 > **维护约定**：每完成一个阶段或关键改动，Agent 与协作者必须同步更新本文件，确保任何人随时接手都能 10 秒明确：**目标是什么 → 做到哪一步了 → 下一步干什么**。
+
+---
+
+## 零、v3.0 现代写实 HD-2D 10 人大厅大重构进度（分支 `v3/modern-tavern`，独立 `v3.0.x` 发版）
+
+> **隔离约定**：`main` 与现有 `v2.0.x` Release 保持完全不动；v3.0 在独立分支 `v3/modern-tavern` 推进，采用 **Godot 4.4（Forward+/Mobile · GDScript 原生桌面客户端）+ Rust Tokio 独立无头专服重构**，先完善大厅与专服框架，再统一整合小游戏。
+
+- [x] **Phase 0 — 仓库深度审计与技术路线对齐**
+  - 完成全量源码审计与性能诊断（定位 v2.0 13 盏实时 PointLight + 壁炉 6 面体阴影、ACES 未生效、3.6 倍 Mixels、`HallMove` 10 人广播风暴等瓶颈），与负责人敲定 **Godot 4.4 原生客户端 + Rust 无头专服重构 + 独立 `v3.0.x` 发版**路线。
+- [x] **Phase 1 — 现代写实 HD-2D 60 帧性能灰盒验证（Godot 4.4.1 无头校验全通过）**
+  - **资产与 Blender 管线**：新增 `tools/blender/{prepare_assets.py,bake_lightmap.py}` 与零依赖生成器 `tools/assets/generate_greybox_assets.py`，产出严格锁定 **`32 px/m`**（零 Mixels）的现代 6 大 PBR 像素贴图组（水磨石地板/红砖/胡桃木/拉丝不锈钢/哑光皮革/霓虹与雨夜窗景）、3 组静态合批真二进制 `.glb` 模型（11 个表面 100% 校验具备 `UV1` + 无重叠 `UV2`）、解析预烘焙冷暖 `tavern_lightmap.png`，以及 `36×56 px`（2.8 头身，选择性描边 + RGB 调色板遮罩）共享角色图集；全部像素贴图锁定无损导入（`compress/mode=0`, `detect_3d/compress_to=0`）。
+  - **三层解耦内核与渲染管线 (`client-godot/`)**：
+    - 常驻核心层：`AppConstants`、`ObjectPool`、`LightPool`（硬上限 ≤ 4/6 槽动态点光，超限优雅退化为自发光粒子）、`QualityManager`（高/均衡/流畅三档自适应，流畅档切 Blob 影并关景深）、`PlayerRegistry`（10 人色盲友好高辨识专属色标）、`GlobalPresentationBus`（顿帧、创伤震动、F4 灰度可读性检视、0.8s 现代几何快切）、`NetworkTransport` 抽象接口与 `NetworkManager`。
+    - 渲染与角色：`modern_hd2d_surface.gdshader`（UV1 Nearest PBR + UV2 线性 Lightmap + ReflectionProbe）、`hd2d_lit_sprite.gdshader`（全实时受光 + 42% 法线抬升防面部发黑 + Alpha Scissor 轮廓影 + 实例级 10 色调色板 + 1/cos(28°) 俯视压扁补偿 + 8–12 FPS 像素步进对比 60 FPS 位移）、`ModernVfxManager`（窗外雨丝 + 漂浮微尘 + 对象池化高清彩纸/火花）。
+    - 现代派对 UI：`ModernTheme`（现代无衬线字体链 + `tnum` 等宽数字、深色磨砂毛玻璃、8–12px 圆角）、`PillBubblePool`（对象池化现代胶囊气泡 + 108%→100% 弹簧动效）、`LobbyHud`、`PerfHud`（实时 FPS/帧耗时/Draw Call/光源池/UV2 红线监控）。
+  - **CI 与自动化验证**：新增隔离工作流 `.github/workflows/v3-godot.yml`（仅监听 `v3/**`，支持人工触发独立 `v3.0.x` 预发布且脚本强拒覆盖任何现有或 `v2.*` Release）；已在 OrbStack Docker 官方 **Godot 4.4.1** 容器中实测 `--import` 与 `Phase1SmokeTest.tscn` **13/13 项检查 100% PASS**。
+- [ ] **Phase 2 — 家用独立无头专服 (`crates/server_core`) 与 10 人联机骨架打通**
+  - 抽离零渲染/零 IO 依赖的 `crates/server_core` + `NetworkTransport` trait（预留 Stage 2 房主托管）；实装 20Hz 固定 Tick 合并快照 + WebSocket 二进制定点数 `PlayerStatePacket` + 房间码鉴权 + 10 人硬上限 + 全局连接限额 + 完整 Room GC + Godot 端 `WebSocketDedicatedTransport` 与 60 FPS 平滑插值。
+- [ ] **Phase 3 — 三层大整合 + 现代大厅微玩具 + 首个 60 秒高频玩法闭环（《高压霓虹炸弹》）**
+- [ ] **Phase 4 — 正式现代写实 PBR 美术精修 + Blender Cycles 烘焙管线 + 玩法扩充与旧卡带按需整合**
+
+---
 
 ---
 

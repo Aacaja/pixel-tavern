@@ -1,0 +1,117 @@
+class_name LobbyHud
+extends Control
+## Modern Party Lobby HUD Overlay (Spec Section 3.7).
+## Sleek frosted acrylic top bar, 10-player unique color chips, quality switcher, and crisp key hints.
+
+signal quality_button_pressed
+signal grayscale_button_pressed
+signal wipe_preview_pressed
+
+var _roster_bar: HBoxContainer
+var _quality_btn: Button
+var _gray_btn: Button
+
+
+func _ready() -> void:
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	theme = ModernTheme.build_root_theme()
+
+	# ---- TOP-LEFT: Modern Room Pill + 10-Player Color Strip ----
+	var top_panel := PanelContainer.new()
+	top_panel.position = Vector2(18, 16)
+	top_panel.add_theme_stylebox_override("panel", ModernTheme.make_acrylic_box(AppConstants.UI_SURFACE_DARK, 12, AppConstants.UI_BORDER_HAIRLINE, 14, 9))
+	add_child(top_panel)
+
+	var top_hbox := HBoxContainer.new()
+	top_hbox.add_theme_constant_override("separation", 12)
+	top_panel.add_child(top_hbox)
+
+	var brand := Label.new()
+	brand.text = "PIXEL TAVERN  v3"
+	brand.add_theme_font_override("font", ModernTheme.get_bold_font())
+	brand.add_theme_font_size_override("font_size", 15)
+	brand.add_theme_color_override("font_color", AppConstants.UI_ACCENT_AMBER)
+	top_hbox.add_child(brand)
+
+	var pill := Label.new()
+	pill.text = "MODERN HD-2D · 10P GREYBOX"
+	pill.add_theme_font_override("font", ModernTheme.get_bold_font())
+	pill.add_theme_font_size_override("font_size", 11)
+	pill.add_theme_color_override("font_color", AppConstants.UI_ACCENT_CYAN)
+	top_hbox.add_child(pill)
+
+	_roster_bar = HBoxContainer.new()
+	_roster_bar.add_theme_constant_override("separation", 4)
+	top_hbox.add_child(_roster_bar)
+	_refresh_roster_chips()
+
+	# ---- BOTTOM-CENTER: Sleek Controls & Quick QA Toolbar ----
+	var bottom_anchor := Control.new()
+	bottom_anchor.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	bottom_anchor.offset_top = -62
+	bottom_anchor.offset_bottom = -14
+	bottom_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(bottom_anchor)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bottom_anchor.add_child(center)
+
+	var bar := PanelContainer.new()
+	bar.add_theme_stylebox_override("panel", ModernTheme.make_pill_box(AppConstants.UI_SURFACE_DARK, AppConstants.UI_BORDER_HAIRLINE, 16, 7))
+	center.add_child(bar)
+
+	var bh := HBoxContainer.new()
+	bh.add_theme_constant_override("separation", 12)
+	bar.add_child(bh)
+
+	var hint := Label.new()
+	hint.text = "WASD 移动   ·   Space 冲刺   ·   E 派对特效   ·   F 挥手气泡"
+	hint.add_theme_font_size_override("font_size", 12)
+	hint.add_theme_color_override("font_color", AppConstants.UI_TEXT_MUTED)
+	bh.add_child(hint)
+
+	_quality_btn = Button.new()
+	_quality_btn.text = "画质: %s [F5]" % QualityManager.get_tier_name()
+	_quality_btn.pressed.connect(func(): quality_button_pressed.emit())
+	bh.add_child(_quality_btn)
+
+	_gray_btn = Button.new()
+	_gray_btn.text = "灰度检视 [F4]"
+	_gray_btn.pressed.connect(func(): grayscale_button_pressed.emit())
+	bh.add_child(_gray_btn)
+
+	var wipe_btn := Button.new()
+	wipe_btn.text = "几何快切 [F6]"
+	wipe_btn.pressed.connect(func(): wipe_preview_pressed.emit())
+	bh.add_child(wipe_btn)
+
+	QualityManager.quality_changed.connect(_on_quality_changed)
+	GlobalPresentationBus.grayscale_toggled.connect(_on_grayscale_toggled)
+	PlayerRegistry.roster_changed.connect(_refresh_roster_chips)
+
+
+func _refresh_roster_chips() -> void:
+	if _roster_bar == null:
+		return
+	for c in _roster_bar.get_children():
+		c.queue_free()
+	for p in PlayerRegistry.get_all_profiles():
+		var chip := ColorRect.new()
+		chip.custom_minimum_size = Vector2(12, 12)
+		chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		chip.color = p.primary_color
+		chip.tooltip_text = "%s (%d pts)" % [p.display_name, p.score]
+		_roster_bar.add_child(chip)
+
+
+func _on_quality_changed(_tier: int) -> void:
+	if _quality_btn != null:
+		_quality_btn.text = "画质: %s [F5]" % QualityManager.get_tier_name()
+
+
+func _on_grayscale_toggled(enabled: bool) -> void:
+	if _gray_btn != null:
+		_gray_btn.text = "灰度检视: 开 [F4]" if enabled else "灰度检视 [F4]"
