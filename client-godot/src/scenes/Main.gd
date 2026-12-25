@@ -106,6 +106,7 @@ func _ready() -> void:
 	_lobby_hud.grayscale_button_pressed.connect(func(): GlobalPresentationBus.toggle_grayscale())
 	_lobby_hud.wipe_preview_pressed.connect(func(): GlobalPresentationBus.play_geometric_wipe())
 	_lobby_hud.connect_button_pressed.connect(func(): _connect_overlay.show_modal())
+	_lobby_hud.firepower_pressed.connect(_open_firepower)
 	_lobby_hud.dj_button_pressed.connect(_on_dj_button_pressed)
 	_lobby_hud.play_neon_bomb_pressed.connect(func(): start_minigame("neon_bomb"))
 	_lobby_hud.play_tactical_zones_pressed.connect(func(): start_minigame("tactical_zones"))
@@ -438,6 +439,18 @@ func _on_match_result(result: Dictionary) -> void:
 
 func _on_server_error(_code: String, message: String) -> void:
 	_connect_overlay.show_error(message)
+
+
+func _open_firepower() -> void:
+	var url := NetworkManager.firepower_url(
+		NetworkManager.endpoint_url,
+		NetworkManager.room_code if NetworkManager.is_authed else "",
+		OS.get_environment("TAVERN_FIREPOWER_URL")
+	)
+	if url.is_empty():
+		_connect_overlay.show_error("请检查专服地址，或将 TAVERN_FIREPOWER_URL 设为网页服务的 HTTP 或 HTTPS 地址。")
+	elif OS.shell_open(url) != OK:
+		_connect_overlay.show_error("浏览器打开失败，请手动访问 " + url)
 
 
 func _on_local_chat_submitted(text: String) -> void:

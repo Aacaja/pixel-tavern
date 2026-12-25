@@ -1036,6 +1036,11 @@
   font-size: 19px;
   line-height: 1.4;
 }
+.fp-box:has(.fp-body > .fp-row) {
+  width: 760px;
+  max-height: 620px;
+  overflow-y: auto;
+}
 .fp-box .fp-heading {
   padding: 0 0 10px;
   background: none;

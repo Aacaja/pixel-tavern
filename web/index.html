@@ -2684,6 +2684,11 @@ const PixelArt = (() => {
 const params = new URLSearchParams(location.search);
 const DEMO_MODE = params.get('demo');
 const HIDE_DEMO_BAR = params.get('clean') === '1';
+let openFirepower = !DEMO_MODE && params.get('firepower') === '1';
+// Match the dedicated lobby's room-code normalization before joining the web room.
+const lobbyRoom = openFirepower
+  ? (params.get('room') || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16).toUpperCase()
+  : '';
 
 function getOrCreateDeviceId() {
   let id = localStorage.getItem('queue_device_id');
@@ -2704,8 +2709,8 @@ const State = {
   deviceId: getOrCreateDeviceId(),
   name: localStorage.getItem('queue_name') || '',
   avatar: parseInt(localStorage.getItem('queue_avatar') || '0', 10) || 0,
-  roomId: localStorage.getItem('queue_room') || 'tavern',
-  serverHost: localStorage.getItem('queue_server') || defaultServerHost(),
+  roomId: lobbyRoom.length >= 3 ? lobbyRoom : localStorage.getItem('queue_room') || 'tavern',
+  serverHost: openFirepower && location.host ? location.host : localStorage.getItem('queue_server') || defaultServerHost(),
   configured: localStorage.getItem('queue_configured') === '1',
 
   screen: 'onboarding', // 'onboarding' | 'lobby' | 'game'
@@ -2961,6 +2966,13 @@ function applySnapshot(snap) {
   hallOnSnapshotChat(snap);
 
   if (State.configured && State.screen !== 'onboarding') {
+    // Only act on the first snapshot. Reconnects and existing seats take precedence.
+    if (openFirepower) {
+      openFirepower = false;
+      if (!snap.my_table_id && !snap.game_view && getTableById(snap, 'firepower')) {
+        sitAtHallTable('firepower');
+      }
+    }
     if (snap.game_view) {
       if (State.screen !== 'game') {
         State.screen = 'game';

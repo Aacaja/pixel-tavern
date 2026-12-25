@@ -47,7 +47,7 @@ const weaponColors: Record<number,string> = {
   2:'#d9ff94',3:'#ff8d46',4:'#fb6857',6:'#6bf5ff',7:'#ffd84c',8:'#ff6652',
   10:'#ff69a2',11:'#d5a0ff',12:'#ff9333',13:'#62cdff',14:'#6bf5ff',15:'#b283ff',
   28:'#ff6431',30:'#ffaa41',31:'#ff7053',32:'#90fc65',33:'#b3ec3e',35:'#ffa045',
-  36:'#8cf7ff',37:'#86dbff',38:'#6fcaff',40:'#ffd4a6',43:'#ff74c4',52:'#6cffdf',
+  36:'#8cf7ff',37:'#86dbff',38:'#6fcaff',39:'#bcabff',40:'#ffd4a6',43:'#ff74c4',52:'#6cffdf',
   53:'#ff90ff',55:'#ffae38',59:'#afff69',
 };
 const glows = new Map<string,HTMLCanvasElement>();
@@ -567,6 +567,22 @@ export class FirepowerCanvasRenderer {
     const barrel=Math.min(Math.hypot(x-x0,y-y0),44);
     const sx=x0+Math.cos(angle)*barrel, sy=y0+Math.sin(angle)*barrel;
     if (e.value===1) {
+      if (w===39 && e.target!=null) {
+        g.globalAlpha=1-t;
+        arc(g,x,0,x,y,c,e.seed+t*20);
+        glow(g,x,y,40,c);
+        g.globalAlpha=1;
+        return;
+      }
+      if (w===37 && e.target!=null) {
+        g.globalAlpha=1-t;
+        const top=y-48*(1-t);
+        line(g,x,top-32,x,top,c,7);
+        line(g,x-13,top,x+13,top,c,13);
+        line(g,x-11,top-3,x+11,top-3,'#e9fbff',3);
+        g.globalAlpha=1;
+        return;
+      }
       const pole=w===6?2:1;
       const endX=w===6?sx+(x-sx)*3:x, endY=w===6?sy+(y-sy)*3:y;
       g.globalAlpha=1-t;

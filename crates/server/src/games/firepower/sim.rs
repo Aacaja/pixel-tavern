@@ -288,6 +288,9 @@ impl BattleSim {
                         if c.spec.cd > 0 {
                             return c.loaded as f32 / c.spec.cd as f32;
                         }
+                        if c.spec.id == 39 {
+                            return p.rod_sources.count_ones() as f32 / 3.;
+                        }
                         let threshold = match c.spec.id {
                             8 => {
                                 if c.spec.q == 2 {
@@ -297,6 +300,7 @@ impl BattleSim {
                                 }
                             }
                             17 => [0, 6, 4, 3][c.spec.q as usize],
+                            37 => 3,
                             46 => 5 - c.spec.q,
                             _ => 0,
                         };

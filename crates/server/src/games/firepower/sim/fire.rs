@@ -72,6 +72,7 @@ impl BattleSim {
         let a = p.deck[i].spec;
         match action {
             Proc::Fire(target) => self.activate(u, i, false, target, count),
+            Proc::Shatter(shards) => self.activate(u, i, false, None, shards),
             Proc::Relay(index) => match a.id {
                 16 => {
                     p.buff(index, true, a.haste, t);
@@ -87,7 +88,7 @@ impl BattleSim {
                 for j in 0..self.alive.len() {
                     let id = self.alive[j];
                     if self.mobs[id].live() {
-                        self.hurt(u, a.id, id, [0, 12, 20, 30][a.q as usize], 1, false);
+                        self.hurt(u, a.id, id, [0, 18, 55, 110][a.q as usize], 1, false);
                         hits += 1;
                         if hits == 5 {
                             break;
@@ -120,6 +121,8 @@ impl BattleSim {
                     card.queue(t + 2, Proc::Fire(None))
                 }
             }
+            // Echoes can feed a hammer, but cannot close another lightning circuit.
+            p.complete_timer(a.id, t);
         }
 
         if let Some(r) = a.right {
@@ -127,6 +130,12 @@ impl BattleSim {
                 p.buff(r, true, a.enchanted_haste, t);
             }
             let right = p.deck[r].spec;
+            if right.id == 37 && a.cd > 0 {
+                p.deck[r].counter = (p.deck[r].counter + 1).min(3);
+            }
+            if a.id == 39 && right.gun() {
+                p.deck[r].queue(t + 1, Proc::Fire(None));
+            }
             if let Some(next) = right.right {
                 if right.id == 19 || (right.id == 16 && a.gun() && p.deck[next].spec.gun()) {
                     p.deck[r].queue(t + 1, Proc::Relay(next));
@@ -134,6 +143,14 @@ impl BattleSim {
             }
         }
         if let Some(l) = a.left {
+            if p.deck[l].spec.id == 37 && a.cd > 0 {
+                let hammer = &mut p.deck[l];
+                // Snapshot the load now so a refill cannot change an airborne volley.
+                let ice = std::mem::take(&mut hammer.counter);
+                if ice > 0 {
+                    hammer.queue(t + 1, Proc::Shatter(if ice == 3 { 6 } else { ice }));
+                }
+            }
             if natural && a.enchant == 10 {
                 p.buff(l, false, a.charge, t);
             }
@@ -165,8 +182,15 @@ impl BattleSim {
             }
             31 => {
                 for j in 0..self.mobs.len() {
-                    if self.mobs[j].fire.iter().sum::<i32>() > 0 {
-                        self.hurt(u, a.id, j, if a.q == 2 { 20 } else { 32 }, 2, false);
+                    let layers = self.mobs[j].fire.iter().sum::<i32>();
+                    if layers > 0 {
+                        // Reheat the team's existing fire without consuming it or igniting again.
+                        let damage = if a.q == 2 {
+                            60 + 2 * layers
+                        } else {
+                            100 + 3 * layers
+                        };
+                        self.hurt(u, a.id, j, damage, 2, false);
                     }
                 }
             }
@@ -222,8 +246,17 @@ impl BattleSim {
                 .clone()
                 .find(|&k| self.mobs[k].wet > self.tick)
                 .or_else(|| alive.next()),
-            40 => alive.max_by_key(|&k| self.mobs[k].hp),
-            55 => alive.next_back(),
+            39 | 40 => alive.max_by_key(|&k| self.mobs[k].hp),
+            // A mortar aims at the densest group, breaking ties towards the rear.
+            55 => alive.max_by_key(|&i| {
+                self.alive
+                    .iter()
+                    .filter(|&&j| {
+                        self.mobs[j].live()
+                            && self.mobs[i].dist2(&self.mobs[j]) <= a.radius * a.radius
+                    })
+                    .count()
+            }),
             _ if a.weapon() => open.next().or_else(|| alive.next()),
             _ => alive.next(),
         }
@@ -240,9 +273,9 @@ impl BattleSim {
         } = v;
         let t = self.tick;
         let a = self.players[u].deck[card].spec;
-        let beam = matches!(a.id, 6 | 10 | 14 | 37);
+        let beam = matches!(a.id, 6 | 10 | 14 | 37 | 39);
         let travel = match a.id {
-            6 | 10 | 14 | 37 => 1,
+            _ if beam => 1,
             3 | 11 | 33 | 35 | 55 => 12,
             4 | 8 => 9,
             _ => 5,
@@ -268,7 +301,8 @@ impl BattleSim {
                 let (dy, dx) = angle.sin_cos();
                 (None, Some((dx, dy)), dx * 27., p.y + dy * 27.)
             } else {
-                let Some(k) = target.or_else(|| self.choose_target(u, a, j, count)) else {
+                let locked = target.filter(|&k| self.mobs[k].live());
+                let Some(k) = locked.or_else(|| self.choose_target(u, a, j, count)) else {
                     continue;
                 };
                 let m = &self.mobs[k];
@@ -288,6 +322,9 @@ impl BattleSim {
             }
             if !beam {
                 p.shots += 1;
+            }
+            // Beam weapons also drive an adjacent drum, once per discharge.
+            if !beam || a.gun() {
                 if let Some(r) = a.right {
                     let drum = &mut p.deck[r];
                     if drum.spec.id == 17 {
@@ -368,7 +405,7 @@ impl BattleSim {
                 }
                 if self.mobs[k].live() {
                     self.impact(shot, k);
-                } else if shot.spec.id != 37 && matches!(shot.flight, Flight::Main) {
+                } else if matches!(shot.flight, Flight::Main) {
                     // Prefer a neighbour when the original target dies in flight.
                     if let Some(i) = self
                         .alive

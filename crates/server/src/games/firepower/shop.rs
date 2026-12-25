@@ -201,6 +201,15 @@ impl Player {
         self.personal
             .offers
             .retain(|o| pool()[&o.code].source == "商人");
+        // Preserve lower tiers for merging. Only the last building compensates
+        // for a shop that would otherwise miss the late-game quality floor.
+        let floor = match self.day {
+            _ if loot => 0,
+            10.. => 3,
+            7..=9 => 2,
+            _ => 0,
+        };
+        let mut best = 0;
         for i in 0..4 {
             let rank = quality(self.day, &mut self.rng);
             let list = self.candidates(source, rank);
@@ -221,6 +230,13 @@ impl Player {
                 preferred
             };
             if let Some(code) = pick.choose(&mut self.rng) {
+                // Promote the actual draw without rerolling its identity.
+                let rank = if i == 3 && best < floor {
+                    rank.max(floor).min(pool()[*code].max)
+                } else {
+                    rank
+                };
+                best = best.max(rank);
                 self.stock((*code).clone(), rank);
             }
         }
@@ -281,10 +297,8 @@ impl Player {
                     if self.personal.bought >= 2 {
                         return Err("每店限购两件".into());
                     }
-                    if self.personal.bought == 0 {
-                        if let Some(q) = self.skill("X13") {
-                            self.seat.gold += u16::from(q - 1)
-                        }
+                    if let Some(q) = self.skill("X13") {
+                        self.seat.gold += u16::from(q.saturating_sub(1));
                     }
                     self.personal.bought += 1;
                 }

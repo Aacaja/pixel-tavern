@@ -27,6 +27,7 @@ import {
   span,
   used,
   gun,
+  timerTypes,
   links,
   neighbors,
   suitable,
@@ -896,6 +897,8 @@ export class FirepowerController {
         ['gun', '拖入下栏上阵。装置紧挨武器才会联动，亮线表示配合成功。'],
         ['boltUp', '同级同名装备可合并。银、金、钻分别于第 2、4、7 天开放。'],
         ['bag', '按 B 开箱，拖入收纳。拖到上方出售。战利品拖至亮起的装备上使用。'],
+        ['bag', '存钱罐和工具箱放在箱里也会结算。箱满时在托盘领取战利品。'],
+        ['shop', '建筑店第 7 天起至少一件黄金或更高，第 10 天起至少一件钻石。'],
         ['aim', '点击敌人集火，按住拖动接管炮台，准星按钮锁定手动模式。'],
         ['burst', 'DPS 取最近 3 秒的实际伤害，旁边是本夜总伤害。战报显示本夜平均 DPS。'],
         ['heart', '共用 100 点耐久。精英被击破并守住本夜，每人获得遗产。'],
@@ -955,6 +958,15 @@ export class FirepowerController {
       if (r.code[0] === 'B' && p.zone === 'deck') {
         const peers = neighbors(r, this.seat.deck),
           active = links(r, this.seat.deck);
+        if (r.code === 'B37' && !active[0])
+          content += '<small class="fp-warn">两侧都要紧挨读条装备。左边越快，越容易攒满。</small>';
+        if (r.code === 'B39') {
+          const missing = 3 - timerTypes(this.seat.deck);
+          if (missing > 0)
+            content += '<small class="fp-warn">还缺 ' + missing + ' 种不同的读条装备。</small>';
+          else if (!gun(peers[1]))
+            content += '<small class="fp-warn">右边紧挨读条武器可让它额外开火。</small>';
+        }
         if (active.some(Boolean))
           content +=
             '<small class="fp-good">' +

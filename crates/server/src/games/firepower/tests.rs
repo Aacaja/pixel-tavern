@@ -144,6 +144,136 @@ fn purchases_are_atomic_and_upgrades_are_gated() {
 }
 
 #[test]
+fn bank_and_toolbox_pay_once_per_night_across_storage_swaps() {
+    let mut g = game(1);
+    let p = &mut g.players[0];
+    p.begin_day(4);
+    for (code, id, bag) in [("B67", 100, true), ("B63", 101, false)] {
+        let item = FpItem {
+            id,
+            code: code.into(),
+            rank: 2,
+            ..Default::default()
+        };
+        p.add(item, bag, None).unwrap();
+    }
+    p.after_night(4);
+    assert_eq!(p.personal.bag[0].bank, 3);
+    assert_eq!(p.personal.reward.len(), 1);
+    assert_eq!(p.personal.reward[0].rank, 1);
+
+    p.begin_day(5);
+    // Move the toolbox onto the bank, swapping their containers.
+    p.prep(FpAction::Move {
+        id: 101,
+        bag: true,
+        slot: 0,
+    })
+    .unwrap();
+    p.after_night(5);
+    assert_eq!(p.seat.deck[1].bank, 6);
+    assert_eq!(p.personal.reward.len(), 1);
+    assert_eq!(p.personal.reward[0].rank, 1);
+    let gold = p.seat.gold;
+    p.prep(FpAction::Sell { id: 100 }).unwrap();
+    assert_eq!(p.seat.gold, gold + data::price("B67", 2) / 2 + 6);
+}
+
+#[test]
+fn stored_toolbox_uses_overflow_tray_and_board_effects_stay_inactive() {
+    let mut g = game(1);
+    g.day = 2;
+    let p = &mut g.players[0];
+    p.begin_day(2);
+    let codes = [
+        "B63", "B62", "B02", "B64", "B66", "J01", "J01", "J01", "J01", "J01",
+    ];
+    for (i, code) in codes.into_iter().enumerate() {
+        let item = FpItem {
+            id: 100 + i as u32,
+            code: code.into(),
+            rank: 1,
+            ..Default::default()
+        };
+        p.add(item, true, None).unwrap();
+    }
+    ready(&mut g, 0);
+    night(&mut g);
+    g.tick_realtime(FP_TICK_DT);
+    let v = view(&g, 0);
+    assert_eq!(v.repaired, 0);
+    let storage = v.personal.unwrap();
+    assert_eq!(storage.tray.len(), 1);
+    assert_eq!(storage.tray[0].rank, 0);
+    assert_eq!(storage.reward.len(), 1);
+    assert_eq!(storage.tray[0].code, storage.reward[0].code);
+    assert_eq!(storage.bag[2].damage, 0);
+    assert_eq!(storage.bag[3].burn, 0);
+}
+
+#[test]
+fn late_building_shops_and_rerolls_offer_affordable_pivots() {
+    for (code, gold, diamond) in [("B10", 8, 16), ("B40", 14, 22), ("B55", 18, 28)] {
+        assert_eq!(data::price(code, 2), gold);
+        assert_eq!(data::price(code, 3), diamond);
+    }
+    let mut g = game(1);
+    let p = &mut g.players[0];
+    for day in 7..=12 {
+        p.begin_day(day);
+        let floor = if day >= 10 { 3 } else { 2 };
+        for _ in 0..5 {
+            let index = p
+                .personal
+                .routes
+                .iter()
+                .position(|r| r.preview.is_empty() && r.name != "战利品")
+                .unwrap() as u8;
+            p.prep(FpAction::Visit { index }).unwrap();
+            let check = |p: &Player| {
+                let offers = &p.personal.offers;
+                assert_eq!(offers.len(), 4);
+                assert!(offers.iter().any(|o| o.rank >= floor), "day {day}");
+                for o in offers {
+                    assert_eq!(o.price, data::price(&o.code, o.rank));
+                }
+            };
+            check(p);
+            p.prep(FpAction::Reroll).unwrap();
+            check(p);
+            p.prep(FpAction::Next).unwrap();
+        }
+    }
+}
+
+#[test]
+fn coin_refunds_each_loot_purchase_whether_applied_or_stored() {
+    for (rank, refund) in [(2, 1), (3, 2)] {
+        let mut g = game(1);
+        let p = &mut g.players[0];
+        p.begin_day(10);
+        p.learn("X13", rank, 10).unwrap();
+        p.personal.routes = vec![protocol::FpRoute {
+            name: "战利品".into(),
+            preview: vec![],
+        }];
+        p.prep(FpAction::Visit { index: 0 }).unwrap();
+        for target in [Some(1), None] {
+            let gold = p.seat.gold;
+            let offer = p.personal.offers[0].clone();
+            p.prep(FpAction::Buy {
+                id: offer.id,
+                bag: target.is_none(),
+                slot: None,
+                target,
+            })
+            .unwrap();
+            assert_eq!(p.seat.gold, gold - offer.price + refund);
+        }
+    }
+}
+
+#[test]
 fn routes_and_merchants_obey_the_twelve_day_schedule() {
     assert_eq!(data::pool().len(), 197);
     let mut g = game(4);

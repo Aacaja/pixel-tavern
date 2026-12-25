@@ -50,18 +50,22 @@ impl Stats {
             ..Self::default()
         };
         a.cd = match id {
-            1 | 13 | 40 | 53 => 60,
+            1 | 40 | 53 => 60,
+            13 if q >= 2 => 40,
+            13 => 60,
             2 => 16,
             3 | 6 => 100,
             5 => 48,
             7 => 56,
             10 => 10,
-            11 | 31 | 33 | 38 => 80,
+            11 | 55 => 80,
+            33 | 38 if q >= 2 => 50,
+            33 | 38 => 80,
+            31 => 60,
             12 | 15 | 18 | 54 => 20,
             22 if q == 3 => 30,
             32 => 24,
             52 => 32,
-            55 => 120,
             4 | 14 | 22 | 28 | 36 | 65 => 40,
             _ => 0,
         };
@@ -71,22 +75,23 @@ impl Stats {
             3 => rank([40, 70, 110, 160]),
             4 => 12,
             5 => 5,
-            6 => rank([0, 65, 95, 145]),
+            6 => rank([0, 65, 145, 260]),
             7 => rank([12, 18, 24, 30]),
             8 => 32,
             9 => rank([0, 16, 16, 18]),
             10 => rank([0, 5, 8, 12]),
-            14 => rank([12, 18, 28, 45]),
+            14 => rank([12, 18, 48, 90]),
             32 => 3,
             36 => rank([7, 11, 16, 24]),
-            37 => rank([0, 24, 38, 58]),
-            40 => rank([36, 56, 84, 125]),
-            43 => rank([0, 9, 15, 24]),
-            52 => rank([5, 8, 12, 18]),
-            53 => rank([12, 18, 27, 40]),
-            54 => rank([5, 8, 12, 16]),
-            55 => rank([0, 0, 60, 90]),
-            65 => rank([12, 18, 27, 40]),
+            37 => rank([0, 18, 48, 95]),
+            39 => rank([0, 16, 45, 90]),
+            40 => rank([36, 56, 105, 180]),
+            43 => rank([0, 9, 24, 42]),
+            52 => rank([5, 8, 18, 32]),
+            53 => rank([12, 18, 42, 75]),
+            54 => rank([5, 8, 18, 32]),
+            55 => rank([0, 0, 155, 265]),
+            65 => rank([12, 18, 42, 80]),
             _ => 0,
         };
         a.shots = match id {
@@ -99,20 +104,27 @@ impl Stats {
         };
         a.radius = match id {
             3 => [1.2, 1.5, 1.8, 2.2][q as usize],
-            8 | 33 => 1.6,
+            8 | 33 | 37 => 1.6,
             11 => [1.8, 2.5, 3., 3.5][q as usize],
-            35 | 55 => 2.,
+            35 => 2.,
+            55 => {
+                if q == 3 {
+                    3.5
+                } else {
+                    3.
+                }
+            }
             _ => 0.,
         };
         a.fire = match id {
             12 => rank([4, 6, 9, 14]),
-            28 => rank([2, 3, 5, 7]),
+            28 => rank([2, 3, 10, 18]),
             30 => rank([4, 6, 9, 12]),
             _ => 0,
         };
         a.poison = match id {
             32 => q + 1,
-            33 => rank([2, 3, 5, 7]),
+            33 => rank([2, 3, 12, 24]),
             _ => 0,
         };
         a.oil = match id {
@@ -236,6 +248,7 @@ pub(super) struct Card {
     pub ready_at: i32,
     pub bonus: i32,
     pub first_hit: i32,
+    pub last_target: Option<usize>,
     pub pending: VecDeque<(i32, Proc)>,
     pub dropped: u32,
 }
@@ -253,6 +266,7 @@ impl Card {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Proc {
     Fire(Option<usize>),
+    Shatter(i32),
     Relay(usize),
     Thorns,
 }
@@ -299,6 +313,8 @@ pub(super) struct Turret {
     pub fire: i32,
     pub poison: i32,
     pub electric: i32,
+    // All rods observe the same three distinct cooldown completions on this board.
+    pub rod_sources: u128,
     pub counts: [i32; 9],
     pub random: [i32; 8],
     pub buffs: VecDeque<(i32, bool, usize)>,
@@ -342,7 +358,6 @@ impl Turret {
                     27 => a.ignore += rank([1, 2, 3, 5]),
                     29 if side > i && a.fire > 0 => a.fire += rank([1, 2, 3, 5]),
                     34 if side > i => a.poisoned += rank([4, 7, 11, 16]),
-                    39 if side > i && a.id == 14 => a.arcs += rank([0, 2, 3, 5]),
                     42 => a.crit += rank([8, 14, 20, 30]),
                     _ => (),
                 }
@@ -384,6 +399,18 @@ impl Turret {
             }
             c.spec = a;
             c.last = -100;
+        }
+    }
+
+    pub fn complete_timer(&mut self, id: u8, tick: i32) {
+        self.rod_sources |= 1u128 << id;
+        if self.rod_sources.count_ones() == 3 {
+            self.rod_sources = 0;
+            for card in &mut self.deck {
+                if card.spec.id == 39 {
+                    card.queue(tick + 1, Proc::Fire(None));
+                }
+            }
         }
     }
 
@@ -604,7 +631,7 @@ impl Turret {
                         turret.deck[i].last = 0;
                     }
                 }
-                30 | 35 => turret.deck[i].queue(0, Proc::Fire(None)),
+                30 | 35 | 55 => turret.deck[i].queue(0, Proc::Fire(None)),
                 _ => (),
             }
         }

@@ -260,7 +260,7 @@ fn burn_fifo_and_poison_share_a_clock_but_keep_credit() {
 }
 
 #[test]
-fn bosses_resist_freezing_but_normal_enemies_trigger_the_hammer() {
+fn bosses_resist_freezing_and_freeze_alone_cannot_swing_a_hammer() {
     let loadout = seat(&[(0, 37, 1)], &["X21"]);
     let mut boss = BattleSim::new(4, 100, &[loadout.clone()], 60);
     for _ in 0..105 {
@@ -272,13 +272,154 @@ fn bosses_resist_freezing_but_normal_enemies_trigger_the_hammer() {
     for _ in 0..105 {
         wave.step();
     }
-    assert!(wave.players[0].deck[0].rounds > 0);
-    assert!(wave.players[0].kills > 0);
+    assert_eq!(wave.players[0].deck[0].rounds, 0);
+    assert_eq!(wave.players[0].kills, 0);
     assert!(wave
         .mobs
         .iter()
         .filter(|e| e.live())
         .all(|e| e.freeze > 105));
+}
+
+#[test]
+fn hammer_stores_left_activations_until_the_right_timer_fires() {
+    // A laser fills the hammer before the ice gun fires, without any status setup.
+    let mut sim = BattleSim::new(
+        4,
+        100,
+        &[seat(&[(0, 10, 1), (1, 37, 3), (3, 36, 0)], &[])],
+        1,
+    );
+    for _ in 0..30 {
+        sim.step();
+    }
+    assert_eq!(sim.step().turrets[0].progress[1], 1.);
+    for _ in 31..=40 {
+        sim.step();
+    }
+    assert_eq!(sim.players[0].deck[1].counter, 0);
+    assert_eq!(
+        sim.step()
+            .fx
+            .iter()
+            .filter(|e| e.weapon == 37 && e.kind == 0)
+            .count(),
+        6
+    );
+    let before = sim.players[0].damage;
+    sim.step();
+    assert_eq!(sim.players[0].damage - before, 6 * 95);
+    for (left, right, slot, hits) in [(36, 10, 3, 1), (10, 36, 4, 0)] {
+        let mut sim = BattleSim::new(
+            4,
+            100,
+            &[seat(&[(0, left, 1), (1, 37, 3), (slot, right, 1)], &[])],
+            1,
+        );
+        for _ in 0..41 {
+            sim.step();
+        }
+        assert_eq!(
+            sim.step()
+                .fx
+                .iter()
+                .filter(|e| e.weapon == 37 && e.kind == 0)
+                .count(),
+            hits
+        );
+    }
+}
+
+#[test]
+fn lightning_needs_distinct_timers_and_echoes_only_the_adjacent_gun() {
+    for (third, slot, bolts, echoes) in [(10, 4, 0, 0), (54, 5, 1, 0), (54, 4, 1, 1)] {
+        let deck = [
+            (0, 10, 1),
+            (1, 2, 1),
+            (2, third, 2),
+            (3, 39, 2),
+            (slot, 40, 2),
+        ];
+        let mut sim = BattleSim::new(4, 100, &[seat(&deck, &[])], 9);
+        for _ in 0..19 {
+            sim.step();
+        }
+        assert_eq!(sim.step().turrets[0].progress[3], 2. / 3.);
+        for _ in 20..=22 {
+            sim.step();
+        }
+        let p = &sim.players[0];
+        assert_eq!(p.deck[3].rounds, bolts);
+        assert_eq!(p.deck[4].rounds, echoes);
+        assert_eq!(p.deck[4].natural, 0);
+        // Extra shots from the rod never contribute toward the next cycle.
+        assert_eq!(p.rod_sources.count_ones(), if bolts == 0 { 2 } else { 0 });
+    }
+}
+
+#[test]
+fn beams_feed_drums_and_furnaces_use_teammates_fire_without_consuming_it() {
+    let mut sim = BattleSim::new(
+        7,
+        100,
+        &[seat(&[(0, 10, 1), (1, 17, 3), (2, 40, 2)], &[])],
+        8,
+    );
+    for _ in 0..32 {
+        sim.step();
+    }
+    assert_eq!(sim.players[0].deck[2].loaded, 31 + 20);
+
+    let mut sim = BattleSim::new(7, 100, &[seat(&[], &[]), seat(&[(0, 31, 2)], &[])], 8);
+    sim.mobs[0].ignite(0, 12);
+    sim.players[1].deck[0].loaded = 60;
+    sim.step();
+    assert_eq!(sim.players[1].damage, 60 + 2 * 12);
+    assert_eq!(sim.mobs[0].fire, [12, 0, 0, 0]);
+}
+
+#[test]
+fn mortar_opens_on_the_densest_cluster_and_thorns_strike_before_a_breach() {
+    let mut sim = BattleSim::new(1, 100, &[seat(&[(0, 55, 2)], &[])], 5);
+    for (i, enemy) in sim.mobs.iter_mut().enumerate() {
+        enemy.x = if i == 0 { 4. } else { 14. };
+        enemy.y = 6.;
+    }
+    sim.step();
+    assert_eq!(sim.shots.len(), 1);
+    assert_ne!(sim.shots[0].target.unwrap(), 0);
+
+    let mut sim = BattleSim::new(1, 100, &[seat(&[(0, 59, 1)], &[])], 5);
+    sim.mobs.truncate(1);
+    sim.mobs[0].x = 3.01;
+    for _ in 0..3 {
+        sim.step();
+    }
+    assert_eq!((sim.players[0].kills, sim.wall), (1, 100));
+}
+
+#[test]
+fn sniper_streak_caps_and_resets_on_a_new_target() {
+    let mut sim = BattleSim::new(12, 100, &[seat(&[(0, 40, 3)], &[])], 8);
+    for _ in 0..730 {
+        sim.step();
+    }
+    assert_eq!(sim.players[0].deck[0].bonus, 600);
+    let mut sim = BattleSim::new(11, 100, &[seat(&[(0, 40, 2)], &[])], 8);
+    for enemy in &mut sim.mobs[..2] {
+        enemy.hp = 3000;
+        enemy.max_hp = 3000;
+    }
+    sim.focus(0, Some(1));
+    for _ in 0..126 {
+        sim.step();
+    }
+    assert_eq!(sim.players[0].deck[0].bonus, 30);
+    sim.focus(0, Some(2));
+    for _ in 0..60 {
+        sim.step();
+    }
+    assert_eq!(sim.players[0].deck[0].bonus, 0);
 }
 
 #[test]
@@ -552,4 +693,41 @@ fn fire_enchantment_keeps_per_pellet_base_but_applies_skill_bonuses_once() {
     }
     assert_eq!(sim.players[0].hits, 5);
     assert_eq!(sim.mobs[0].fire[0], 5 * 2 + 5);
+}
+
+// Fixed boards isolate positioning and one-card swaps from shop luck.
+#[test]
+#[ignore = "Run when tuning late-game builds"]
+fn compare_late_builds() {
+    for (name, ids) in [
+        ("gatlings", [2, 16, 10, 9, 18, 2, 18, 9].as_slice()),
+        ("hammer", &[2, 16, 10, 37, 18, 2, 18, 9]),
+        ("rod-mortar", &[10, 18, 2, 39, 55, 40, 24]),
+        ("rod-sniper", &[10, 18, 2, 55, 39, 40, 24]),
+    ] {
+        let mut slot = 0;
+        let mut items = vec![];
+        for &id in ids {
+            items.push((slot, id, 3));
+            slot += data::size(&format!("B{id:02}"));
+        }
+        assert_eq!(slot, 10);
+        let mut build = seat(&items, &["P02", "R10", "F01"]);
+        build.skills[0].rank = 2;
+        build.skills[1].rank = 2;
+        for day in [11, 12] {
+            let mut wins = 0;
+            let mut seconds = 0.;
+            for seed in 0..20 {
+                let mut sim = BattleSim::new(day, 100, std::slice::from_ref(&build), seed);
+                let frame = run(&mut sim);
+                if frame.wall > 0 {
+                    wins += 1;
+                    seconds += frame.time;
+                }
+            }
+            let average = seconds / wins.max(1) as f32;
+            println!("{name} night={day} wins={wins}/20 average_win_time={average:.2}");
+        }
+    }
 }

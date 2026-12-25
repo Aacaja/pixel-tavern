@@ -211,7 +211,17 @@ impl BattleSim {
                 * (1. - m.slowness(t) as f32 * 0.01)
                 * if m.rush > t { 1.5 } else { 1. }
                 * if m.charging() { 2. } else { 1. };
+            let previous_x = m.x;
             m.x = (m.x - speed * FP_TICK_DT).max(0.);
+            if previous_x > 3. && m.x <= 3. {
+                for p in &mut self.players {
+                    for c in &mut p.deck {
+                        if c.spec.id == 59 {
+                            c.queue(t + 1, Proc::Thorns)
+                        }
+                    }
+                }
+            }
             if !m.boss() {
                 let f = 1. - m.x / m.x0;
                 m.y =
@@ -224,13 +234,6 @@ impl BattleSim {
                 self.fx_at(0, 0, 7, i, cost, false);
                 if self.wall == 0 {
                     return;
-                }
-                for p in &mut self.players {
-                    for c in &mut p.deck {
-                        if c.spec.id == 59 {
-                            c.queue(t + 1, Proc::Thorns)
-                        }
-                    }
                 }
             }
         }

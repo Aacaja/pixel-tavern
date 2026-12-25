@@ -196,14 +196,12 @@ impl Player {
 
     pub fn after_night(&mut self, day: u8) -> i32 {
         let mut repair = i32::from(self.skill("L02").unwrap_or(0));
-        let mut gifts = vec![];
         for i in 0..self.seat.deck.len() {
             let (prev, rest) = self.seat.deck.split_at_mut(i);
             let b = &mut rest[0];
             let left = prev.last_mut().filter(|a| a.slot + size(&a.code) == b.slot);
             match b.code.as_str() {
                 "B62" => repair += i32::from(b.rank) + 1,
-                "B63" => gifts.push(b.rank.saturating_sub(1)),
                 "B64" => {
                     if let Some(a) = left.filter(|a| weapon(&a.code)) {
                         a.damage += i32::from(b.rank)
@@ -214,9 +212,17 @@ impl Player {
                         a.burn += i32::from(b.rank)
                     }
                 }
+                _ => {}
+            }
+        }
+        // Collect rewards before adding loot to the same inventory.
+        let mut gifts = vec![];
+        for item in self.seat.deck.iter_mut().chain(&mut self.personal.bag) {
+            match item.code.as_str() {
+                "B63" => gifts.push(item.rank.saturating_sub(1)),
                 "B67" => {
-                    b.bank += u16::from(b.rank) + 1;
-                    b.sale = price(&b.code, b.rank) / 2 + b.bank;
+                    item.bank += u16::from(item.rank) + 1;
+                    item.sale = price(&item.code, item.rank) / 2 + item.bank;
                 }
                 _ => {}
             }

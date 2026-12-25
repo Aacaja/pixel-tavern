@@ -6,6 +6,8 @@ WORKDIR /app
 COPY Cargo.toml ./
 COPY crates/protocol crates/protocol
 COPY crates/server crates/server
+COPY crates/server_core crates/server_core
+COPY crates/dedicated_v3 crates/dedicated_v3
 COPY web web
 # Minimal stub for workspace client member so cargo resolves workspace cleanly
 RUN mkdir -p crates/client/src && \

@@ -7,6 +7,7 @@ signal quality_button_pressed
 signal grayscale_button_pressed
 signal wipe_preview_pressed
 signal connect_button_pressed
+signal firepower_pressed
 signal dj_button_pressed
 signal play_neon_bomb_pressed
 signal play_tactical_zones_pressed
@@ -22,6 +23,7 @@ var _mute_btn: Button
 var _gray_btn: Button
 var _net_pill: Label
 var _connect_btn: Button
+var _firepower_btn: Button
 var _dj_btn: Button
 var _play_btn: Button
 var _tactics_btn: Button
@@ -69,6 +71,12 @@ func _ready() -> void:
 	_connect_btn.text = "联机专服 [F2]"
 	_connect_btn.pressed.connect(func(): connect_button_pressed.emit())
 	top_hbox.add_child(_connect_btn)
+
+	_firepower_btn = Button.new()
+	_firepower_btn.text = "火力过载 ↗"
+	_firepower_btn.tooltip_text = "在浏览器中打开 1–4 人合作塔防，联机时沿用当前房间码"
+	_firepower_btn.pressed.connect(func(): firepower_pressed.emit())
+	top_hbox.add_child(_firepower_btn)
 
 	# ---- FLOATING SPATIAL INTERACT PROMPT PILL (above bottom toolbar) ----
 	var prompt_anchor := Control.new()
@@ -225,6 +233,8 @@ func _on_mute_toggled(is_muted: bool) -> void:
 
 
 func set_lobby_controls_visible(vis: bool) -> void:
+	if _firepower_btn != null:
+		_firepower_btn.visible = vis
 	if _play_btn != null:
 		_play_btn.visible = vis
 	if _tactics_btn != null:

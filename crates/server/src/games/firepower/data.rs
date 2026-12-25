@@ -68,7 +68,14 @@ pub fn quality(day: u8, rng: &mut StdRng) -> u8 {
 pub fn price(code: &str, rank: u8) -> u16 {
     let card = &pool()[code];
     match card.source.as_str() {
-        "建筑" => (2u16 << rank) * u16::from(card.size),
+        // A three-slot pivot must fit one late payday (plus a sale for diamond).
+        "建筑" => match (card.size, rank) {
+            (2, 2) => 14,
+            (3, 2) => 18,
+            (2, 3) => 22,
+            (3, 3) => 28,
+            _ => (2u16 << rank) * u16::from(card.size),
+        },
         "战利品" => card.price + u16::from(rank),
         "商人" => [3, 6, 10, 14][rank as usize],
         _ => 0,
@@ -97,7 +104,7 @@ pub fn gun(code: &str) -> bool {
     )
 }
 pub fn weapon(code: &str) -> bool {
-    gun(code) || matches!(code, "B08" | "B09" | "B37" | "B43")
+    gun(code) || matches!(code, "B08" | "B09" | "B37" | "B39" | "B43")
 }
 pub fn accepts(b: &FpItem, code: &str) -> bool {
     let id = b.code.as_str();
@@ -118,7 +125,7 @@ pub fn accepts(b: &FpItem, code: &str) -> bool {
         "J05" => matches!(id, "B32" | "B33") || b.enchant == "E02",
         "J06" => matches!(id, "B16" | "B18" | "B22") || b.enchant == "E09",
         "J07" => matches!(id, "B17" | "B19") || b.enchant == "E10",
-        "J08" => matches!(id, "B03" | "B08" | "B11" | "B33" | "B35" | "B55"),
+        "J08" => matches!(id, "B03" | "B08" | "B11" | "B33" | "B35" | "B37" | "B55"),
         "J11" => id == "B38" || b.enchant == "E05",
         "J13" => matches!(id, "B06" | "B52"),
         "J14" => matches!(id, "B11" | "B15") || b.enchant == "E07",

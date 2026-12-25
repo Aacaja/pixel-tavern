@@ -136,12 +136,16 @@ export const info = (r: Rank) =>
   '</small></strong><div>' +
   mark(desc(r)) +
   '</div>';
-const direct = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14, 32, 36, 37, 40, 43, 52, 53, 54, 55, 65];
+const direct = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14, 32, 36, 37, 39, 40, 43, 52, 53, 54, 55, 65];
+const area = [3, 8, 11, 33, 35, 37, 55];
 const num = (r?: Rank) => (r?.code.startsWith('B') ? Number(r.code.slice(1)) : NaN);
 const flat = (n: number) => Number(n.toFixed(2));
 export const weapon = (r?: Rank) => direct.includes(num(r));
+// A passive support occupying either side would prevent the hammer from firing.
+const supportedWeapon = (r?: Rank) => weapon(r) && num(r) !== 37;
 export const cd = (r?: Rank) => (r ? Number(desc(r).match(/^([\d.]+)s/)?.[1] ?? 0) : 0);
 export const gun = (r?: Rank) => weapon(r) && !!cd(r);
+export const timerTypes = (deck: Item[]) => new Set(deck.filter(cd).map((o) => o.code)).size;
 
 export function suitable(code: string, item: Item): boolean {
   if (!item.code.startsWith('B') || item.loot.length >= 3) return false;
@@ -163,7 +167,7 @@ export function suitable(code: string, item: Item): boolean {
     case 'J07':
       return [17, 19].includes(n) || ench === 'E10';
     case 'J08':
-      return [3, 8, 11, 33, 35, 55].includes(n);
+      return area.includes(n);
     case 'J10':
       return gun(item);
     case 'J11':
@@ -196,8 +200,12 @@ export function links(item: Item, deck: Item[]) {
     case 16:
       return [gun(a) && gun(b), gun(a) && gun(b)];
     case 17:
-    case 19:
-      return [gun(a) && !!cd(b), gun(a) && !!cd(b)];
+    case 19: {
+      const fires = supportedWeapon(a) || !!cd(a) || left === 30 || left === 35;
+      const feeds = num(item) === 19 || ![18, 22, 31, 38, 39].includes(left);
+      const connected = fires && feeds && !!cd(b);
+      return [connected, connected];
+    }
     case 18:
       return [!!cd(a), !!cd(b)];
     case 20:
@@ -205,20 +213,25 @@ export function links(item: Item, deck: Item[]) {
       return [false, gun(b)];
     case 24:
     case 34:
+      return [supportedWeapon(a), false];
     case 64:
       return [weapon(a), false];
     case 25:
       return [false, right === 1 || right === 4];
     case 26:
-      return [[3, 8, 11, 33, 35, 55].includes(left), false];
+      return [area.includes(left) && left !== 37, false];
     case 27:
     case 42:
-      return [weapon(a), weapon(b)];
+      return [supportedWeapon(a), supportedWeapon(b)];
     case 29:
     case 66:
       return [[12, 28, 30].includes(left) || a?.enchant === 'E01', false];
+    case 37: {
+      const connected = !!cd(a) && !!cd(b);
+      return [connected, connected];
+    }
     case 39:
-      return [left === 14, false];
+      return [false, gun(b) && timerTypes(deck) >= 3];
     default:
       return [item.enchant === 'E10' && !!cd(a), item.enchant === 'E09' && !!cd(b)];
   }
@@ -246,6 +259,7 @@ const effects: Record<number, [string, string]> = {
   33: ['poison', '#a5e872'],
   34: ['poison', '#a5e872'],
   35: ['burst', '#ff864e'],
+  37: ['snow', '#bdeaff'],
   38: ['snow', '#bdeaff'],
   39: ['bolt', '#74e8ff'],
   42: ['aim', '#ff9baf'],
@@ -319,19 +333,19 @@ export function metric(r: Piece, seat?: Seat) {
       )[n] ?? 1;
     hit += (item?.damage ?? 0) + (seat?.bonus ?? 0) + loot('J01') + (ench === 'E03' ? 2 : 0);
     if (a && num(a) === 25 && [1, 4].includes(n)) count += a.rank;
-    if (b && num(b) === 24) hit = Math.round(hit * (1 + [0.2, 0.3, 0.4, 0.55][b.rank]));
+    if (n !== 37 && b && num(b) === 24) hit = Math.round(hit * (1 + [0.2, 0.3, 0.4, 0.55][b.rank]));
     value = String(hit) + (count > 1 ? '×' + count : '');
   } else if ([12, 28, 30].includes(n))
     value = String(
-      (n === 28 ? [2, 3, 5, 7][q] : [4, 6, 9, 14][q]) + (item?.burn ?? 0) + loot('J04', (x) => x),
+      (n === 28 ? [2, 3, 10, 18][q] : [4, 6, 9, 14][q]) + (item?.burn ?? 0) + loot('J04', (x) => x),
     );
-  else if (n === 33) value = String([2, 3, 5, 7][q] + loot('J05', (x) => x));
+  else if (n === 33) value = String([2, 3, 12, 24][q] + loot('J05', (x) => x));
   else if (n === 63) value = grades[q - 1];
   else if (n === 67) value = '+' + (q + 1);
   else if (n === 17) value = '+1s';
   else if (n === 22) value = '1.25s';
-  else if (n === 35) value = q === 1 ? '48' : q === 2 ? '75' : '110';
-  else if (n === 59) value = String([0, 12, 20, 30][q]);
+  else if (n === 35) value = String([0, 48, 120, 240][q]);
+  else if (n === 59) value = String([0, 18, 55, 110][q]);
   else if ([15, 16, 18, 19].includes(n)) value += 's';
   let extra = '';
   if (ench === 'E01')

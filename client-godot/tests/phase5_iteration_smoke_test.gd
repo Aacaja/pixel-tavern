@@ -40,6 +40,16 @@ func _run_all() -> void:
 
 	var lobby := main_inst.get_node("ActiveSceneHost").get_child(0) as SceneTavernLobby
 	_assert(lobby != null, "TavernLobby mounted inside crisp PixelWorld SubViewport")
+	var hud := main_inst.get_node("ModernPartyUILayer/UIRoot/LobbyHud") as LobbyHud
+	_assert(hud._firepower_btn.is_visible_in_tree(), "Firepower link visible in the lobby")
+	var offline := NetworkManager.firepower_url("127.0.0.1:7778", "", "")
+	_assert(offline == "http://127.0.0.1:7777/?firepower=1", "Offline Firepower link omits the room")
+	var secured := NetworkManager.firepower_url("wss://example.org/ws?q=123", "ROOM&1", "")
+	_assert(secured == "https://example.org/?firepower=1&room=ROOM%261", "Link strips socket path and encodes room")
+	var custom := NetworkManager.firepower_url("ws://[::1]:7778", "A12", "https://example.org:8443/")
+	_assert(custom == "https://example.org:8443/?firepower=1&room=A12", "Explicit web origin takes precedence")
+	var invalid := NetworkManager.firepower_url("ws://localhost", "A12", "file:///example")
+	_assert(invalid.is_empty(), "Invalid Firepower web origin is rejected")
 
 	# 2. Spatial interactive stations & Click-to-Move checks
 	lobby.local_actor.position = Vector3(0.0, 0.0, -1.8)
@@ -62,6 +72,7 @@ func _run_all() -> void:
 	await get_tree().process_frame
 	var lp := main_inst.get_node("ActiveSceneHost").get_child(0) as SceneMiniGameLaserParty
 	_assert(lp != null and lp.get_scene_id() == "scene_minigame_laser_party", "Mounted Scene_MiniGame_LaserParty via IMiniGameLifecycle")
+	_assert(not hud._firepower_btn.is_visible_in_tree(), "Firepower link hidden in a live minigame")
 	_assert(lp.light_pool.get_active_count() <= AppConstants.DYNAMIC_LIGHT_POOL_HARD_MAX, "Laser Party stays within hard dynamic light cap (<= 6)")
 	var res := lp.on_gameplay_end()
 	_assert(res.get("standings", []).size() == 10 and int(res.get("mvp_slot", -1)) >= 0, "Laser Party produced 10-player ranked standings & MVP")

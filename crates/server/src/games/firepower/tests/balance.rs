@@ -7,6 +7,65 @@ enum Plan {
     Weapons,
     Speed,
     Arranged,
+    Pivot,
+}
+
+// After eight ordinary shopping days, one seat can spend its own money to
+// replace three slots for wave 11, then switch its cannon for a boss weapon.
+fn try_pivot(g: &mut FirepowerEngine, i: u8) {
+    let v = view(g, i);
+    let player = &v.seats[i as usize];
+    let desired = if v.day == 12 { "B40" } else { "B55" };
+    if player.deck.iter().any(|b| b.code == desired) {
+        return;
+    }
+    let offers = v.personal.unwrap().offers;
+    let Some(offer) = offers
+        .iter()
+        .filter(|o| o.code == desired && o.rank >= 2 && o.price <= player.gold)
+        .max_by_key(|o| o.rank)
+    else {
+        return;
+    };
+    let width = data::size(desired);
+    let slot = (0..=player.capacity - width)
+        .min_by_key(|&pos| {
+            player
+                .deck
+                .iter()
+                .filter(|b| b.slot < pos + width && b.slot + data::size(&b.code) > pos)
+                .map(|b| {
+                    // On boss night prefer to bench the mortar, then the cheapest investments.
+                    if b.code == "B55" {
+                        return 0;
+                    }
+                    let enchant = if b.enchant.is_empty() { 0 } else { 6 };
+                    data::price(&b.code, b.rank) + 3 * b.loot.len() as u16 + enchant
+                })
+                .sum::<u16>()
+        })
+        .unwrap();
+    act(
+        g,
+        i,
+        FpAction::Buy {
+            id: offer.id,
+            bag: true,
+            slot: None,
+            target: None,
+        },
+    )
+    .unwrap();
+    act(
+        g,
+        i,
+        FpAction::Move {
+            id: offer.id,
+            bag: false,
+            slot,
+        },
+    )
+    .unwrap();
 }
 
 fn shop(g: &mut FirepowerEngine, i: u8, plan: Plan) {
@@ -16,6 +75,7 @@ fn shop(g: &mut FirepowerEngine, i: u8, plan: Plan) {
         .iter()
         .enumerate()
         .max_by_key(|(_, r)| match r.name.as_str() {
+            "军火" if plan == Plan::Pivot && i == 0 && v.day >= 9 => 8,
             "祭坛" if r.preview[0].code != "F02" => 7,
             "附魔" => 6,
             "技能" => 5,
@@ -28,6 +88,9 @@ fn shop(g: &mut FirepowerEngine, i: u8, plan: Plan) {
         .unwrap()
         .0 as u8;
     act(g, i, FpAction::Visit { index }).unwrap();
+    if plan == Plan::Pivot && i == 0 && v.day >= 9 {
+        try_pivot(g, i);
+    }
     let mut offers = view(g, i).personal.unwrap().offers;
     offers.sort_by_key(|o| match o.code.as_str() {
         "E01" => 0,
@@ -179,7 +242,7 @@ fn campaign(
             for b in view(&g, i).personal.unwrap().bag {
                 act(&mut g, i, FpAction::Sell { id: b.id }).unwrap();
             }
-            if plan == Plan::Arranged {
+            if plan == Plan::Arranged || (plan == Plan::Pivot && (i != 0 || day < 9)) {
                 arrange_for_speed(&mut g, i);
             }
             act(&mut g, i, FpAction::Ready { ready: true }).unwrap();
@@ -257,11 +320,11 @@ fn advanced_final_needs_both_positioning_and_skill_synergy() {
 }
 
 #[test]
-#[ignore = "1,200 full campaigns. Run explicitly when tuning the waves."]
+#[ignore = "1,600 full campaigns. Run explicitly when tuning the waves."]
 fn compare_progression() {
     for n in [1, 4] {
         for advanced in [false, true] {
-            for plan in [Plan::Weapons, Plan::Speed, Plan::Arranged] {
+            for plan in [Plan::Weapons, Plan::Speed, Plan::Arranged, Plan::Pivot] {
                 let mut reached = [0; 12];
                 let mut wins = 0;
                 for seed in 0..100 {

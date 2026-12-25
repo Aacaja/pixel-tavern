@@ -65,6 +65,6 @@ export const MONSTERS: [name: string, speed: string, breach: string, action: str
     '0.4',
     '100',
     '护甲 2。低于半血后移速翻倍。',
-    '第 12 夜 · 提前蓄力，半血后集中控制和爆发。',
+    '第 12 夜 · 冻结转为减速。可将避雷针移到狙击枪左侧，连续追击巨像。',
   ],
 ];

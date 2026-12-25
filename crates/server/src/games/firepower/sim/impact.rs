@@ -24,13 +24,7 @@ impl BattleSim {
         }
         m.freeze = end;
         m.frozen_at = self.tick;
-        let p = &mut self.players[u];
-        p.event(Event::Freeze, self.tick);
-        for c in &mut p.deck {
-            if c.spec.id == 37 {
-                c.queue(self.tick + 1, Proc::Fire(Some(i)))
-            }
-        }
+        self.players[u].event(Event::Freeze, self.tick);
         self.fx_at(u, 38, 1, i, 0, false);
     }
 
@@ -56,6 +50,11 @@ impl BattleSim {
         self.mobs[i].oil = 0;
         p.event(Event::Explosion, self.tick);
         p.reactions += 1;
+        for c in &mut p.deck {
+            if c.spec.id == 35 {
+                c.queue(self.tick + 1, Proc::Fire(Some(i)));
+            }
+        }
         let radius = 1. + p.skills.get("X03") as f32 * 0.25;
         let bonus = p.skills.value("S06", [2, 3, 4, 6]);
         let wildfire = if p.skills.has("X20") { 10 } else { 0 };
@@ -121,6 +120,15 @@ impl BattleSim {
             .is_some_and(|j| self.mobs[j].live() && self.mobs[j].freeze <= self.tick);
         let wet = m.wet > self.tick;
         let already_slowed = m.slowness(self.tick) > 0;
+        if a.id == 40 && primary && a.q >= 2 {
+            let gain = if a.q == 2 { 30 } else { 60 };
+            source.bonus = if source.last_target == Some(i) {
+                (source.bonus + gain).min(10 * gain)
+            } else {
+                0
+            };
+            source.last_target = Some(i);
+        }
         let mut base = a.damage + p.bonus + source.bonus;
         if a.id == 14 {
             base += p.electric
@@ -129,8 +137,9 @@ impl BattleSim {
         if first {
             damage += a.opening
         }
-        if m.poison.iter().sum::<i32>() > 0 {
-            damage += a.poisoned
+        let poison = m.poison.iter().sum::<i32>();
+        if a.poisoned > 0 && poison > 0 {
+            damage += a.poisoned + poison.min(a.poisoned * 2);
         }
         let mut multiplier = a.multiplier as f32 / 100.;
         if round == 1 {
@@ -303,9 +312,10 @@ impl BattleSim {
                 12 => self.ignite(u, i, a, true),
                 13 => {
                     let y = self.mobs[i].y;
+                    let width = if a.q >= 2 { 2.5 } else { 1. };
                     let mut remaining = rank([4, 6, 9, 12]);
                     for &j in &self.alive {
-                        if (self.mobs[j].y - y).abs() < 1. && self.mobs[j].live() {
+                        if (self.mobs[j].y - y).abs() < width && self.mobs[j].live() {
                             self.mobs[j].wet = self.tick + a.wet;
                             remaining -= 1;
                             if remaining == 0 {
@@ -338,7 +348,7 @@ impl BattleSim {
                 }
                 35 => {
                     for j in self.near(i, a.radius) {
-                        self.hurt(u, a.id, j, rank([0, 48, 75, 110]), 1, false)
+                        self.hurt(u, a.id, j, rank([0, 48, 120, 240]), 1, false)
                     }
                 }
                 _ => (),

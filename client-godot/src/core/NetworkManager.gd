@@ -82,6 +82,40 @@ func disconnect_dedicated() -> void:
 	connection_state_changed.emit(false, "离线灰盒模式")
 
 
+## The web game runs on the web server. Only carry over the public host and room.
+func firepower_url(endpoint: String, room: String, web_origin: String) -> String:
+	var source := web_origin.strip_edges()
+	var use_web_origin := not source.is_empty()
+	if not use_web_origin:
+		source = endpoint.strip_edges()
+		if not source.contains("://"):
+			source = "ws://" + source
+	var address := RegEx.create_from_string(
+		r"\A(https?|wss?)://([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*|\[[0-9a-fA-F:]+\])(?::([0-9]{1,5}))?([/?#].*)?\z"
+	).search(source)
+	if address == null:
+		return ""
+	var scheme := address.get_string(1)
+	var host := address.get_string(2)
+	var port := address.get_string(3)
+	if not port.is_empty() and (port.to_int() < 1 or port.to_int() > 65535):
+		return ""
+	if use_web_origin:
+		if scheme not in ["http", "https"] or address.get_string(4) not in ["", "/"]:
+			return ""
+		source = source.trim_suffix("/")
+	elif scheme == "wss":
+		source = "https://" + host
+	elif scheme == "ws":
+		source = "http://" + host + ":7777"
+	else:
+		return ""
+	var url := source + "/?firepower=1"
+	if not room.is_empty():
+		url += "&room=" + room.uri_encode()
+	return url
+
+
 func send_player_input(pos: Vector3, facing_dir: int, anim_state: int, held_item_id: int = 0) -> void:
 	if not is_authed or transport == null:
 		return
@@ -182,6 +216,7 @@ func _on_packet_received(payload: PackedByteArray, is_binary: bool) -> void:
 		"Welcome":
 			is_authed = true
 			var snap: Dictionary = msg.get("snapshot", {})
+			room_code = str(snap.get("room_code", room_code))
 			my_slot = int(snap.get("your_slot", 0))
 			connection_state_changed.emit(true, "房间 %s · P%d" % [room_code, my_slot + 1])
 			welcome_received.emit(snap)
