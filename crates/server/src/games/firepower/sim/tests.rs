@@ -136,15 +136,17 @@ fn one_player_can_ignite_anothers_oil() {
     let mut sim = BattleSim::new(
         4,
         100,
-        &[seat(&[(0, 15, 0)], &[]), seat(&[(0, 12, 0)], &[])],
+        &[seat(&[(0, 15, 0)], &[]), seat(&[(0, 12, 1)], &[])],
         42,
     );
+    // Prime the oil so the first flame lands on a coated target.
+    sim.players[0].deck[0].loaded = 30;
     for _ in 0..46 {
         sim.step();
     }
     let m = &sim.mobs[0];
     assert_eq!(m.oil, 0);
-    assert_eq!(m.fire, [0, 4, 0, 0]);
+    assert_eq!(m.fire, [0, 6, 0, 0]);
     assert_eq!(m.hp, m.max_hp - 12);
     assert_eq!(sim.players[1].reactions, 1);
 }
@@ -166,6 +168,12 @@ fn all_building_ranks_match_catalog_eligibility() {
                 6.,
             );
             let a = t.deck[0].spec;
+            if rank == 0 && a.cd > 0 {
+                assert!(a.cd > 40, "{id} has a bronze cooldown of 2s or less");
+            }
+            if matches!(id.as_str(), "B15" | "B52" | "B54") {
+                assert_eq!(a.cd, 60, "{id}");
+            }
             assert_eq!(a.gun(), data::gun(id), "{id}");
             assert_eq!(a.weapon(), data::weapon(id), "{id}");
             assert_eq!(
@@ -284,7 +292,7 @@ fn hammer_stores_left_activations_until_the_right_timer_fires() {
     let mut sim = BattleSim::new(
         4,
         100,
-        &[seat(&[(0, 10, 1), (1, 37, 3), (3, 36, 0)], &[])],
+        &[seat(&[(0, 10, 1), (1, 37, 3), (3, 36, 1)], &[])],
         1,
     );
     for _ in 0..30 {
@@ -345,6 +353,7 @@ fn lightning_needs_distinct_timers_and_echoes_only_the_adjacent_gun() {
             if sim.tick == 0 {
                 sim.players[0].deck[0].loaded = 30;
                 sim.players[0].deck[1].loaded = 45;
+                sim.players[0].deck[2].loaded = sim.players[0].deck[2].spec.cd - 20;
             }
             sim.step();
         }
@@ -518,7 +527,7 @@ fn same_tick_cross_player_electricity_uses_shared_wetness() {
     let mut sim = BattleSim::new(
         6,
         100,
-        &[seat(&[(0, 13, 3)], &[]), seat(&[(0, 14, 0)], &["P06"])],
+        &[seat(&[(0, 13, 3)], &[]), seat(&[(0, 14, 1)], &["P06"])],
         33,
     );
     // Isolate three workers. The electric beam fires later but lands on the same
@@ -553,7 +562,7 @@ fn same_tick_cross_player_electricity_uses_shared_wetness() {
     sim.advance_shots();
     assert_eq!(sim.players[1].reactions, 1);
     assert_eq!(sim.players[1].electric, 12);
-    assert_eq!(sim.players[1].damage, 13 + 12 + 12);
+    assert_eq!(sim.players[1].damage, 20 + 18 + 18);
 }
 
 #[test]
@@ -735,7 +744,7 @@ fn poison_cloud_ticks_six_times_in_place_and_expires() {
 #[test]
 fn core_observes_both_sides_and_ice_worm_buff_lasts_one_battle() {
     let deck = seat(
-        &[(0, 2, 0), (1, 74, 2), (4, 75, 1), (5, 32, 1), (6, 13, 0)],
+        &[(0, 2, 0), (1, 74, 2), (4, 75, 1), (5, 32, 1), (6, 13, 1)],
         &[],
     );
     let mut sim = BattleSim::new(12, 100, &[deck], 3);

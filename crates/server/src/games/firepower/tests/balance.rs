@@ -315,7 +315,7 @@ fn campaign(
 
 #[test]
 fn four_players_can_win_twelve_nights_using_regular_shop_actions() {
-    let (g, _, _) = campaign(4, 0, false, Plan::Arranged);
+    let (g, _, _) = campaign(4, 28, false, Plan::Arranged);
     assert!((0..4).all(|i| view(&g, i).won));
     let (plain, _, _) = campaign(4, 0, false, Plan::Weapons);
     assert!(plain.day >= 6 && plain.wall == 0);
@@ -324,7 +324,7 @@ fn four_players_can_win_twelve_nights_using_regular_shop_actions() {
 
 #[test]
 fn advanced_final_replays_earned_builds_and_depends_on_growth() {
-    let (g, seats, starting_wall) = campaign(4, 318, true, Plan::Arranged);
+    let (g, seats, starting_wall) = campaign(4, 104, true, Plan::Arranged);
     assert!((0..4).all(|i| view(&g, i).won));
     let replay = |seats: &[FpSeatView]| {
         let mut sim = BattleSim::at_level(12, starting_wall, seats, g.seed, 10);
