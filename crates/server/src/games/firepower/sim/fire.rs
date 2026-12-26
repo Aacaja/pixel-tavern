@@ -13,7 +13,7 @@ impl BattleSim {
                     p.event(Event::Clock, t)
                 }
                 if p.skills.proc("P08", t, [80, 60, 40, 30]) {
-                    p.bonus += 1
+                    p.bonus += p.skills.value("P08", [1, 2, 4, 7])
                 }
                 p.roll_buffs(t, &mut self.rng);
             }
@@ -39,8 +39,12 @@ impl BattleSim {
                     let (due, action) = c.pending.pop_front().unwrap();
                     // If haste was granted to several items in one tick, preserve all Gatling rounds.
                     let mut count = 1;
-                    if c.spec.id == 9 {
-                        while c.pending.front().is_some_and(|(d, _)| *d == due) {
+                    if c.spec.id == 9 && matches!(action, Proc::Fire(None)) {
+                        while c
+                            .pending
+                            .front()
+                            .is_some_and(|(d, a)| *d == due && matches!(a, Proc::Fire(None)))
+                        {
                             c.pending.pop_front();
                             count += 1;
                         }
@@ -51,7 +55,7 @@ impl BattleSim {
                 if c.spec.cd > 0 && c.loaded >= c.spec.cd && c.ready_at <= t {
                     c.loaded = 0;
                     c.ready_at = t + 2;
-                    self.activate(u, i, true, None, 1);
+                    self.activate(u, i, true, None, 1, false);
                 }
             }
         }
@@ -68,61 +72,128 @@ impl BattleSim {
 
     fn trigger(&mut self, u: usize, i: usize, action: Proc, count: i32) {
         let t = self.tick;
-        let p = &mut self.players[u];
-        let a = p.deck[i].spec;
-        // Passive relays also activate, but do not pass through activate().
-        if matches!(action, Proc::Relay(_) | Proc::Thorns) {
-            p.feed_trains(i, t);
-        }
         match action {
-            Proc::Fire(target) => self.activate(u, i, false, target, count),
-            Proc::Shatter(shards) => self.activate(u, i, false, None, shards),
-            Proc::Relay(index) => match a.id {
-                16 => {
-                    p.buff(index, true, a.haste, t);
+            Proc::Fire(target) => self.activate(u, i, false, target, count, false),
+            Proc::Echo(target, n) => self.activate(u, i, false, target, n, true),
+            Proc::Shatter(shards) => self.activate(u, i, false, None, shards, false),
+            Proc::Relay(index) | Proc::RepeatRelay(index) => {
+                if self.on_use(u, i, matches!(action, Proc::RepeatRelay(_))) {
+                    self.players[u].deck[i].queue(t + 2, Proc::RepeatRelay(index));
                 }
-                17 | 19 => {
-                    p.buff(index, false, a.charge, t);
-                }
-                46 | 73 => p.deck[index].queue(t + 1, Proc::Fire(None)),
-                _ => (),
-            },
-            Proc::Thorns => {
-                let mut hits = 0;
-                for j in 0..self.alive.len() {
-                    let id = self.alive[j];
-                    if self.mobs[id].live() {
-                        self.hurt(u, a.id, id, a.effect_damage, 1, false);
-                        hits += 1;
-                        if hits == 5 {
-                            break;
-                        }
+                let p = &mut self.players[u];
+                let a = p.deck[i].spec;
+                match a.id {
+                    16 => {
+                        p.buff(index, true, a.haste, t);
                     }
+                    17 | 19 => {
+                        p.buff(index, false, a.charge, t);
+                    }
+                    46 => p.deck[index].queue(t + 1, Proc::Fire(None)),
+                    _ => (),
                 }
             }
         }
     }
 
-    fn activate(&mut self, u: usize, i: usize, natural: bool, target: Option<usize>, count: i32) {
+    // Count activations, including passive relays, independently of pellet count.
+    // A repeat can arm the opposite neighbour, never repeat itself.
+    fn on_use(&mut self, u: usize, i: usize, repeat: bool) -> bool {
         let t = self.tick;
+        let p = &mut self.players[u];
+        let a = p.deck[i].spec;
+        let twice = !repeat && (std::mem::take(&mut p.deck[i].doubled) || a.enchant == 12);
+        p.feed_trains(i, t);
+        if a.enchant == 9 {
+            let target = (0..p.deck.len())
+                .filter(|&j| j != i && p.deck[j].spec.cd > 0)
+                .choose(&mut self.rng);
+            if let Some(j) = target {
+                p.buff(j, true, a.enchanted_haste, t);
+            }
+        }
+        for side in [a.left, a.right].into_iter().flatten() {
+            let station = p.deck[side].spec;
+            if station.id == 73 {
+                if let Some(j) = if side < i {
+                    station.left
+                } else {
+                    station.right
+                } {
+                    p.deck[j].doubled = true;
+                    p.deck[side].last = t;
+                }
+            }
+        }
+        let mut poison = None;
+        for j in 0..p.deck.len() {
+            match p.deck[j].spec.id {
+                19 if i == 0 && j != i => {
+                    let end = p.deck.len() - 1;
+                    if end != j {
+                        p.deck[j].queue(t + 1, Proc::Relay(end));
+                    }
+                }
+                74 if i < j => {
+                    p.buff(j, false, 20, t);
+                }
+                74 if i > j => {
+                    poison = Some(p.firing_stats(j));
+                }
+                _ => (),
+            }
+        }
+        if let Some(core) = poison {
+            if let Some(target) = self.alive.iter().copied().find(|&k| self.mobs[k].live()) {
+                self.apply_elements(u, target, core);
+            }
+        }
+        twice
+    }
+
+    fn activate(
+        &mut self,
+        u: usize,
+        i: usize,
+        natural: bool,
+        target: Option<usize>,
+        count: i32,
+        repeat: bool,
+    ) {
+        let t = self.tick;
+        let id = self.players[u].deck[i].spec.id;
+        let activations = if id == 9 { count } else { 1 };
+        let mut echoes = 0;
+        for _ in 0..activations {
+            if self.on_use(u, i, repeat) {
+                echoes += 1;
+            }
+        }
         let p = &mut self.players[u];
         let card = &mut p.deck[i];
         let a = card.spec;
         card.last = t;
         card.rounds += 1;
         let round = card.rounds;
+        if echoes > 0 {
+            card.queue(
+                t + 2,
+                Proc::Echo(target, if id == 9 { echoes } else { count }),
+            );
+        }
+        if a.id == 70 && !repeat {
+            card.counter += 1;
+            if card.counter == 3 {
+                card.counter = 0;
+                card.queue(t + 2, Proc::Echo(target, 1));
+            }
+        }
         if natural {
             card.natural += 1;
             if a.gun() {
                 let mut repeats = p.skills.has("F01") as i32;
                 if card.natural == 1 {
                     repeats += (p.skills.get("X17") - 2).max(0)
-                }
-                if a.enchant == 12 && card.natural % 3 == 0 {
-                    repeats += 1
-                }
-                if a.id == 70 && card.natural % 4 == 0 {
-                    repeats += 2;
                 }
                 for _ in 0..repeats {
                     card.queue(t + 2, Proc::Fire(None))
@@ -131,17 +202,7 @@ impl BattleSim {
             // Echoes can feed a hammer, but cannot close another lightning circuit.
             p.complete_timer(a.id, t);
         }
-        // A multi-pellet salvo is one activation. Simultaneous Gatling triggers
-        // are batched by the scheduler, but represent separate activations.
-        let activations = if a.id == 9 { count } else { 1 };
-        for _ in 0..activations {
-            p.feed_trains(i, t);
-        }
-
         if let Some(r) = a.right {
-            if a.enchant == 9 {
-                p.buff(r, true, a.enchanted_haste, t);
-            }
             let right = p.deck[r].spec;
             if right.id == 37 && a.cd > 0 {
                 p.deck[r].counter = (p.deck[r].counter + 1).min(3);
@@ -150,7 +211,7 @@ impl BattleSim {
                 p.deck[r].queue(t + 1, Proc::Fire(None));
             }
             if let Some(next) = right.right {
-                if right.id == 19 || (right.id == 16 && a.gun() && p.deck[next].spec.gun()) {
+                if right.id == 16 && a.gun() && p.deck[next].spec.gun() {
                     p.deck[r].queue(t + 1, Proc::Relay(next));
                 }
             }
@@ -163,9 +224,6 @@ impl BattleSim {
                 if ice > 0 {
                     hammer.queue(t + 1, Proc::Shatter(if ice == 3 { 6 } else { ice }));
                 }
-            }
-            if natural && a.enchant == 10 {
-                p.buff(l, false, a.charge, t);
             }
             if a.gun() {
                 let left = p.deck[l].spec;
@@ -195,8 +253,16 @@ impl BattleSim {
             18 | 22 => {
                 let duration = a.haste;
                 for j in 0..p.deck.len() {
-                    if j != i && (a.id == 22 || a.left == Some(j) || a.right == Some(j)) {
+                    if j != i && (a.id == 22 || a.left == Some(j)) {
                         p.buff(j, true, duration, t);
+                    }
+                }
+            }
+            74 => {
+                for j in 0..self.mobs.len() {
+                    let layers = self.mobs[j].poison.iter().sum::<i32>();
+                    if layers > 0 && self.mobs[j].live() {
+                        self.hurt(u, a.id, j, layers * if a.q == 2 { 3 } else { 5 }, 2, false);
                     }
                 }
             }
@@ -225,6 +291,9 @@ impl BattleSim {
             }
             _ => {
                 let n = p.firing_stats(i).shots * count;
+                if a.id == 71 {
+                    p.deck[i].spec.shots += 1;
+                }
                 self.volleys.push(Volley {
                     u,
                     card: i,
@@ -237,7 +306,7 @@ impl BattleSim {
         }
     }
 
-    fn choose_target(&self, u: usize, a: Stats, j: i32, n: i32) -> Option<usize> {
+    fn choose_target(&self, u: usize, a: Stats) -> Option<usize> {
         let p = &self.players[u];
         if let Some(k) = p.focus.filter(|&k| self.mobs[k].live()) {
             return Some(k);
@@ -250,10 +319,6 @@ impl BattleSim {
             .filter(|&k| self.mobs[k].incoming < self.mobs[k].hp);
         match a.id {
             3 | 11 | 33 | 35 => alive.clone().nth(alive.count() / 2),
-            5 => {
-                let cap = alive.clone().count().min(n as usize);
-                alive.nth(j as usize % cap.max(1))
-            }
             12 => alive
                 .clone()
                 .find(|&k| self.mobs[k].oil > self.tick)
@@ -307,18 +372,15 @@ impl BattleSim {
         } else {
             count
         };
-        for j in 0..count {
+        for _ in 0..count {
             let p = &self.players[u];
             let (target, ray, x, y) = if p.manual && target.is_none() {
-                let mut angle = (p.aim.1 - p.y).atan2(p.aim.0);
-                if a.id == 5 {
-                    angle += (j as f32 - (count - 1) as f32 * 0.5) * 0.06;
-                }
+                let angle = (p.aim.1 - p.y).atan2(p.aim.0);
                 let (dy, dx) = angle.sin_cos();
                 (None, Some((dx, dy)), dx * 27., p.y + dy * 27.)
             } else {
                 let locked = target.filter(|&k| self.mobs[k].live());
-                let Some(k) = locked.or_else(|| self.choose_target(u, a, j, count)) else {
+                let Some(k) = locked.or_else(|| self.choose_target(u, a)) else {
                     continue;
                 };
                 let m = &self.mobs[k];

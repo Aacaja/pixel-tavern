@@ -16,16 +16,22 @@ use rand::{rngs::StdRng, seq::IteratorRandom, Rng, SeedableRng};
 use std::collections::VecDeque;
 use swarm::Enemy;
 
-pub(super) fn preview_ultimates(seat: &mut FpSeatView) {
-    if !seat.deck.iter().any(|item| item.code == "B69") {
-        return;
-    }
+pub(super) fn preview_combat_stats(seat: &mut FpSeatView) {
     let turret = Turret::new(seat, 0.);
     for (i, item) in seat.deck.iter_mut().enumerate() {
-        if item.code == "B69" {
-            let a = turret.firing_stats(i);
+        let a = turret.firing_stats(i);
+        if a.weapon() || a.poison > 0 || a.fire > 0 {
             item.ultimate = Some(protocol::FpUltimate {
-                damage: ((a.damage + turret.bonus) * a.multiplier + 50) / 100,
+                damage: if a.weapon() {
+                    a.damage + turret.bonus
+                } else {
+                    a.effect_damage
+                },
+                poison: if a.poison > 0 {
+                    a.poison + turret.poison
+                } else {
+                    0
+                },
                 shots: a.shots,
                 fire: if a.fire > 0 { a.fire + turret.fire } else { 0 },
                 cooldown: a.cd as f32 / 20.,
@@ -70,6 +76,14 @@ struct Volley {
 }
 
 #[derive(Debug)]
+struct PoisonZone {
+    x: f32,
+    y: f32,
+    radius: f32,
+    owner: usize,
+    card: usize,
+    created: i32,
+}
 pub struct BattleSim {
     rng: StdRng,
     wall: i32,
@@ -79,6 +93,7 @@ pub struct BattleSim {
     players: Vec<Turret>,
     mobs: Vec<Enemy>,
     alive: Vec<usize>,
+    zones: Vec<PoisonZone>,
     volleys: Vec<Volley>,
     shots: Vec<Shot>,
     effects: Vec<FpFx>,
@@ -88,15 +103,15 @@ pub struct BattleSim {
 
 impl BattleSim {
     pub fn new(day: u8, wall: i32, seats: &[FpSeatView], seed: u64) -> Self {
-        Self::for_night(day, wall, seats, seed, false)
+        Self::at_level(day, wall, seats, seed, 0)
     }
 
-    pub fn for_night(day: u8, wall: i32, seats: &[FpSeatView], seed: u64, advanced: bool) -> Self {
+    pub fn at_level(day: u8, wall: i32, seats: &[FpSeatView], seed: u64, level: u8) -> Self {
         // Keep the day seed independent of the number of random decisions made
         // by players earlier in the run.
         let mut rng = StdRng::seed_from_u64(seed ^ (u64::from(day) << 48));
         let count = seats.len().clamp(1, 4);
-        let mobs = swarm::spawn(day, count, seed, advanced, &mut rng);
+        let mobs = swarm::spawn(day, count, seed, level, &mut rng);
         let players = seats
             .iter()
             .take(count)
@@ -116,6 +131,7 @@ impl BattleSim {
             players,
             mobs,
             alive: Vec::new(),
+            zones: Vec::new(),
             volleys: Vec::new(),
             shots: Vec::new(),
             effects: Vec::new(),
@@ -256,6 +272,7 @@ impl BattleSim {
         self.fx_budget = [[48 / n, 56 / n, 24 / n]; 4];
         self.advance_swarm();
         if self.wall > 0 {
+            self.tick_zones();
             self.damage_over_time();
             self.advance_turrets();
             self.advance_shots();
@@ -319,7 +336,7 @@ impl BattleSim {
                             }
                             17 => [0, 6, 4, 3][c.spec.q as usize],
                             37 => 3,
-                            46 | 73 => 5 - c.spec.q,
+                            46 => 5 - c.spec.q,
                             _ => 0,
                         };
                         if threshold > 0 {
@@ -341,6 +358,7 @@ impl BattleSim {
             .collect();
         self.tick += 1;
         FpBattleFrame {
+            poison_zones: self.zones.iter().map(|z| [z.x, z.y, z.radius]).collect(),
             time: t as f32 * FP_TICK_DT,
             wall: self.wall,
             enemies,

@@ -3848,12 +3848,12 @@ function renderFirepowerRulesModal() {
         </div>
         <div class="rules-cols">
           <div>
-            <div class="rule-block"><h4>白天 · 五站整备</h4><p>各走各的路线。拖动商品购买，拖到同级同款上升品。打开箱子，拖到上方出售。</p></div>
-            <div class="rule-block"><h4>炮架 · 最多十格</h4><p>相邻装备会互相带动。把闹钟放在机枪旁，试试加速连射。悬停或点按查看效果。</p></div>
+            <div class="rule-block"><h4>白天 · 五站整备</h4><p>首站买武器。物品店有四件商品，换货 2 金。同款自动升品，背包也算。</p></div>
+            <div class="rule-block"><h4>炮架 · 最多十格</h4><p>相邻装备会互相带动。闹钟只加速左邻。拖到同排其他装备上可以插队。悬停或点按查看效果。</p></div>
           </div>
           <div>
             <div class="rule-block"><h4>夜间 · 一人一炮</h4><p>全员就绪后开战。点敌人集火，切到手动可控制射向。队友淋油，你来点火。</p></div>
-            <div class="rule-block"><h4>目标 · 守住十二夜</h4><p>全队共用 100 点耐久。击杀金标精英可得遗产，最后一夜必须击破巨像。</p></div>
+            <div class="rule-block"><h4>目标 · 守住十二夜</h4><p>全队共用 100 点耐久。击破巨像且守住城墙即通关。房主开局选档，每人逐级解锁至进阶 10。</p></div>
           </div>
         </div>
       </div>
@@ -4100,6 +4100,10 @@ document.getElementById('app-shell').addEventListener('click', (e) => {
       break;
     }
 
+    case 'fp-level':
+      State.firepowerLevel = Math.max(0, Math.min(State.snapshot?.firepower_unlocked || 0, (State.firepowerLevel || 0) + Number(val)));
+      render();
+      break;
     case 'table-start':
       startHallTable(val, false);
       break;

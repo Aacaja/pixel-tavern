@@ -68,6 +68,48 @@ impl Player {
             .checked_add(size(&item.code))
             .filter(|&n| n <= self.cap(bag))
             .ok_or("位置超出格数")?;
+        // In one row, insert at the nearest feasible boundary. Keep the
+        // original order and only move neighbours needed to make space.
+        let cap = self.cap(bag);
+        if old_bag == bag && !free(self.container(bag), slot, size(&item.code), cap) {
+            let width = size(&item.code);
+            let row = self.container(bag);
+            let mut left = 0;
+            let mut right: u8 = row.iter().map(|b| size(&b.code)).sum();
+            if right + width > cap {
+                return Err("没有足够的空格".into());
+            }
+            let mut best = (u8::MAX, u8::MAX, 0, 0);
+            for cut in 0..=row.len() {
+                let start = slot.clamp(left, cap - width - right);
+                let boundary = row.get(cut).map_or(cap, |b| b.slot);
+                let desired = if old_slot < slot { end } else { slot };
+                best = best.min((start.abs_diff(slot), boundary.abs_diff(desired), cut, start));
+                if let Some(b) = row.get(cut) {
+                    left += size(&b.code);
+                    right -= size(&b.code);
+                }
+            }
+            let (_, _, cut, start) = best;
+            let mut pos = start;
+            for b in row[..cut].iter_mut().rev() {
+                b.slot = b.slot.min(pos - size(&b.code));
+                pos = b.slot;
+            }
+            pos = start + width;
+            for b in &mut row[cut..] {
+                b.slot = b.slot.max(pos);
+                pos = b.slot + size(&b.code);
+            }
+            row.insert(
+                cut,
+                FpItem {
+                    slot: start,
+                    ..item
+                },
+            );
+            return Ok(());
+        }
         let mut displaced = Vec::new();
         self.container(bag).retain(|b| {
             if b.slot < end && b.slot + size(&b.code) > slot {
@@ -89,11 +131,11 @@ impl Player {
         Ok(())
     }
 
-    pub fn targets(&self, code: &str, rank: u8, day: u8) -> Vec<u32> {
+    pub fn targets(&self, code: &str, rank: u8, _day: u8) -> Vec<u32> {
         self.owned()
             .filter(|b| {
                 if code.starts_with('B') {
-                    b.code == code && b.rank == rank && rank < ceiling(day)
+                    b.code == code && b.rank == rank && rank < pool()[code].max
                 } else {
                     accepts(b, code)
                 }
@@ -166,7 +208,7 @@ impl Player {
             day,
         )
     }
-    pub fn learn(&mut self, code: &str, rank: u8, day: u8) -> Result<u8> {
+    pub fn learn(&mut self, code: &str, rank: u8, _day: u8) -> Result<u8> {
         if code == "F02" {
             let cap = self.seat.capacity - 1;
             if self.seat.deck.iter().any(|b| b.slot + size(&b.code) > cap) {
@@ -176,7 +218,7 @@ impl Player {
         }
         let final_rank = if let Some(skill) = self.seat.skills.iter_mut().find(|s| s.code == code) {
             let q = if rank == skill.rank { rank + 1 } else { rank };
-            if q <= skill.rank || q > pool()[code].max || q > ceiling(day) {
+            if q <= skill.rank || q > pool()[code].max {
                 return Err("无法继续升品".into());
             }
             skill.rank = q;
@@ -195,13 +237,12 @@ impl Player {
     }
 
     pub fn after_night(&mut self, day: u8) -> i32 {
-        let mut repair = i32::from(self.skill("L02").unwrap_or(0));
+        let repair = i32::from(self.skill("L02").unwrap_or(0));
         for i in 0..self.seat.deck.len() {
             let (prev, rest) = self.seat.deck.split_at_mut(i);
             let b = &mut rest[0];
             let left = prev.last_mut().filter(|a| a.slot + size(&a.code) == b.slot);
             match b.code.as_str() {
-                "B62" => repair += i32::from(b.rank) + 1,
                 "B64" => {
                     if let Some(a) = left.filter(|a| weapon(&a.code)) {
                         a.damage += i32::from(b.rank)

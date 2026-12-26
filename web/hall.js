@@ -151,7 +151,8 @@ function startHallTable(tableId, practice = false) {
     else loadDemo('ingame');
     return;
   }
-  sendMsg({ StartTable: { table_id: tableId, practice } });
+  const ascension = tableId === 'firepower' ? (State.firepowerLevel || 0) : 0;
+  sendMsg({ StartTable: { table_id: tableId, practice, ascension } });
 }
 
 function syncFirepowerHost() {
@@ -541,7 +542,9 @@ function renderSeatedTableHud(snap, table) {
   const title = names[table.table_id] || table.table_id;
   const seats = table.seats || [];
   const count = seats.length;
-  const ready = count >= table.min_players;
+  const defense = table.table_id === 'firepower';
+  const waitingForHost = defense && snap.firepower_host === false;
+  const ready = count >= table.min_players && !waitingForHost;
   const need = Math.max(0, table.min_players - count);
   const bySlot = new Map(seats.map((s) => [s.seat_idx, s]));
 
@@ -560,7 +563,15 @@ function renderSeatedTableHud(snap, table) {
   } else if (table.table_id === 'duel') {
     optsHtml = `<div class="table-dock-opts"><span class="table-opt-pill active">1V1 盲选对决 · 支持单人练手AI</span></div>`;
   } else if (table.table_id === 'firepower') {
-    optsHtml = `<div class="table-dock-opts"><span class="table-opt-pill active">1–4 人 · 一人一炮 · 共守十二夜</span></div>`;
+    const unlocked = snap.firepower_unlocked || 0;
+    const level = State.firepowerLevel = Math.min(State.firepowerLevel || 0, unlocked);
+    const label = n => n ? '进阶 ' + n : '普通';
+    const controls = waitingForHost ? '' : `
+      <button class="table-opt-pill" data-act="fp-level" data-val="-1" aria-label="降低进阶" ${level ? '' : 'disabled'}>−</button>
+      <span class="table-opt-pill active">${label(level)}</span>
+      <button class="table-opt-pill" data-act="fp-level" data-val="1" aria-label="提高进阶" ${level < unlocked ? '' : 'disabled'}>＋</button>`;
+    optsHtml = `<div class="table-dock-opts" title="通关个人最高档解锁下一档。每阶加快行军，逐步提高血量，进阶 5 起首领带护卫。">
+      ${controls}<span class="table-opt-pill active">个人进度 ${unlocked} / 10</span></div>`;
   }
 
   let seatsHtml = '';
@@ -591,7 +602,7 @@ function renderSeatedTableHud(snap, table) {
   const practiceBtn = table.table_id === 'duel' && count === 1
     ? `<button class="px-btn primary" data-act="table-practice" data-val="${table.table_id}">单人打 AI 练手</button>`
     : '';
-  const startLabel = ready
+  const startLabel = waitingForHost ? "等待房主开局" : ready
     ? `开始对局 (${count}/${table.max_seats})`
     : `等待入座 (还差 ${need} 人)`;
 
@@ -601,7 +612,7 @@ function renderSeatedTableHud(snap, table) {
         <div class="table-dock-title-wrap">
           <span class="table-dock-title">◆ ${title}</span>
           <span class="table-dock-badge ${ready ? '' : 'waiting'}">
-            ${ready ? `${count}/${table.max_seats} 已就座 · 任意人可开局` : `${count}/${table.max_seats} 已入座 · 等队友中`}
+            ${defense ? (waitingForHost ? "跟随房主选档" : "你是房主 · 通关最高档解锁下一阶") : ready ? `${count}/${table.max_seats} 已就座 · 任意人可开局` : `${count}/${table.max_seats} 已入座 · 等队友中`}
           </span>
         </div>
         ${optsHtml}

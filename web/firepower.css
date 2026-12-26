@@ -394,6 +394,24 @@
   padding: 7px 0 0;
   background: linear-gradient(145deg, #293952, #10182d);
 }
+.fp-route .fp-poster {
+  position: relative;
+}
+.fp-event-grade, .fp-merge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  background: #0b182cee;
+  padding: 3px 7px;
+  border-radius: 4px;
+  font-size: 16px;
+  pointer-events: none;
+}
+.fp-merge {
+  top: -19px;
+  z-index: 2;
+  color: #8ffacf;
+}
 .fp-route > span {
   font-size: 20px;
   justify-content: center;
@@ -930,6 +948,32 @@
   height: 5px;
   transform: scaleX(0);
   transform-origin: left center;
+}
+.fp-shell.fighting .haste {
+  outline: 3px solid #64ffe5;
+  box-shadow: 0 0 16px #31ffdbbd;
+}
+.fp-shell.fighting .haste::after {
+  content: '» 加速';
+  position: absolute;
+  top: 25px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  padding: 2px 5px;
+  color: #092c38;
+  background: #64ffe5;
+  white-space: nowrap;
+  font-size: 16px;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fp-shell.fighting .haste::after {
+    animation: fp-haste-pulse 0.65s ease-in-out infinite alternate;
+  }
+}
+@keyframes fp-haste-pulse {
+  to { transform: translate(-50%, -4px); background: #deff8d; }
 }
 .fp-shell.fighting .haste .fp-progress {
   background: #5dffda;

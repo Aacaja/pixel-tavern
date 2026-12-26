@@ -3,8 +3,8 @@ type G = CanvasRenderingContext2D;
 const ink = '#121328', dark = '#302e4c', pale = '#fff8d8';
 export const seatColors = ['#6bddec', '#ff8a77', '#83e09f', '#fec867'];
 export const enchantColors: Record<string, string> = {
-  E01:'#ff763d', E02:'#a7fa47', E03:'#ffc452', E04:'#ff78aa', E05:'#93fbff',
-  E06:'#5ac2ff', E07:'#bd81fa', E08:'#feab94', E09:'#59ffd9', E10:'#76abff', E12:'#d393ff',
+  E01:'#ff763d', E02:'#a7fa47', E03:'#ffc452',
+  E06:'#5ac2ff', E07:'#bd81fa', E09:'#59ffd9', E12:'#d393ff',
 };
 
 export function sheet(w: number, h: number) {

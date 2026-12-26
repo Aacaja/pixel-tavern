@@ -222,6 +222,14 @@ impl Room {
         None
     }
 
+    // Joining order stays stable when the host changes stools.
+    fn firepower_host(&self) -> Option<&str> {
+        let table = self.table("firepower")?;
+        self.members.iter()
+            .find(|m| m.online && table.seat_of(&m.device_id).is_some())
+            .map(|m| m.device_id.as_str())
+    }
+
     fn member_active_unfinished_table(&self, device_id: &str) -> Option<String> {
         self.tables
             .iter()
@@ -824,8 +832,8 @@ impl ServerState {
                 }
                 state.broadcast_room(room_key);
             }
-            ClientMsg::StartTable { table_id, practice } => {
-                let err_msg = state.start_match_at_table(room_key, &table_id, device_id, practice);
+            ClientMsg::StartTable { table_id, practice, ascension } => {
+                let err_msg = state.start_match_at_table(room_key, &table_id, device_id, practice, ascension);
                 if let Some(err) = err_msg {
                     state.send_error(room_key, device_id, err);
                 } else {
@@ -881,7 +889,7 @@ impl ServerState {
                         .and_then(|r| r.member_table_ref(device_id).map(|(t, _)| t.table_id.clone()))
                         .unwrap_or_else(|| "liars".to_string())
                 };
-                let err_msg = state.start_match_at_table(room_key, &tid, device_id, practice);
+                let err_msg = state.start_match_at_table(room_key, &tid, device_id, practice, 0);
                 if let Some(err) = err_msg {
                     state.send_error(room_key, device_id, err);
                 } else {
@@ -1106,9 +1114,19 @@ impl ServerState {
         table_id: &str,
         actor_id: &str,
         practice: bool,
+        ascension: u8,
     ) -> Option<String> {
         let room = self.rooms.get_mut(room_key)?;
 
+        if table_id == "firepower" {
+            if room.firepower_host().is_some_and(|id| id != actor_id) {
+                return Some("请等待房主开局".into());
+            }
+            let unlocked = self.storage.get(actor_id).map_or(0, |p| p.stats.firepower_unlocked);
+            if ascension > unlocked.min(10) {
+                return Some("尚未解锁该进阶".into());
+            }
+        }
         // Auto-seat the clicker at this table if they walked up & clicked Start without sitting first!
         let already_seated = room
             .table(table_id)
@@ -1186,10 +1204,7 @@ impl ServerState {
         t.generation += 1;
         t.spectators.clear();
         let opts = LobbyOptions {
-            starter: participants
-                .iter()
-                .position(|p| p.device_id == actor_id)
-                .unwrap_or(0),
+            ascension,
             revolver_mode: t.revolver_mode,
             gun_rule: t.gun_rule,
         };
@@ -1440,6 +1455,8 @@ impl ServerState {
                 };
 
             let snapshot = RoomSnapshot {
+                firepower_host: room.firepower_host() == Some(member.device_id.as_str()),
+                firepower_unlocked: self.storage.get(&member.device_id).map_or(0, |p| p.stats.firepower_unlocked.min(10)),
                 room_id: room.room_id.clone(),
                 phase,
                 game_mode,
@@ -1634,6 +1651,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn firepower_host_selects_unlocked_level_and_guest_can_follow() {
+        let dir = std::env::temp_dir().join(format!("firepower_progress_{}", rand::random::<u64>()));
+        let mut state = ServerState::new(Storage::open(&dir), 10);
+        let (host, _) = mpsc::unbounded_channel();
+        let (guest, _) = mpsc::unbounded_channel();
+        let room = state.handle_hello(1, "host".into(), "A".into(), 0, "co-op".into(), host);
+        state.handle_hello(2, "guest".into(), "B".into(), 0, "co-op".into(), guest);
+        for id in ["host", "guest"] {
+            state.rooms.get_mut(&room).unwrap().sit_at_table(id, "firepower", None).unwrap();
+        }
+        assert!(state.start_match_at_table(&room, "firepower", "guest", false, 0).is_some());
+        assert!(state.start_match_at_table(&room, "firepower", "host", false, 1).is_some());
+        state.storage.apply_deltas(&[protocol::StatDelta {
+            device_id: "host".into(),
+            firepower_clear: Some(0),
+            ..Default::default()
+        }]);
+        state.storage = Storage::open(&dir);
+        assert_eq!(state.storage.get("guest").unwrap().stats.firepower_unlocked, 0);
+        assert!(state.start_match_at_table(&room, "firepower", "host", false, 1).is_none());
+        let table = state.rooms[&room].table("firepower").unwrap();
+        let protocol::GameView::Firepower(v) = table.engine.as_ref().unwrap().view_for("guest")
+            else { panic!("expected Firepower") };
+        assert_eq!((v.seats.len(), v.ascension), (2, 1));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn hall_actor_clamp_and_sync_works() {
         assert_eq!(clamp_finite(f32::NAN, -9.0, 9.0), 0.0);
         assert_eq!(clamp_finite(999.0, -9.0, 9.0), 9.0);
@@ -1705,7 +1750,7 @@ mod tests {
             .sit_at_table("dev-a", "liars", None)
             .unwrap();
         assert_eq!(
-            state.start_match_at_table(&rk, "liars", "dev-b", false),
+            state.start_match_at_table(&rk, "liars", "dev-b", false, 0),
             None
         );
         state.broadcast_room(&rk);
@@ -1736,7 +1781,7 @@ mod tests {
 
         // Simultaneously, C sits at duel arcade and starts solo bot practice!
         assert_eq!(
-            state.start_match_at_table(&rk, "duel", "dev-c", true),
+            state.start_match_at_table(&rk, "duel", "dev-c", true, 0),
             None
         );
         state.broadcast_room(&rk);

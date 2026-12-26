@@ -137,6 +137,8 @@ pub struct PlayerRecord {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PlayerStats {
+    #[serde(default)]
+    pub firepower_unlocked: u8,
     /// Lifetime table points (Doudizhu). Safe to default when reading old save files.
     #[serde(default)]
     pub score: i64,
@@ -486,6 +488,10 @@ pub struct TableSummary {
 /// Complete per-player room snapshot broadcast by the server.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RoomSnapshot {
+    #[serde(default)]
+    pub firepower_unlocked: u8,
+    #[serde(default)]
+    pub firepower_host: bool,
     pub room_id: String,
     pub phase: RoomPhase,
     pub game_mode: GameMode,

@@ -8,8 +8,8 @@ mod sim;
 mod tests;
 
 use protocol::{
-    ActionOutcome, EnginePlayer, FirepowerView, FpAction, FpBattleFrame, FpItem, FpPersonal,
-    FpRank, FpSeatView, FpStage, GameAction, GameEngine, GameMode, GameView, FP_WALL_MAX_HP,
+    ActionOutcome, EnginePlayer, FirepowerView, FpAction, FpBattleFrame, FpPersonal, FpRank,
+    FpSeatView, FpStage, GameAction, GameEngine, GameMode, GameView, FP_WALL_MAX_HP,
 };
 use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
 use sim::BattleSim;
@@ -42,17 +42,11 @@ impl Player {
                 name: p.name,
                 avatar: p.avatar,
                 online: p.online,
-                deck: vec![FpItem {
-                    id: 1,
-                    code: "B01".into(),
-                    sale: 2,
-                    ..Default::default()
-                }],
                 ..Default::default()
             },
             personal: FpPersonal::default(),
             day: 1,
-            serial: 1,
+            serial: 0,
             altars: [rng.gen_range(4..=6), rng.gen_range(8..=10)],
             contracts,
             stops: [1, 2, 3, 4, 5],
@@ -74,7 +68,7 @@ impl Player {
 
     fn public_seat(&self) -> FpSeatView {
         let mut seat = self.seat.clone();
-        sim::preview_ultimates(&mut seat);
+        sim::preview_combat_stats(&mut seat);
         seat
     }
     fn prep(&mut self, action: FpAction) -> Result<(), String> {
@@ -94,9 +88,19 @@ impl Player {
             FpAction::Apply { id, target } => self.combine(id, target, self.day)?,
             FpAction::Sell { id } => {
                 let (item, _) = self.take(id)?;
+                if self.day == 1 && self.seat.stop == 1 && !self.owned().any(|b| data::gun(&b.code))
+                {
+                    return Err("请至少保留一把武器".into());
+                }
                 self.seat.gold += item.sale;
             }
             FpAction::Next if self.seat.stop <= 5 => {
+                if self.seat.stop == 1
+                    && self.day == 1
+                    && !self.seat.deck.iter().any(|b| data::gun(&b.code))
+                {
+                    return Err("请先购买并上阵一把武器".into());
+                }
                 self.seat.stop += 1;
                 self.routes(self.day);
             }
@@ -108,7 +112,8 @@ impl Player {
             }
             _ => return Err("请先完成今天的行程".into()),
         }
-        if !self.seat.deck.iter().any(|b| data::gun(&b.code)) {
+        let opening = self.day == 1 && self.seat.stop == 1;
+        if !opening && !self.seat.deck.iter().any(|b| data::gun(&b.code)) {
             return Err("至少保留一把读条武器".into());
         }
         self.refresh_targets();
@@ -117,8 +122,7 @@ impl Player {
 }
 
 pub struct FirepowerEngine {
-    starter: usize,
-    advanced: bool,
+    ascension: u8,
     players: Vec<Player>,
     day: u8,
     seed: u64,
@@ -133,9 +137,9 @@ pub struct FirepowerEngine {
     sequence: u64,
 }
 impl FirepowerEngine {
-    pub fn new(participants: Vec<EnginePlayer>, starter: usize) -> Self {
+    pub fn new(participants: Vec<EnginePlayer>, ascension: u8) -> Self {
         Self {
-            starter,
+            ascension,
             ..Self::new_with_seed(participants, rand::random())
         }
     }
@@ -149,8 +153,7 @@ impl FirepowerEngine {
             .collect();
         Self {
             players,
-            starter: 0,
-            advanced: false,
+            ascension: 0,
             day: 1,
             seed,
             stage: FpStage::Prep,
@@ -167,20 +170,6 @@ impl FirepowerEngine {
     fn index(&self, id: &str) -> Option<usize> {
         self.players.iter().position(|p| p.id == id)
     }
-    fn can_set_difficulty(&self, i: usize) -> bool {
-        let starter = self
-            .players
-            .get(self.starter)
-            .filter(|p| p.seat.online)
-            .map(|_| self.starter)
-            .or_else(|| self.players.iter().position(|p| p.seat.online));
-        self.day == 1
-            && self.stage == FpStage::Prep
-            && starter == Some(i)
-            && self.ranges[i].is_none()
-            && !self.players.iter().any(|p| p.seat.ready)
-    }
-
     fn seats(&self) -> Vec<FpSeatView> {
         self.players.iter().map(Player::public_seat).collect()
     }
@@ -195,12 +184,12 @@ impl FirepowerEngine {
         }
         match self.stage {
             FpStage::Prep => {
-                self.sim = Some(BattleSim::for_night(
+                self.sim = Some(BattleSim::at_level(
                     self.day,
                     self.wall,
                     &self.seats(),
                     self.seed,
-                    self.advanced,
+                    self.ascension,
                 ));
                 self.stage = FpStage::Battle;
                 for p in &mut self.players {
@@ -274,16 +263,14 @@ impl GameEngine for FirepowerEngine {
         let GameAction::Firepower(action) = action else {
             return Err("无效操作".into());
         };
-        if let FpAction::Difficulty { advanced } = action {
-            if !self.can_set_difficulty(i) {
-                return Err("仅开局者可在首日全员未就绪时调整难度".into());
-            }
-            self.advanced = advanced;
-            self.sequence += 1;
-            return Ok(ActionOutcome::default());
+        if matches!(action, FpAction::Difficulty { .. }) {
+            return Err("仅可在开局前选择进阶".into());
         }
         if let FpAction::Practice { active } = action {
-            if self.stage != FpStage::Prep || self.players[i].seat.ready {
+            if self.stage != FpStage::Prep
+                || self.players[i].seat.ready
+                || self.players[i].seat.deck.is_empty()
+            {
                 return Err("仅整备时可以试射".into());
             }
             self.ranges[i] = active.then(|| {
@@ -343,7 +330,8 @@ impl GameEngine for FirepowerEngine {
             seat.seat_idx = 0;
             return GameView::Firepower(FirepowerView {
                 stage: FpStage::Practice,
-                advanced: self.advanced,
+                advanced: self.ascension > 0,
+                ascension: self.ascension,
                 day: self.day,
                 wall: self.wall,
                 me: Some(0),
@@ -359,10 +347,11 @@ impl GameEngine for FirepowerEngine {
             me: me.map(|i| i as u8),
             seats: self.seats(),
             personal: me.map(|i| self.players[i].personal.clone()),
-            advanced: self.advanced,
-            can_set_difficulty: me.is_some_and(|i| self.can_set_difficulty(i)),
-            wave: data::wave(self.day, self.seed, self.advanced).to_vec(),
-            wave_hp: data::wave_hp(self.day, self.players.len(), self.advanced).to_vec(),
+            advanced: self.ascension > 0,
+            ascension: self.ascension,
+            can_set_difficulty: false,
+            wave: data::wave(self.day, self.seed, self.ascension >= 5).to_vec(),
+            wave_hp: data::level_hp(self.day, self.players.len(), self.ascension).to_vec(),
             elite: data::elite(self.day, self.seed),
             report: self.report.clone(),
             lost: self.lost,
@@ -417,7 +406,16 @@ impl GameEngine for FirepowerEngine {
         self.finish_night(frame.clone(), elite);
         let outcome = self.is_finished().then(|| ActionOutcome {
             match_finished: true,
-            ..Default::default()
+            stat_deltas: self
+                .players
+                .iter()
+                .filter(|_| self.wall > 0)
+                .map(|p| protocol::StatDelta {
+                    device_id: p.id.clone(),
+                    firepower_clear: Some(self.ascension),
+                    ..Default::default()
+                })
+                .collect(),
         });
         (true, Some(frame), outcome)
     }

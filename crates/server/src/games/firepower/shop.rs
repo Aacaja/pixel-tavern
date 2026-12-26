@@ -3,8 +3,6 @@ use super::{data::*, Player};
 use protocol::{FpItem, FpOffer, FpRank, FpRoute};
 use rand::{seq::SliceRandom, Rng};
 
-pub(super) const STORES: [&str; 5] = ["军火", "化工", "机械", "城防", "工坊"];
-
 impl Player {
     fn id(&mut self) -> u32 {
         self.serial += 1;
@@ -23,6 +21,10 @@ impl Player {
             _ => 28,
         };
         self.stops.shuffle(&mut self.rng);
+        if day == 1 {
+            let first = self.stops.iter().position(|&stop| stop == 1).unwrap();
+            self.stops.swap(4, first);
+        }
         self.routes(day);
     }
     pub fn routes(&mut self, day: u8) {
@@ -36,55 +38,59 @@ impl Player {
         if stop > 5 {
             return;
         }
-        let mut stores = STORES;
-        stores.shuffle(&mut self.rng);
-        let route = |name: &str| FpRoute {
+        if day == 1 && stop == 1 {
+            self.personal.location = "武器".into();
+            self.personal.reroll = true;
+            self.refill();
+            return;
+        }
+        let route = |name: &str, quality: u8| FpRoute {
             name: name.into(),
-            preview: vec![],
+            quality,
+            ..Default::default()
         };
-        // Four single-shop stops and one double. An enchantment replaces a
-        // building vendor only if something the player owns can use it.
-        let mut shop = route(stores[0]);
-        if stop == self.stops[0] {
-            shop = route("技能");
+        let store = if stop == self.stops[0] {
+            "技能"
+        } else {
+            "物品"
+        };
+        let work = if day >= 5 && self.rng.gen_bool(0.5) {
+            route("押运", 1)
+        } else {
+            route("搬运", 0)
+        };
+        let mut event = if stop == self.stops[3] && self.altars.contains(&day) {
+            route("祭坛", 3)
         } else if stop == self.stops[1] {
-            shop = route("战利品");
-        } else if stop == self.stops[2] && matches!(day, 2 | 5 | 8 | 11) {
-            let mut codes: Vec<_> = pool()
+            route("战利品", quality(day, &mut self.rng))
+        } else if day <= 3 && self.rng.gen_bool(0.5) {
+            route("拆箱", 0)
+        } else {
+            route("补给", quality(day, &mut self.rng))
+        };
+        // At most one enchantment roll per day. Echo occupies only the
+        // rare diamond outcome, including when there is just one target.
+        if day >= 2 && stop == self.stops[2] && self.rng.gen_bool(0.20) {
+            let echo = day >= 7 && self.rng.gen_bool(0.05);
+            let eligible: Vec<_> = pool()
                 .iter()
                 .filter(|(code, c)| {
-                    c.source == "附魔" && c.day <= day && !self.targets(code, 0, day).is_empty()
+                    c.source == "附魔"
+                        && c.day <= day
+                        && (code.as_str() == "E12") == echo
+                        && !self.targets(code, 0, day).is_empty()
                 })
-                .map(|(code, _)| FpRank {
+                .map(|(code, _)| code.clone())
+                .collect();
+            if let Some(code) = eligible.choose(&mut self.rng) {
+                event = route("附魔", if echo { 3 } else { 2 });
+                event.preview.push(FpRank {
                     code: code.clone(),
                     rank: 0,
-                })
-                .collect();
-            codes.shuffle(&mut self.rng);
-            codes.truncate(2);
-            if !codes.is_empty() {
-                shop = FpRoute {
-                    name: "附魔".into(),
-                    preview: codes,
-                };
+                });
             }
         }
-
-        let work = if day >= 5 && self.rng.gen_bool(0.5) {
-            "押运"
-        } else {
-            "搬运"
-        };
-        let other = if stop == self.stops[4] {
-            stores[1]
-        } else if stop == self.stops[3] && self.altars.contains(&day) {
-            "祭坛"
-        } else if day <= 3 && self.rng.gen_bool(0.5) {
-            "拆箱"
-        } else {
-            "搜寻"
-        };
-        let mut choices = vec![shop, route(work), route(other)];
+        let mut choices = vec![route(store, 0), work, event];
         choices.shuffle(&mut self.rng);
         self.personal.routes = choices;
     }
@@ -92,46 +98,27 @@ impl Player {
     fn skill_offer(&mut self, day: u8) -> Option<FpRank> {
         let rolled = quality(day, &mut self.rng);
         for rank in (0..=rolled).rev() {
-            let mut stores = ["军火商", "机械师", "化学家", "战利品商人"];
-            stores.shuffle(&mut self.rng);
-            for shop in stores {
-                let mut list: Vec<_> = pool()
-                    .iter()
-                    .filter(|(code, c)| {
-                        c.source == "商人"
-                            && c.shop == shop
-                            && c.day <= day
-                            && !self.recent.contains(code)
-                            && !self.personal.offers.iter().any(|o| o.code == **code)
-                            && rank >= c.min
-                            && rank <= c.max
-                            && self.skill(code).is_none_or(|old| {
-                                rank > old || (rank == old && rank < ceiling(day).min(c.max))
-                            })
-                    })
-                    .map(|(code, _)| code)
-                    .collect();
-                if list.is_empty() {
-                    continue;
-                }
-                let diamond = rank == 3 && self.rng.gen_bool(0.4);
-                let upgrade = self.rng.gen_bool(0.2);
-                for priority in 0..2 {
-                    let preferred: Vec<_> = list
-                        .iter()
-                        .copied()
-                        .filter(|&code| match priority {
-                            0 => diamond && pool()[code].min == 3,
-                            _ => upgrade && self.skill(code).is_some(),
-                        })
-                        .collect();
-                    if !preferred.is_empty() {
-                        list = preferred;
-                        break;
-                    }
-                }
-                let code = (*list.choose(&mut self.rng)?).clone();
-                return Some(FpRank { code, rank });
+            let mut candidates: Vec<_> = pool()
+                .iter()
+                .filter(|(code, c)| {
+                    c.source == "商人"
+                        && c.day <= day
+                        && c.min <= rank
+                        && rank <= c.max
+                        && !self.recent.contains(code)
+                        && !self.personal.offers.iter().any(|o| o.code == **code)
+                        && self.skill(code).is_none_or(|q| q < c.max)
+                })
+                .map(|(code, _)| code)
+                .collect();
+            if self.rng.gen_bool(0.2) && candidates.iter().any(|k| self.skill(k).is_some()) {
+                candidates.retain(|k| self.skill(k).is_some());
+            }
+            if let Some(code) = candidates.choose(&mut self.rng) {
+                return Some(FpRank {
+                    code: (*code).clone(),
+                    rank: self.skill(code).unwrap_or(rank),
+                });
             }
         }
         None
@@ -160,6 +147,8 @@ impl Player {
             .cloned()
             .ok_or("路线已变化")?;
         self.personal.routes.clear();
+        self.personal.offers.clear();
+        self.personal.reroll = false;
         self.personal.location = route.name;
         match self.personal.location.as_str() {
             "搬运" => self.seat.gold += 3,
@@ -168,9 +157,9 @@ impl Player {
                 self.seat.gold += 1;
                 self.gift(self.day, 0);
             }
-            "搜寻" => {
-                let rank = quality(self.day, &mut self.rng);
-                self.gift(self.day, rank);
+            "补给" => self.seat.gold += 2 + 2 * u16::from(route.quality),
+            "战利品" => {
+                self.gift(self.day, route.quality);
             }
             "祭坛" => {
                 let contract = self.contracts.pop().ok_or("祭坛已关闭")?;
@@ -189,19 +178,6 @@ impl Player {
         Ok(())
     }
 
-    fn candidates(&self, source: &str, rank: u8) -> Vec<&'static String> {
-        pool()
-            .iter()
-            .filter(|(code, c)| {
-                c.source == source
-                    && c.day <= self.day
-                    && c.min <= rank
-                    && rank <= c.max
-                    && !self.personal.offers.iter().any(|o| o.code == **code)
-            })
-            .map(|(code, _)| code)
-            .collect()
-    }
     fn refill(&mut self) {
         self.personal.offers.clear();
         if self.personal.location == "技能" {
@@ -218,45 +194,44 @@ impl Player {
                 .collect();
             return;
         }
-        let loot = self.personal.location == "战利品";
-        let source = if loot { "战利品" } else { "建筑" };
-        // Preserve lower tiers for merging. Only the last building compensates
-        // for a shop that would otherwise miss the late-game quality floor.
-        let floor = match self.day {
-            _ if loot => 0,
-            10.. => 3,
-            7..=9 => 2,
-            _ => 0,
-        };
+        let opening = self.personal.location == "武器";
         let mut best = 0;
         for i in 0..4 {
-            let rank = quality(self.day, &mut self.rng);
-            let list = self.candidates(source, rank);
-            let preferred: Vec<_> = list
+            let mut rank = quality(self.day, &mut self.rng);
+            if i == 3 {
+                let floor = match self.day {
+                    10.. => 3,
+                    7..=9 => 2,
+                    _ => 0,
+                };
+                if best < floor {
+                    rank = rank.max(floor);
+                }
+            }
+            let mut candidates: Vec<_> = pool()
                 .iter()
-                .copied()
-                .filter(|&code| {
-                    if loot {
-                        i < 2 && !self.targets(code, rank, self.day).is_empty()
-                    } else {
-                        i < 2 && pool()[code].shop == self.personal.location
+                .filter_map(|(code, c)| {
+                    if c.source != "建筑"
+                        || c.day > self.day
+                        || (opening && !gun(code))
+                        || self.personal.offers.iter().any(|o| o.code == *code)
+                    {
+                        return None;
                     }
+                    let owned = self.owned().find(|b| b.code == *code);
+                    let q = owned.map_or(rank, |b| b.rank);
+                    if q < c.min || q > c.max || owned.is_some() && q == c.max {
+                        return None;
+                    }
+                    Some((code, q))
                 })
                 .collect();
-            let pick = if preferred.is_empty() {
-                list
-            } else {
-                preferred
-            };
-            if let Some(code) = pick.choose(&mut self.rng) {
-                // Promote the actual draw without rerolling its identity.
-                let rank = if i == 3 && best < floor {
-                    rank.max(floor).min(pool()[*code].max)
-                } else {
-                    rank
-                };
-                best = best.max(rank);
-                self.stock((*code).clone(), rank);
+            if i == 3 && best < rank && candidates.iter().any(|(_, q)| *q >= rank) {
+                candidates.retain(|(_, q)| *q >= rank);
+            }
+            if let Some(&(code, q)) = candidates.choose(&mut self.rng) {
+                best = best.max(q);
+                self.stock(code.clone(), q);
             }
         }
     }
@@ -264,11 +239,7 @@ impl Player {
         if !self.personal.reroll {
             return Err("已换过货".into());
         }
-        let free = self.personal.location == "战利品"
-            && self.personal.offers.iter().all(|o| o.targets.is_empty());
-        if !free {
-            self.seat.gold = self.seat.gold.checked_sub(1).ok_or("金币不足")?
-        }
+        self.seat.gold = self.seat.gold.checked_sub(2).ok_or("金币不足")?;
         self.personal.reroll = false;
         self.refill();
         Ok(())
@@ -288,6 +259,9 @@ impl Player {
             code: code.clone(),
             ..Default::default()
         };
+        if let Some(q) = self.skill("X13") {
+            self.seat.gold += u16::from(q.saturating_sub(1));
+        }
         self.personal.reward.push(FpRank { code, rank });
         if self.add(item.clone(), true, None).is_err() {
             self.personal.tray.push(item);
@@ -310,21 +284,21 @@ impl Player {
         self.seat.gold = self.seat.gold.checked_sub(o.price).ok_or("金币不足")?;
         let code = o.code;
         let rank = o.rank;
+        if code.starts_with('B') {
+            let existing = self
+                .owned()
+                .find(|item| item.code == code)
+                .map(|item| item.id);
+            if let Some(id) = existing {
+                return self.boost(FpRank { code, rank }, id, self.day);
+            }
+        }
         match pool()[&code].source.as_str() {
-            "建筑" | "战利品" => {
-                if code.starts_with('J') {
-                    if self.personal.bought >= 2 {
-                        return Err("每店限购两件".into());
-                    }
-                    if let Some(q) = self.skill("X13") {
-                        self.seat.gold += u16::from(q.saturating_sub(1));
-                    }
-                    self.personal.bought += 1;
-                }
+            "建筑" => {
                 if let Some(target) = target {
                     self.boost(FpRank { code, rank }, target, self.day)?
                 } else {
-                    let stash = bag || code.starts_with('J');
+                    let stash = bag;
                     let item = FpItem {
                         id,
                         code,

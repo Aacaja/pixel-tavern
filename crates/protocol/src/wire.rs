@@ -116,6 +116,8 @@ pub enum ClientMsg {
     },
     /// Start a match ONLY for the specified table (auto-seats clicker if an open seat exists).
     StartTable {
+        #[serde(default)]
+        ascension: u8,
         table_id: String,
         #[serde(default)]
         practice: bool,

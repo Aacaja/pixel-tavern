@@ -2,7 +2,7 @@
 use super::*;
 
 // Worker, guard, healer, drummer, ram, bull, turtle, queen, colossus.
-const SPEED: [f32; 9] = [1.35, 1.05, 1.1, 1.15, 1.2, 0.68, 0.48, 0.52, 0.4];
+const TRAVEL_SECONDS: [f32; 9] = [15., 18., 16., 15., 8., 30., 42., 40., 50.];
 const BREACH: [i32; 9] = [2, 3, 2, 2, 6, 16, 28, 32, 100];
 
 #[derive(Default, Debug)]
@@ -120,15 +120,9 @@ impl Enemy {
     }
 }
 
-pub(super) fn spawn(
-    day: u8,
-    count: usize,
-    seed: u64,
-    advanced: bool,
-    rng: &mut StdRng,
-) -> Vec<Enemy> {
-    let plan = data::wave(day, seed, advanced);
-    let life = data::wave_hp(day, count, advanced);
+pub(super) fn spawn(day: u8, count: usize, seed: u64, level: u8, rng: &mut StdRng) -> Vec<Enemy> {
+    let plan = data::wave(day, seed, level >= 5);
+    let life = data::level_hp(day, count, level);
     let mut order = Vec::new();
     // Front armour, rams, interleaved healers/drummers, then the swarm.
     for k in [1, 4] {
@@ -181,11 +175,13 @@ pub(super) fn spawn(
                 } else {
                     1. + ((row + 2 + col % 3) % 6) as f32 * 2.
                 },
-                speed: if k == 0 {
-                    rng.gen_range(1.24..=1.47)
-                } else {
-                    SPEED[k]
-                },
+                speed: x
+                    / (if k == 0 {
+                        rng.gen_range(14.0..=16.)
+                    } else {
+                        TRAVEL_SECONDS[k]
+                    })
+                    * (1. + 0.01 * f32::from(level)),
                 hp,
                 max_hp: hp,
                 elite: elite == Some(i),
@@ -211,17 +207,7 @@ impl BattleSim {
                 * (1. - m.slowness(t) as f32 * 0.01)
                 * if m.rush > t { 1.5 } else { 1. }
                 * if m.charging() { 2. } else { 1. };
-            let previous_x = m.x;
             m.x = (m.x - speed * FP_TICK_DT).max(0.);
-            if previous_x > 3. && m.x <= 3. {
-                for p in &mut self.players {
-                    for c in &mut p.deck {
-                        if c.spec.id == 59 {
-                            c.queue(t + 1, Proc::Thorns)
-                        }
-                    }
-                }
-            }
             if !m.boss() {
                 let f = 1. - m.x / m.x0;
                 m.y =

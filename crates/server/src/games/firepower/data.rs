@@ -12,7 +12,6 @@ pub struct Card {
     pub day: u8,
     pub size: u8,
     pub price: u16,
-    pub shop: String,
 }
 
 pub fn pool() -> &'static BTreeMap<String, Card> {
@@ -25,6 +24,7 @@ pub fn pool() -> &'static BTreeMap<String, Card> {
 pub fn size(code: &str) -> u8 {
     pool().get(code).map_or(1, |c| c.size)
 }
+#[cfg(test)]
 pub fn ceiling(day: u8) -> u8 {
     match day {
         0 | 1 => 0,
@@ -88,7 +88,6 @@ pub fn gun(code: &str) -> bool {
             | "B02"
             | "B03"
             | "B04"
-            | "B05"
             | "B06"
             | "B07"
             | "B10"
@@ -118,19 +117,36 @@ pub fn accepts(b: &FpItem, code: &str) -> bool {
     let cd = gun(id)
         || matches!(
             id,
-            "B11" | "B12" | "B13" | "B15" | "B18" | "B22" | "B28" | "B31" | "B33" | "B38" | "B68"
+            "B11"
+                | "B12"
+                | "B13"
+                | "B15"
+                | "B18"
+                | "B22"
+                | "B28"
+                | "B31"
+                | "B33"
+                | "B38"
+                | "B68"
+                | "B30"
+                | "B74"
         );
     match code {
-        "E01" | "E02" | "E05" | "E06" | "E07" | "E12" | "J10" => gun(id),
-        "E03" | "E04" | "J01" | "J03" | "J09" => weapon(id),
-        "E08" => matches!(id, "B02" | "B32" | "B36" | "B54"),
-        "E09" | "E10" | "J02" => cd,
+        "E01" | "E02" | "E03" => weapon(id) || matches!(id, "B12" | "B28" | "B30" | "B33" | "B74"),
+        "E06" | "E07" => weapon(id),
+        "E09" | "E12" => cd || weapon(id) || matches!(id, "B16" | "B17" | "B19" | "B35" | "B46"),
+        "J10" => gun(id),
+        "J01" | "J03" | "J09" => weapon(id),
+        "J02" => cd && id != "B69",
         "J04" => matches!(id, "B12" | "B28" | "B30" | "B72") || b.enchant == "E01",
-        "J05" => matches!(id, "B32" | "B33") || b.enchant == "E02",
+        "J05" => matches!(id, "B32" | "B33" | "B74") || b.enchant == "E02",
         "J06" => matches!(id, "B16" | "B18" | "B22") || b.enchant == "E09",
-        "J07" => matches!(id, "B17" | "B19" | "B68") || b.enchant == "E10",
-        "J08" => matches!(id, "B03" | "B08" | "B11" | "B33" | "B35" | "B37" | "B55"),
-        "J11" => id == "B38" || b.enchant == "E05",
+        "J07" => matches!(id, "B17" | "B19" | "B68"),
+        "J08" => matches!(
+            id,
+            "B03" | "B04" | "B08" | "B11" | "B33" | "B35" | "B37" | "B55"
+        ),
+        "J11" => id == "B38",
         "J13" => matches!(id, "B06" | "B52"),
         "J14" => matches!(id, "B11" | "B15") || b.enchant == "E07",
         "J15" => id == "B13" || b.enchant == "E06",
@@ -142,42 +158,37 @@ pub fn accepts(b: &FpItem, code: &str) -> bool {
 // Per-player HP. Swarms and bosses have different time windows at the wall.
 // First three nights teach the same openings in both modes. Escorts on boss
 // nights use the same swarm curve, independently of the boss's own HP.
-pub fn wave_hp(day: u8, players: usize, advanced: bool) -> [i32; 9] {
-    let (percent, bosses) = if advanced {
-        (
-            [0, 22, 26, 32, 40, 45, 57, 85, 115, 198, 250, 370, 420],
-            [1650, 6800, 20000, 82000],
-        )
-    } else {
-        (
-            [0, 22, 26, 32, 36, 39, 48, 75, 96, 167, 235, 310, 360],
-            [1250, 5000, 14500, 60000],
-        )
-    };
-    let mut hp = [34, 132, 62, 75, 88, 0, 0, 0, 0];
-    for life in &mut hp[..5] {
-        *life = (*life * percent[day as usize] + 50) / 100;
+pub fn level_hp(day: u8, players: usize, level: u8) -> [i32; 9] {
+    let normal = [0, 22, 26, 32, 36, 39, 48, 75, 96, 167, 235, 310, 360];
+    let hard = [0, 22, 26, 32, 40, 45, 57, 85, 115, 198, 250, 370, 420];
+    let mut hp = [34, 132, 62, 75, 88, 1250, 5000, 14500, 60000];
+    let mut peak = [34, 132, 62, 75, 88, 1650, 6800, 20000, 82000];
+    for i in 0..5 {
+        hp[i] = (hp[i] * normal[day as usize] + 50) / 100;
+        peak[i] = (peak[i] * hard[day as usize] + 50) / 100;
     }
-    hp[5..].copy_from_slice(&bosses);
-    hp.map(|life| life * players as i32)
+    for (v, high) in hp.iter_mut().zip(peak) {
+        *v = (*v * 10 + (high - *v) * i32::from(level.min(10))) * players as i32 / 2;
+    }
+    hp
 }
 
 // One seed per campaign. Only small substitutions are allowed so the HP budget
 // stays within 5% and the pre-battle preview exactly matches tonight's wave.
 pub fn wave(day: u8, seed: u64, advanced: bool) -> [u8; 9] {
     let mut counts = match day {
-        1 => [14, 0, 0, 0, 0, 0, 0, 0, 0],
-        2 => [20, 1, 0, 0, 1, 0, 0, 0, 0],
-        3 => [22, 2, 1, 1, 2, 0, 0, 0, 0],
+        1 => [7, 0, 0, 0, 0, 0, 0, 0, 0],
+        2 => [7, 1, 0, 0, 1, 0, 0, 0, 0],
+        3 => [7, 1, 1, 1, 1, 0, 0, 0, 0],
         4 => [0, 0, 0, 0, 0, 1, 0, 0, 0],
-        5 => [32, 4, 2, 2, 4, 0, 0, 0, 0],
-        6 => [36, 6, 3, 3, 6, 0, 0, 0, 0],
+        5 => [9, 2, 1, 1, 1, 0, 0, 0, 0],
+        6 => [11, 2, 1, 1, 2, 0, 0, 0, 0],
         7 => [0, 0, 0, 0, 0, 0, 1, 0, 0],
-        8 => [40, 6, 4, 4, 6, 0, 0, 0, 0],
-        9 => [44, 7, 4, 4, 7, 0, 0, 0, 0],
+        8 => [14, 3, 2, 2, 2, 0, 0, 0, 0],
+        9 => [18, 3, 2, 2, 3, 0, 0, 0, 0],
         10 if advanced => [0, 2, 1, 1, 2, 0, 0, 1, 0],
         10 => [0, 0, 0, 0, 0, 0, 0, 1, 0],
-        11 => [46, 8, 5, 5, 8, 0, 0, 0, 0],
+        11 => [26, 5, 3, 3, 4, 0, 0, 0, 0],
         12 if advanced => [0, 3, 2, 2, 5, 0, 0, 0, 1],
         12 => [0, 0, 0, 0, 0, 0, 0, 0, 1],
         _ => [0; 9],
@@ -185,7 +196,7 @@ pub fn wave(day: u8, seed: u64, advanced: bool) -> [u8; 9] {
     if counts[0] > 0 && counts[2] > 0 {
         let mut rng = StdRng::seed_from_u64(seed ^ u64::from(day));
         // Swapping a worker and a shield for two rams costs 10 HP before scaling.
-        if rng.gen_bool(0.5) {
+        if counts[1] > 1 && rng.gen_bool(0.5) {
             counts[0] -= 1;
             counts[1] -= 1;
             counts[4] += 2;

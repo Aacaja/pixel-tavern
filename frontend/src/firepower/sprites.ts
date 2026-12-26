@@ -1153,13 +1153,11 @@ function art(cv: HTMLCanvasElement, code: number, q: number, span: number) {
             l(0, d + 4, 10, d - 5, cyan, 2);
           }
           break;
-        case 5:
         case 10:
         case 28:
         case 36:
         case 40:
         case 54:
-        case 62:
         case 65: {
           const color =
             code === 10
@@ -1170,11 +1168,9 @@ function art(cv: HTMLCanvasElement, code: number, q: number, span: number) {
                   ? cyan
                   : code === 40
                     ? mint
-                    : code === 62
-                      ? cyan
-                      : gold;
+                    : gold;
           base();
-          tube(-4, -6, code === 40 ? 21 : 15, code === 5 ? 8 : 5);
+          tube(-4, -6, code === 40 ? 21 : 15, 5);
           block(-12, -5, 13, 9, z, steel);
           block(-10, -3, 8, 4, rust, color);
           hub(-4, 5, 3);
@@ -1182,12 +1178,7 @@ function art(cv: HTMLCanvasElement, code: number, q: number, span: number) {
             block(-5, -11, 15, 5, z, mint);
             b(8, -10, 2, 3, cyan);
           }
-          if (code === 5) {
-            b(-3, -2, 13, 1, ink);
-            for (let j = 0; j < 3; j++) b(-11 + 3 * j, 2, 2, 5, red);
-          }
-          if (code === 10) l(1, -4, 14, -4, red, 2);
-          if (code === 36 || code === 62) spark(11, -5, color);
+          if (code === 36) spark(11, -5, color);
           if (code === 28) flame(14, -2);
           if (code === 65) for (let x = 0; x < 7; x += 2) b(x, 2, 1, 6, lit);
           if (code === 54) block(-9, 1, 7, 8, rust, gold);
@@ -1241,31 +1232,6 @@ function art(cv: HTMLCanvasElement, code: number, q: number, span: number) {
           tube(-10, -7, 20, 5);
           tube(-10, 1, 20, 5);
           block(-6, -8, 4, 16, z, gold);
-          break;
-        case 26:
-          p(
-            [
-              [-11, -3],
-              [-6, -3],
-              [10, -11],
-              [10, 10],
-              [-7, 3],
-              [-11, 3],
-            ],
-            ink,
-          );
-          p(
-            [
-              [-9, -2],
-              [-6, -2],
-              [8, -9],
-              [8, 7],
-              [-7, 2],
-              [-9, 2],
-            ],
-            steel,
-          );
-          block(6, -10, 5, 19, rust, gold);
           break;
         case 27:
         case 37:
@@ -1367,18 +1333,6 @@ function art(cv: HTMLCanvasElement, code: number, q: number, span: number) {
           o(0, 0, 10, 10, violet);
           o(-2, -2, 7, 7, '#a759c7');
           o(-5, -6, 3, 2, lit);
-          break;
-        case 59:
-          block(-13, 3, 26, 8, z, steel);
-          for (let x of [-9, -3, 3, 9])
-            p(
-              [
-                [x - 3, 3],
-                [x, -9],
-                [x + 3, 3],
-              ],
-              lit,
-            );
           break;
         case 63:
           block(-6, -10, 12, 6, z, steel);
@@ -1501,6 +1455,35 @@ function art(cv: HTMLCanvasElement, code: number, q: number, span: number) {
           flame(-6, 3);
           b(-7, 1, 3, 4, '#fff4b4');
           for (const x of [-16, 3]) b(x, -2, 2, 3, gold);
+          break;
+        case 74:
+          base();
+          for (const side of [-1, 1]) {
+            block(side * 16 - 3, -8, 7, 18, z, steel);
+            block(side * 16 - 2, -5, 5, 11, '#34875a', '#bbfc58');
+            l(side * 15, -7, side * 8, -12, ink, 4);
+            l(side * 15, -7, side * 8, -12, mint, 1);
+          }
+          o(0, -2, 13, 13, ink);
+          o(0, -2, 11, 11, steel);
+          o(0, -2, 10, 10, '#184448');
+          o(0, -2, 8, 8, '#67d240');
+          o(-2, -4, 5, 5, '#d6ff69');
+          b(-4, -7, 3, 2, lit);
+          for (const x of [-6, 0, 6]) b(x - 1, 6, 3, 4, gold);
+          break;
+        case 75:
+          for (const [x, y] of [[-11, 6], [-7, 3], [-3, 6], [2, 5], [6, 1], [6, -5]]) {
+            o(x, y, 5, 5, ink);
+            o(x, y, 4, 4, '#5286e8');
+            o(x, y - 1, 3, 3, cyan);
+            b(x - 2, y - 3, 2, 2, lit);
+          }
+          l(3, -8, 0, -13, cyan, 2);
+          l(8, -8, 11, -12, cyan, 2);
+          b(6, -7, 5, 4, ink);
+          b(8, -6, 2, 2, '#cbff74');
+          spark(-7, -6, lit);
           break;
         case 73:
           block(-3, -12, 5, 23, z, steel);

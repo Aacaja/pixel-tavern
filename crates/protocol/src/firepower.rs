@@ -73,6 +73,8 @@ pub struct FpRank {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FpUltimate {
+    #[serde(default)]
+    pub poison: i32,
     pub damage: i32,
     pub shots: i32,
     pub fire: i32,
@@ -128,6 +130,8 @@ pub struct FpOffer {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FpRoute {
+    #[serde(default)]
+    pub quality: u8,
     pub name: String,
     pub preview: Vec<FpRank>,
 }
@@ -146,6 +150,8 @@ pub struct FpPersonal {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FirepowerView {
+    #[serde(default)]
+    pub ascension: u8,
     #[serde(default)]
     pub advanced: bool,
     #[serde(default)]
@@ -223,6 +229,8 @@ pub struct FpTurret {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FpBattleFrame {
+    #[serde(default)]
+    pub poison_zones: Vec<[f32; 3]>,
     pub time: f32,
     pub wall: i32,
     pub enemies: Vec<FpEnemy>,

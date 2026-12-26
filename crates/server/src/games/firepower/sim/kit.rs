@@ -10,13 +10,14 @@ pub(super) struct Stats {
     pub cd: i32,
     pub shots: i32,
     pub damage: i32,
-    // Flat damage on non-weapon effects (furnace, powder keg and thorns).
+    // Flat damage on non-weapon effects (furnace, powder keg and elemental enchantments).
     pub effect_damage: i32,
     pub crit: i32,
-    pub multiplier: i32,
     pub radius: f32,
     pub fire: i32,
     pub poison: i32,
+    pub extra_fire: i32,
+    pub extra_poison: i32,
     pub oil: i32,
     pub wet: i32,
     pub haste: i32,
@@ -47,42 +48,32 @@ impl Stats {
             id,
             q,
             enchant,
-            multiplier: 100,
             shots: 1,
             pierce: 1,
             ..Self::default()
         };
         a.cd = match id {
-            1 | 40 | 53 | 69 => 60,
+            1 | 3 | 6 | 40 | 74 => 100,
             13 if q >= 2 => 40,
-            13 => 60,
-            2 => 16,
-            3 | 6 => 100,
-            5 => 48,
-            7 => 56,
-            10 => 10,
-            11 | 55 | 71 => 80,
-            68 => rank([0, 0, 200, 180]),
-            70 => rank([0, 0, 12, 8]),
+            2 | 4 | 13 | 30 | 31 | 53 | 69 => 60,
+            7 | 11 | 18 | 55 | 71 => 80,
+            68 => rank([0, 0, 120, 100]),
             72 => 120,
             33 | 38 if q >= 2 => 50,
             33 | 38 => 80,
-            31 => 60,
-            12 | 15 | 18 | 54 => 20,
+            15 | 54 => 20,
             22 if q == 3 => 30,
-            32 => 24,
             52 => 32,
-            4 | 14 | 22 | 28 | 36 | 65 => 40,
+            10 | 12 | 14 | 22 | 28 | 32 | 36 | 65 | 70 => 40,
             _ => 0,
         };
         a.damage = match id {
             1 => rank([5, 5, 6, 6]),
-            2 => rank([7, 9, 13, 19]),
+            2 => rank([12, 16, 23, 32]),
             3 => rank([40, 70, 110, 160]),
             4 => 12,
-            5 => 5,
             6 => rank([0, 65, 145, 260]),
-            7 => rank([12, 18, 24, 30]),
+            7 => rank([16, 24, 32, 40]),
             8 => 32,
             9 => rank([0, 16, 16, 18]),
             10 => rank([0, 5, 8, 12]),
@@ -91,7 +82,7 @@ impl Stats {
             36 => rank([7, 11, 16, 24]),
             37 => rank([0, 18, 48, 95]),
             39 => rank([0, 16, 45, 90]),
-            40 => rank([36, 56, 105, 180]),
+            40 => 20,
             43 => rank([0, 9, 24, 42]),
             52 => rank([5, 8, 18, 32]),
             53 => rank([12, 18, 42, 75]),
@@ -107,19 +98,18 @@ impl Stats {
         a.effect_damage = match id {
             31 => rank([0, 0, 60, 100]),
             35 => rank([0, 48, 120, 240]),
-            59 => rank([0, 18, 55, 110]),
             _ => 0,
         };
         a.shots = match id {
             1 => rank([4, 6, 8, 12]),
             4 => q + 1,
-            5 => rank([5, 7, 9, 12]),
             8 => q - 1,
             9 => q,
-            71 => rank([0, 0, 8, 12]),
+            71 => 4,
             _ => 1,
         };
         a.radius = match id {
+            4 => 1.,
             3 => [1.2, 1.5, 1.8, 2.2][q as usize],
             8 | 33 | 37 => 1.6,
             11 => [1.8, 2.5, 3., 3.5][q as usize],
@@ -142,18 +132,19 @@ impl Stats {
         };
         a.poison = match id {
             32 => q + 1,
+            74 => 6,
             33 => rank([2, 3, 12, 24]),
             _ => 0,
         };
         a.oil = match id {
-            11 => 120,
+            11 => 80,
             15 => rank([40, 60, 80, 120]),
             _ => 0,
         };
         a.wet = if id == 13 { 100 } else { 0 };
         a.haste = match id {
             16 => 10 * q,
-            18 => rank([7, 10, 14, 20]),
+            18 => 20 * (q + 1),
             22 => 25,
             _ => 0,
         };
@@ -162,7 +153,7 @@ impl Stats {
         }
         a.charge = match id {
             17 => 20,
-            19 => 10 * (q + 1),
+            19 => 20 * (q - 1),
             _ => 0,
         };
         a.pierce = match id {
@@ -177,26 +168,42 @@ impl Stats {
             a.freeze = 20
         }
         match enchant {
-            1 => {
-                a.fire += match id {
-                    2 => 3,
-                    3 => 12,
-                    4 | 14 => 5,
-                    6 => 8,
-                    _ => 2,
-                }
-            }
-            2 => a.poison += 2,
-            3 => a.damage += 2,
-            4 => a.crit += 20,
-            5 => a.freeze = 7,
-            6 => a.wet = 60,
-            7 => a.oil = 40,
-            9 => a.enchanted_haste = 10,
-            10 => a.charge += 6,
+            6 => a.wet = 20,
+            7 => a.oil = 20,
+            9 => a.enchanted_haste = 20,
             _ => (),
         }
         a
+    }
+
+    // Resolve conversions on the live panel, without changing the donor or
+    // turning pure elemental effects into projectile weapons.
+    fn enchanted(mut self, bonus: i32) -> Self {
+        let hit = self.damage + bonus;
+        if self.fire > 0 {
+            self.fire += std::mem::take(&mut self.extra_fire);
+        }
+        if self.poison > 0 {
+            self.poison += std::mem::take(&mut self.extra_poison);
+        }
+        match self.enchant {
+            1 if self.fire > 0 => self.fire *= 2,
+            1 if self.poison > 0 => self.fire = self.poison,
+            1 => self.fire = (hit + 4) / 5,
+            2 if self.poison > 0 => self.poison *= 2,
+            2 if self.fire > 0 => self.poison = self.fire,
+            2 => self.poison = (hit + 4) / 5,
+            3 if self.weapon() => self.damage += hit,
+            3 => self.effect_damage = 5 * self.fire.max(self.poison),
+            _ => (),
+        }
+        if self.fire > 0 {
+            self.fire += self.extra_fire;
+        }
+        if self.poison > 0 {
+            self.poison += self.extra_poison;
+        }
+        self
     }
 
     fn loot(&mut self, id: u8, q: i32) {
@@ -205,10 +212,10 @@ impl Stats {
         }
         match id {
             1 => self.damage += 1 + q,
-            2 => self.cd -= 1 + q,
+            2 if self.id != 69 => self.cd -= 1 + q,
             3 => self.crit += [4, 7, 10, 15][q as usize],
-            4 if self.fire > 0 => self.fire += q,
-            5 if self.poison > 0 => self.poison += q,
+            4 => self.extra_fire += q,
+            5 => self.extra_poison += q,
             6 => {
                 if self.haste > 0 {
                     self.haste += q + 1
@@ -276,7 +283,7 @@ pub(super) struct Card {
     pub ready_at: i32,
     pub bonus: i32,
     pub first_hit: i32,
-    pub last_target: Option<usize>,
+    pub doubled: bool,
     pub pending: VecDeque<(i32, Proc)>,
     pub dropped: u32,
 }
@@ -296,7 +303,8 @@ pub(super) enum Proc {
     Fire(Option<usize>),
     Shatter(i32),
     Relay(usize),
-    Thorns,
+    Echo(Option<usize>, i32),
+    RepeatRelay(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -321,6 +329,8 @@ pub(super) struct Turret {
     pub first_gun: Option<usize>,
     pub slowest: Option<usize>,
     pub crit_mult: i32,
+    pub crit_growth: i32,
+    pub explosion_damage: i32,
     pub focus: Option<usize>,
     pub manual: bool,
     pub aim: (f32, f32),
@@ -357,29 +367,28 @@ impl Turret {
             result.shots += self.ammo;
         }
         if result.id != 69 {
-            return result;
+            result.damage += self.deck[index].bonus;
+            if result.id == 14 {
+                result.damage += self.electric;
+            }
+            return result.enchanted(self.bonus);
         }
         let (mut damage, mut shots, mut fire) = (1, 1, 0);
         for (j, donor) in self.deck.iter().enumerate() {
-            let a = donor.spec;
-            if a.id == 69 {
+            if donor.spec.id == 69 {
                 continue;
             }
-            let electric = if a.id == 14 { self.electric } else { 0 };
-            let hit = a.damage + donor.bonus + electric;
-            damage = damage
-                .max((hit * a.multiplier + 50) / 100)
-                .max(a.effect_damage);
-            let ammo = if self.belt == Some(j) { self.ammo } else { 0 };
-            shots = shots.max(a.shots + ammo);
+            let a = self.firing_stats(j);
+            damage = damage.max(a.damage).max(a.effect_damage);
+            shots = shots.max(a.shots);
             fire = fire.max(a.fire);
         }
         // Replace the single fallback shot and point of damage, retaining this
         // copy's own loot and any extra rounds gained from skills.
-        result.damage += damage - 1;
+        result.damage += damage - 1 + self.deck[index].bonus;
         result.shots += shots - 1;
         result.fire += fire;
-        result
+        result.enchanted(self.bonus)
     }
 
     pub fn feed_trains(&mut self, source: usize, tick: i32) {
@@ -421,17 +430,20 @@ impl Turret {
                 let b = cards[side];
                 let rank = |v: [i32; 4]| v[b.q as usize];
                 match b.id {
-                    24 if side > i => a.multiplier += rank([20, 30, 40, 55]),
-                    25 if side < i && matches!(a.id, 1 | 4) => a.shots += b.q,
-                    26 if side > i => a.radius *= 1. + (2 + b.q) as f32 * 0.1,
-                    27 => a.ignore += rank([1, 2, 3, 5]),
-                    29 if side > i && a.fire > 0 => a.fire += rank([1, 2, 3, 5]),
+                    24 if side > i && a.weapon() => a.damage += rank([20, 30, 40, 55]),
+                    25 if side < i && a.weapon() => a.shots += b.q,
+                    29 if side > i && (a.fire > 0 || a.enchant == 1) => {
+                        a.extra_fire += rank([1, 2, 3, 5])
+                    }
                     34 if side > i => a.poisoned += rank([4, 7, 11, 16]),
-                    42 => a.crit += rank([8, 14, 20, 30]),
+                    42 => a.crit += rank([10, 20, 30, 40]),
                     _ => (),
                 }
             }
             if a.weapon() {
+                for hammer in cards.iter().filter(|b| b.id == 27) {
+                    a.ignore += [1, 2, 3, 5][hammer.q as usize];
+                }
                 for (pair, yes) in [
                     Some(i) == first,
                     Some(i) == last,
@@ -454,14 +466,6 @@ impl Turret {
                         a.damage += skills.value(
                             &format!("W{:02}", pair * 2 + 1),
                             if heavy { [4, 8, 12, 18] } else { [2, 3, 5, 8] },
-                        );
-                        a.crit += skills.value(
-                            &format!("W{:02}", pair * 2 + 2),
-                            if heavy {
-                                [10, 20, 30, 45]
-                            } else {
-                                [8, 14, 20, 30]
-                            },
                         );
                     }
                 }
@@ -492,34 +496,40 @@ impl Turret {
         if ev != Clock {
             let group = matches!(ev, Ignite | Kill | Hit);
             let limit = if group { 4 } else { 2 };
-            let (random, boost, crit) = [
-                ("D05", "T01", "T02"),
-                ("T04", "T05", "T06"),
-                ("T08", "T09", "T10"),
-                ("T12", "T13", "T14"),
-                ("T16", "T17", "T18"),
-                ("T20", "T21", "T22"),
-                ("T24", "T25", "T26"),
-                ("T28", "T29", "T30"),
-            ][index];
-            if n <= limit * s.get(boost) {
-                self.bonus += 1
-            }
-            if n <= limit * s.get(crit) {
-                self.crit += if group { 2 } else { 4 }
+            let random = ["D05", "T04", "T08", "T12", "T16", "T20", "T24", "T28"][index];
+            let frequent = [4, 3, 2, 1];
+            let frequent_hits = [8, 6, 4, 2];
+            match ev {
+                Haste if s.proc("T01", n, frequent) => self.bonus += s.value("T01", [1, 2, 4, 7]),
+                Charge if s.proc("T05", n, frequent) => self.bonus += s.value("T05", [1, 2, 4, 7]),
+                Crit if s.proc("T09", n, frequent) => {
+                    self.crit_growth += s.value("T09", [10, 15, 25, 40])
+                }
+                Ignite if s.proc("T13", n, frequent_hits) => {
+                    self.poison += s.value("T13", [1, 2, 3, 5])
+                }
+                Explosion if s.proc("T17", n, frequent) => {
+                    self.explosion_damage += s.value("T17", [12, 20, 32, 48])
+                }
+                Freeze => self.crit += s.value("T21", [3, 5, 8, 12]),
+                Kill if s.proc("T25", n, frequent_hits) => self.crit += 5,
+                Hit if s.proc("T29", n, frequent_hits) => {
+                    self.bonus += s.value("T29", [1, 2, 4, 7])
+                }
+                _ => (),
             }
             if self.random[index] < limit * s.get(random) && self.buffs.len() < 128 {
                 self.buffs.push_back((tick + 1, ev == Charge, index));
             }
         }
-        let (threshold, aim, burn) = match ev {
+        let (threshold, burn) = match ev {
             Haste => {
                 for c in &mut self.deck {
                     if c.spec.id == 9 {
                         c.queue(tick + 1, Proc::Fire(None))
                     }
                 }
-                (6, "R01", "R02")
+                (6, "R02")
             }
             Charge => {
                 if s.proc("P05", n, [0, 4, 3, 2]) {
@@ -527,26 +537,28 @@ impl Turret {
                         self.deck[i].spec.shots += 1
                     }
                 }
-                (5, "R04", "R05")
+                (5, "R05")
             }
-            Crit => (5, "R07", "R08"),
+            Crit => (5, "R08"),
             Hit => {
                 if s.proc("P01", n, [0, 20, 16, 12]) {
                     self.ammo = (self.ammo + 1).min(s.value("P01", [0, 8, 10, 12]))
                 }
-                (25, "R10", "R11")
+                (25, "R11")
             }
             Kill => {
                 if s.proc("L03", n, [0, 8, 6, 4]) {
                     self.bonus += 1
                 }
-                (10, "R13", "R14")
+                (10, "R14")
             }
-            Clock => (1, "R16", "R17"),
+            Clock => (1, "R17"),
             _ => return,
         };
         if n % threshold == 0 {
-            self.crit += s.value(aim, [3, 5, 8, 12]);
+            if ev == Clock {
+                self.crit += s.value("R16", [3, 5, 8, 12]);
+            }
             self.fire += (s.get(burn) - 1).max(0);
         }
     }
@@ -557,14 +569,14 @@ impl Turret {
             return false;
         }
         if haste {
-            if c.haste >= 40 {
+            if c.haste >= 120 {
                 return false;
             }
-            c.haste = (c.haste + amount + self.skills.get("X07") * 2).min(40);
+            c.haste = (c.haste + amount + self.skills.get("X07") * 2).min(120);
             if c.spec.gun() {
                 self.weapon_hastes += 1;
                 if self.skills.proc("P02", self.weapon_hastes, [0, 4, 3, 2]) {
-                    self.bonus += 2
+                    self.bonus += self.skills.value("P02", [0, 2, 5, 9])
                 }
             }
             self.event(Event::Haste, tick);
@@ -573,20 +585,6 @@ impl Turret {
                 return false;
             }
             c.loaded = (c.loaded + amount + self.skills.value("X08", [2, 4, 6, 10])).min(c.spec.cd);
-            if c.spec.id == 71 && c.counter < 8 {
-                c.counter += 1;
-                c.spec.shots += 1;
-            }
-            if let Some(r) = c.spec.right.filter(|&j| self.deck[j].spec.id == 73) {
-                if let Some(gun) = self.deck[r].spec.right.filter(|&j| self.deck[j].spec.gun()) {
-                    let station = &mut self.deck[r];
-                    station.counter += 1;
-                    if station.counter >= 5 - station.spec.q {
-                        station.counter = 0;
-                        station.queue(tick + 1, Proc::Relay(gun));
-                    }
-                }
-            }
             self.event(Event::Charge, tick);
         }
         true
@@ -610,7 +608,7 @@ impl Turret {
                 .filter(|(_, c)| {
                     c.spec.cd > 0
                         && if haste {
-                            c.haste < 40
+                            c.haste < 120
                         } else {
                             c.loaded < c.spec.cd
                         }
@@ -660,8 +658,8 @@ impl Turret {
             if a.weapon() {
                 a.damage += item.damage
             }
-            if a.fire > 0 {
-                a.fire += item.burn
+            if a.fire > 0 || a.enchant == 1 {
+                a.extra_fire += item.burn
             }
             let size = data::size(&item.code);
             positions.push((item.slot, size));
@@ -669,22 +667,6 @@ impl Turret {
                 spec: a,
                 ..Card::default()
             });
-        }
-        // Set the mirrored timer before selecting fastest/slowest weapons.
-        // Donor timers already include their own upgrades and contract modifier.
-        let fastest = turret
-            .deck
-            .iter()
-            .map(|c| c.spec)
-            .filter(|a| a.id != 69 && a.cd > 0)
-            .map(|a| a.cd)
-            .min()
-            .unwrap_or(60);
-        for c in &mut turret.deck {
-            if c.spec.id == 69 {
-                let reduction = 60 - c.spec.cd;
-                c.spec.cd = (fastest - reduction).max((fastest * 7 + 9) / 10);
-            }
         }
         turret.arrange(&positions);
         let first = turret.deck.iter().position(|c| c.spec.cd > 0);
@@ -702,15 +684,13 @@ impl Turret {
             .enumerate()
             {
                 if yes {
-                    for k in 0..2 {
-                        let key = format!("O{:02}", j * 2 + k + 1);
-                        turret.buff(
-                            i,
-                            k == 1,
-                            turret.skills.get(&key) * if j < 3 { 10 } else { 5 },
-                            0,
-                        );
-                    }
+                    let key = format!("O{:02}", j * 2 + 1);
+                    turret.buff(
+                        i,
+                        false,
+                        turret.skills.get(&key) * if j < 3 { 10 } else { 5 },
+                        0,
+                    );
                 }
             }
             if turret.first_gun == Some(i) {
@@ -730,7 +710,7 @@ impl Turret {
                         turret.deck[i].last = 0;
                     }
                 }
-                30 | 35 | 55 => turret.deck[i].queue(0, Proc::Fire(None)),
+                35 | 55 => turret.deck[i].queue(0, Proc::Fire(None)),
                 _ => (),
             }
         }

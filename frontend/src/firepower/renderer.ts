@@ -29,7 +29,7 @@ interface Event extends Point {
   value: number; crit: boolean;
 }
 export interface Frame {
-  time: number; wall: number; enemies: Enemy[]; turrets: Turret[]; fx: Event[]; done: boolean;
+  time: number; wall: number; poison_zones?: [number,number,number][]; enemies: Enemy[]; turrets: Turret[]; fx: Event[]; done: boolean;
 }
 interface Actor extends Point {
   current: Enemy; from: Enemy; hit: number;
@@ -48,7 +48,7 @@ const weaponColors: Record<number,string> = {
   10:'#ff69a2',11:'#d5a0ff',12:'#ff9333',13:'#62cdff',14:'#6bf5ff',15:'#b283ff',
   28:'#ff6431',30:'#ffaa41',31:'#ff7053',32:'#90fc65',33:'#b3ec3e',35:'#ffa045',
   36:'#8cf7ff',37:'#86dbff',38:'#6fcaff',39:'#bcabff',40:'#ffd4a6',43:'#ff74c4',52:'#6cffdf',
-  53:'#ff90ff',55:'#ffae38',59:'#afff69',
+  53:'#ff90ff',55:'#ffae38',74:'#afff69',
   69:'#7cf7ff',70:'#66ffb1',71:'#ffae31',72:'#ff5625',
 };
 const glows = new Map<string,HTMLCanvasElement>();
@@ -356,6 +356,20 @@ export class FirepowerCanvasRenderer {
       g.fillRect(Math.floor(x),Math.floor(y),i%4?7:3,2);
     }
     const phase=clamp((now-this.received)/50,0,1);
+    for (const [x,y,radius] of f?.poison_zones ?? []) {
+      const cx=X+x*DX, cy=Y+y*DY;
+      g.beginPath();
+      g.ellipse(cx,cy,radius*DX,radius*DY,0,0,Math.PI*2);
+      g.fillStyle='#75e13c42';
+      g.fill();
+      g.strokeStyle='#b7ff6fa6';
+      g.lineWidth=2;
+      g.stroke();
+      for (let i=0;i<9;i++) {
+        const rise=this.reduced ? 0.5 : (now/1100+i*.3)%1;
+        oval(g,cx+Math.sin(i*7)*radius*DX*.72,cy+(.5-rise)*radius*DY,3,3,'#c2ff7299');
+      }
+    }
     const byDepth=[...this.actors.values()];
     for (const a of byDepth) {
       a.x=Math.round(X+DX*lerp(a.from.x,a.current.x,phase));
@@ -426,9 +440,14 @@ export class FirepowerCanvasRenderer {
     if (flags&1) oval(g,x,foot,r,.32*r,'#1d1039');
     if (flags&2) oval(g,x,foot,r,.28*r,'#46c5ff86');
     if (flags&4) {
-      g.fillStyle='#8adef7';
-      g.fillRect(x-8,foot+3,4,2);
-      g.fillRect(x+2,foot+4,8,2);
+      g.lineWidth=3;
+      g.strokeStyle='#15335a';
+      g.strokeRect(x-r-2,y-r-2,r*2+4,r*2+4);
+      g.lineWidth=2;
+      g.strokeStyle='#76eaff';
+      g.strokeRect(x-r-2,y-r-2,r*2+4,r*2+4);
+      line(g,x-5,foot+3,x,foot+7,'#76eaff',3);
+      line(g,x,foot+7,x+5,foot+3,'#76eaff',3);
     }
     if (fast && !frozen) {
       if ((flags&32) && !(flags&16)) {

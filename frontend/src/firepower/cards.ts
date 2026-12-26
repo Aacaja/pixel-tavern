@@ -13,7 +13,7 @@ export type Item = Rank & {
   burn: number;
   bank: number;
   sale: number;
-  ultimate?: { damage: number; shots: number; fire: number; cooldown: number };
+  ultimate?: { damage: number; shots: number; fire: number; poison?: number; cooldown: number };
 };
 export type Seat = {
   seat_idx: number;
@@ -32,7 +32,7 @@ export type Seat = {
 };
 export type Offer = Rank & { id: number; price: number; targets: number[] };
 export type Personal = {
-  routes: { name: string; preview: Rank[] }[];
+  routes: { name: string; quality?: number; preview: Rank[] }[];
   offers: Offer[];
   bag: Item[];
   tray: Item[];
@@ -49,7 +49,7 @@ export type View = {
   seats: Seat[];
   personal: Personal | null;
   advanced?: boolean;
-  can_set_difficulty?: boolean;
+  ascension?: number;
   wave: number[];
   wave_hp?: number[];
   elite: number | null;
@@ -67,13 +67,9 @@ export const runes: Record<string, [string, string]> = {
   E01: ['fire', '#ff7750'],
   E02: ['poison', '#95ef78'],
   E03: ['shot', '#ffca58'],
-  E04: ['aim', '#ff88ac'],
-  E05: ['snow', '#9bebff'],
   E06: ['drop', '#5fbffa'],
   E07: ['drop', '#dda1ff'],
-  E08: ['repeat', '#ffad90'],
   E09: ['haste', '#7bffd0'],
-  E10: ['bolt', '#8ec5ff'],
   E12: ['repeat', '#e19aff'],
 };
 export const esc = (value: string) =>
@@ -137,17 +133,16 @@ export const info = (r: Rank) =>
   '</small></strong><div>' +
   mark(desc(r)) +
   '</div>';
-const direct = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14, 32, 36, 37, 39, 40, 43, 52, 53, 54, 55, 65, 69, 70, 71, 72];
+const direct = [1, 2, 3, 4, 6, 7, 8, 9, 10, 14, 32, 36, 37, 39, 40, 43, 52, 53, 54, 55, 65, 69, 70, 71, 72];
 const burning = [12, 28, 30, 72];
-const area = [3, 8, 11, 33, 35, 37, 55];
+const area = [3, 4, 8, 11, 33, 35, 37, 55];
 const num = (r?: Rank) => (r?.code.startsWith('B') ? Number(r.code.slice(1)) : NaN);
 const flat = (n: number) => Number(n.toFixed(2));
 export const weapon = (r?: Rank) => direct.includes(num(r));
 // A passive support occupying either side would prevent the hammer from firing.
 const supportedWeapon = (r?: Rank) => weapon(r) && num(r) !== 37;
 export const cd = (r?: Rank) => (r ? Number(desc(r).match(/^([\d.]+)s/)?.[1] ?? 0) : 0);
-// B69 has a timer even when its variable cooldown is not yet known in the shop.
-const hasTimer = (r?: Rank) => r?.code === 'B69' || cd(r) > 0;
+const hasTimer = (r?: Rank) => cd(r) > 0;
 export const gun = (r?: Rank) => weapon(r) && hasTimer(r);
 export const timerTypes = (deck: Item[]) => new Set(deck.filter(hasTimer).map((o) => o.code)).size;
 
@@ -161,21 +156,21 @@ export function suitable(code: string, item: Item): boolean {
     case 'J09':
       return weapon(item);
     case 'J02':
-      return hasTimer(item);
+      return n !== 69 && hasTimer(item);
     case 'J04':
       return burning.includes(n) || ench === 'E01';
     case 'J05':
-      return [32, 33].includes(n) || ench === 'E02';
+      return [32, 33, 74].includes(n) || ench === 'E02';
     case 'J06':
       return [16, 18, 22].includes(n) || ench === 'E09';
     case 'J07':
-      return [17, 19, 68].includes(n) || ench === 'E10';
+      return [17, 19, 68].includes(n);
     case 'J08':
       return area.includes(n);
     case 'J10':
       return gun(item);
     case 'J11':
-      return n === 38 || ench === 'E05';
+      return n === 38;
     case 'J13':
       return n === 6 || n === 52;
     case 'J14':
@@ -203,30 +198,25 @@ export function links(item: Item, deck: Item[]) {
   switch (num(item)) {
     case 16:
       return [gun(a) && gun(b), gun(a) && gun(b)];
-    case 17:
-    case 19: {
-      const fires = supportedWeapon(a) || hasTimer(a) || left === 30 || left === 35;
-      const feeds = num(item) === 19 || ![18, 22, 31, 38, 39, 68].includes(left);
-      const connected = fires && feeds && hasTimer(b);
+    case 17: {
+      const connected = (weapon(a) || [11, 12, 13, 15, 28, 30, 33, 35].includes(left)) && hasTimer(b);
       return [connected, connected];
     }
     case 18:
-      return [hasTimer(a), hasTimer(b)];
+      return [hasTimer(a), false];
     case 20:
     case 46:
       return [false, gun(b)];
     case 24:
+      return [weapon(a), false];
     case 34:
       return [supportedWeapon(a), false];
     case 64:
       return [weapon(a), false];
     case 25:
-      return [false, right === 1 || right === 4];
-    case 26:
-      return [area.includes(left) && left !== 37, false];
-    case 27:
+      return [false, weapon(b)];
     case 42:
-      return [supportedWeapon(a), supportedWeapon(b)];
+      return [weapon(a), weapon(b)];
     case 29:
     case 66:
       return [burning.includes(left) || a?.enchant === 'E01', false];
@@ -237,11 +227,16 @@ export function links(item: Item, deck: Item[]) {
     case 39:
       return [false, gun(b) && timerTypes(deck) >= 3];
     case 73: {
-      const connected = hasTimer(a) && gun(b);
+      const canAct = (r?: Rank) => weapon(r) || hasTimer(r) || [16,17,19,35,46].includes(num(r));
+      const connected = canAct(a) && canAct(b);
       return [connected, connected];
     }
+    case 74:
+      return [!!a, !!b];
+    case 75:
+      return [[32,33,74].includes(left) || a?.enchant==='E02', [32,33,74].includes(right) || b?.enchant==='E02'];
     default:
-      return [item.enchant === 'E10' && hasTimer(a), item.enchant === 'E09' && hasTimer(b)];
+      return [false, false];
   }
 }
 
@@ -258,7 +253,6 @@ const effects: Record<number, [string, string]> = {
   22: ['haste', '#75f2df'],
   24: ['shot', '#ffe3a8'],
   25: ['shot', '#ffe3a8'],
-  26: ['expand', '#8cd5ff'],
   27: ['sword', '#ffba73'],
   28: ['fire', '#ff9950'],
   29: ['fire', '#ff9950'],
@@ -272,14 +266,14 @@ const effects: Record<number, [string, string]> = {
   39: ['bolt', '#74e8ff'],
   42: ['aim', '#ff9baf'],
   46: ['repeat', '#83f4eb'],
-  59: ['wall', '#ffa689'],
-  62: ['wall', '#8de9c9'],
   63: ['bag', '#ffe3a8'],
   64: ['shot', '#ffe3a8'],
   66: ['fire', '#ff9950'],
   67: ['coin', '#ffe3a8'],
   68: ['bolt', '#74e8ff'],
   73: ['repeat', '#83f4eb'],
+  74: ['poison', '#a5e872'],
+  75: ['snow', '#bdeaff'],
 };
 const modifierBadge: Record<string, string> = {
   J01: 'shot',
@@ -308,17 +302,15 @@ export function metric(r: Piece, seat?: Seat) {
     item?.loot.filter((l) => l.code === code).reduce((s, l) => s + fn(l.rank), 0) ?? 0;
   const [a, b] = item && seat ? neighbors(item, seat.deck) : [];
   const ench = item?.enchant;
-  if (n === 69) {
-    // The server has already applied the board's modifiers to this preview.
-    const stats = item?.ultimate;
-    const bottom = stats
-      ? icon('shot') + stats.damage + '×' + stats.shots + icon('fire') + stats.fire
-      : icon('star') + '取各项最优值';
-    return {
-      top: icon('time') + (stats ? flat(stats.cooldown) + 's' : '随动'),
-      bottom: bottom + (ench ? rune(ench) : ''),
-    };
+  const panel = item?.ultimate;
+  if (panel) {
+    const top = panel.cooldown ? icon('time') + flat(panel.cooldown) + 's' : icon('bolt');
+    let bottom = panel.damage ? icon('shot') + panel.damage + (panel.shots > 1 ? '×' + panel.shots : '') : '';
+    if (panel.fire) bottom += icon('fire') + panel.fire;
+    if (panel.poison) bottom += icon('poison') + panel.poison;
+    return { top, bottom: bottom + (ench ? rune(ench) : '') };
   }
+  if (n===69) return {top:icon('time')+'3s', bottom:icon('star')+'取各项最优值'};
   const ticks = Math.round(cd(r) * 20);
   const cooldown = Math.max(Math.ceil(ticks * 0.7), ticks - loot('J02')) / 20;
   const first = rule.split(' · ')[0];
@@ -347,44 +339,38 @@ export function metric(r: Piece, seat?: Seat) {
         {
           1: [4, 6, 8, 12][q],
           4: q + 1,
-          5: [5, 7, 9, 12][q],
           8: q - 1,
           9: q,
           65: 1 + (item?.loot.length ?? 0),
-          71: q === 3 ? 12 : 8,
+          71: 4,
         } as Record<number, number>
       )[n] ?? 1;
-    hit += (item?.damage ?? 0) + (seat?.bonus ?? 0) + loot('J01') + (ench === 'E03' ? 2 : 0);
-    if (a && num(a) === 25 && [1, 4].includes(n)) count += a.rank;
-    if (n !== 37 && b && num(b) === 24) hit = Math.round(hit * (1 + [0.2, 0.3, 0.4, 0.55][b.rank]));
+    hit += (item?.damage ?? 0) + (seat?.bonus ?? 0) + loot('J01');
+    if (a && num(a) === 25) count += a.rank;
+    if (b && num(b) === 24) hit += [20,30,40,55][b.rank];
+    if (ench === 'E03') hit *= 2;
     value = String(hit) + (count > 1 ? '×' + count : '');
     if (n === 72) {
       const bellows = b?.code === 'B29' ? [1, 2, 3, 5][b.rank] : 0;
       const burn = (q === 3 ? 28 : 16) + (item?.burn ?? 0) + loot('J04', (x) => x) + bellows;
-      value += icon('fire') + (burn + (ench === 'E01' ? 2 : 0));
+      value += icon('fire') + (burn * (ench === 'E01' ? 2 : 1));
     }
   } else if ([12, 28, 30].includes(n))
     value = String(
-      (n === 28 ? [2, 3, 10, 18][q] : [4, 6, 9, 14][q]) + (item?.burn ?? 0) + loot('J04', (x) => x),
+      (n === 28 ? [2, 3, 10, 18][q] : n===30 ? [4,6,9,12][q] : [4, 6, 9, 14][q]) + (item?.burn ?? 0) + loot('J04', (x) => x),
     );
   else if (n === 33) value = String([2, 3, 12, 24][q] + loot('J05', (x) => x));
   else if (n === 63) value = grades[q - 1];
   else if (n === 67) value = '+' + (q + 1);
   else if (n === 68) value = '+' + (1 + loot('J07', (x) => x) / 20) + 's';
-  else if (n === 73) value = (q === 3 ? 2 : 3) + '次';
+  else if (n === 73) value = '×2';
+  else if (n === 74) value = '6';
+  else if (n === 75) value = '+' + 2*q;
   else if (n === 17) value = '+1s';
   else if (n === 22) value = '1.25s';
   else if (n === 35) value = String([0, 48, 120, 240][q]);
-  else if (n === 59) value = String([0, 18, 55, 110][q]);
-  else if ([15, 16, 18, 19].includes(n)) value += 's';
-  let extra = '';
-  if (ench === 'E01' && n !== 72)
-    extra =
-      '+' +
-      ((({ 2: 3, 3: 12, 4: 5, 14: 5, 6: 8 } as Record<number, number>)[n] ?? 2) +
-        loot('J04', (x) => x) +
-        (item?.burn ?? 0));
-  else if (ench === 'E02') extra = '+' + (2 + loot('J05', (x) => x));
+  else if (n === 19) value = '+' + (q-1) + 's';
+  else if ([15, 16, 18].includes(n)) value += 's';
   const bottom =
     '<span style="color:' +
     hue +
@@ -392,7 +378,7 @@ export function metric(r: Piece, seat?: Seat) {
     icon(glyph) +
     value +
     '</span>' +
-    (ench ? rune(ench) + (extra ? '<small>' + extra + '</small>' : '') : '');
+    (ench ? rune(ench) : '');
   return { top, bottom };
 }
 

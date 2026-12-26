@@ -8,6 +8,7 @@ use crate::wire::GameAction;
 /// without coupling persistence to any specific mini-game.
 #[derive(Debug, Clone, Default)]
 pub struct StatDelta {
+    pub firepower_clear: Option<u8>,
     pub device_id: String,
     pub games_played: u32,
     pub wins: u32,
@@ -24,6 +25,11 @@ pub struct StatDelta {
 
 impl StatDelta {
     pub fn apply_to(&self, stats: &mut PlayerStats) {
+        if let Some(level) = self.firepower_clear {
+            if level == stats.firepower_unlocked && level < 10 {
+                stats.firepower_unlocked += 1;
+            }
+        }
         stats.score += self.score_delta;
         stats.games_played += self.games_played;
         if self.wins > 0 {

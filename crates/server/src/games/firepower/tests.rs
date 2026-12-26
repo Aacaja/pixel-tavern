@@ -1,8 +1,21 @@
 use super::*;
-use protocol::FP_TICK_DT;
+use protocol::{FpItem, FP_TICK_DT};
 
 fn game(n: u8) -> FirepowerEngine {
-    seeded_game(n, 17)
+    let mut g = seeded_game(n, 17);
+    for p in &mut g.players {
+        p.add(
+            FpItem {
+                id: 900,
+                code: "B01".into(),
+                ..Default::default()
+            },
+            false,
+            None,
+        )
+        .unwrap();
+    }
+    g
 }
 fn seeded_game(n: u8, seed: u64) -> FirepowerEngine {
     FirepowerEngine::new_with_seed(
@@ -43,6 +56,17 @@ fn night(g: &mut FirepowerEngine) {
         assert_eq!(frame.done, change);
         if frame.done {
             assert_eq!(g.is_finished(), outcome.is_some());
+            if let Some(end) = outcome {
+                if g.wall > 0 {
+                    assert_eq!(end.stat_deltas.len(), g.players.len());
+                    assert!(end
+                        .stat_deltas
+                        .iter()
+                        .all(|d| d.firepower_clear == Some(g.ascension)));
+                } else {
+                    assert!(end.stat_deltas.is_empty());
+                }
+            }
             return;
         }
     }
@@ -60,7 +84,7 @@ fn independent_prep_spectator_and_targeted_practice() {
     assert_eq!(view(&g, 0).stage, FpStage::Practice);
     assert_eq!(view(&g, 1).stage, FpStage::Prep);
     assert!(act(&mut g, 0, FpAction::Next).is_err());
-    act(&mut g, 1, FpAction::Visit { index: 1 }).unwrap();
+    act(&mut g, 1, FpAction::Next).unwrap();
     let mut shots = 0;
     for _ in 0..=600 {
         let (_, global, _) = g.tick_realtime(FP_TICK_DT);
@@ -80,40 +104,36 @@ fn independent_prep_spectator_and_targeted_practice() {
 }
 
 #[test]
-fn purchases_are_atomic_and_upgrades_are_gated() {
-    let mut g = game(2);
-    let p = &mut g.players[0];
-    p.personal.routes = vec![protocol::FpRoute {
-        name: "军火".into(),
-        ..Default::default()
-    }];
-    act(&mut g, 0, FpAction::Visit { index: 0 }).unwrap();
+fn opening_and_auto_upgrade_are_atomic_even_for_stored_items() {
+    let mut g = seeded_game(2, 2);
+    assert!(act(&mut g, 0, FpAction::Next).is_err());
+    for p in &g.players {
+        assert!(p.seat.deck.is_empty());
+        assert_eq!(p.personal.location, "武器");
+        assert_eq!(p.personal.offers.len(), 4);
+        assert!(p.personal.offers.iter().all(|o| data::gun(&o.code)));
+    }
     let offer = g.players[0].personal.offers[0].clone();
-    let buy = |slot| FpAction::Buy {
-        id: offer.id,
+    let buy = |id, slot| FpAction::Buy {
+        id,
         bag: true,
         slot: Some(slot),
         target: None,
     };
-    assert!(act(&mut g, 0, buy(u8::MAX)).is_err());
+    assert!(act(&mut g, 0, buy(offer.id, u8::MAX)).is_err());
     assert_eq!(g.players[0].seat.gold, 10);
-    act(&mut g, 0, buy(0)).unwrap();
-    assert!(act(&mut g, 0, buy(0)).is_err());
-    assert!(act(&mut g, 1, FpAction::Sell { id: offer.id }).is_err());
-    assert!(act(&mut g, 0, FpAction::Sell { id: 1 }).is_err());
-    assert_eq!(g.players[0].seat.gold, 10 - offer.price);
-    act(&mut g, 0, FpAction::Sell { id: offer.id }).unwrap();
-    assert_eq!(g.players[0].seat.gold, 10 - offer.price + offer.price / 2);
+    act(&mut g, 0, buy(offer.id, 0)).unwrap();
+    assert!(act(&mut g, 0, buy(offer.id, 0)).is_err());
+    assert!(act(&mut g, 0, FpAction::Sell { id: offer.id }).is_err());
     let p = &mut g.players[0];
-    assert!(p.targets("B01", 0, 1).is_empty());
-    assert_eq!(p.targets("B01", 0, 2), [1]);
+    p.seat.gold = 200;
     p.boost(
         FpRank {
             code: "E01".into(),
             rank: 0,
         },
+        offer.id,
         1,
-        2,
     )
     .unwrap();
     for _ in 0..3 {
@@ -122,23 +142,59 @@ fn purchases_are_atomic_and_upgrades_are_gated() {
                 code: "J04".into(),
                 rank: 1,
             },
+            offer.id,
             1,
-            2,
         )
-        .unwrap()
+        .unwrap();
     }
-    assert!(p.targets("J04", 1, 2).is_empty());
-    p.boost(
-        FpRank {
-            code: "B01".into(),
-            rank: 0,
-        },
-        1,
-        2,
-    )
-    .unwrap();
-    assert_eq!(p.seat.deck[0].loot.len(), 3);
-    assert_eq!(p.seat.deck[0].enchant, "E01");
+    assert!(p.targets("J04", 1, 1).is_empty());
+    for rank in 0..3 {
+        for _ in 0..40 {
+            p.personal.reroll = true;
+            p.reroll().unwrap();
+            if let Some(o) = p.personal.offers.iter().find(|o| o.code == offer.code) {
+                assert_eq!(o.rank, rank);
+                p.prep(buy(o.id, 0)).unwrap();
+                break;
+            }
+        }
+        let item = &p.personal.bag[0];
+        assert_eq!(item.rank, rank + 1);
+        assert_eq!(item.loot.len(), 3);
+        assert_eq!(item.enchant, "E01");
+    }
+    for _ in 0..10 {
+        p.personal.reroll = true;
+        p.reroll().unwrap();
+        assert!(p.personal.offers.iter().all(|o| o.code != offer.code));
+    }
+}
+
+#[test]
+fn inserting_last_item_shifts_a_mixed_width_row() {
+    let mut g = game(1);
+    let p = &mut g.players[0];
+    for (id, code) in [(901, "B02"), (902, "B18")] {
+        p.add(
+            FpItem {
+                id,
+                code: code.into(),
+                ..Default::default()
+            },
+            false,
+            None,
+        )
+        .unwrap();
+    }
+    p.move_item(902, false, 0).unwrap();
+    assert_eq!(
+        p.seat
+            .deck
+            .iter()
+            .map(|b| (b.id, b.slot))
+            .collect::<Vec<_>>(),
+        [(902, 0), (900, 1), (901, 3)]
+    );
 }
 
 #[test]
@@ -221,12 +277,7 @@ fn late_building_shops_and_rerolls_offer_affordable_pivots() {
         p.begin_day(day);
         let floor = if day >= 10 { 3 } else { 2 };
         for _ in 0..5 {
-            let Some(index) = p
-                .personal
-                .routes
-                .iter()
-                .position(|r| shop::STORES.contains(&r.name.as_str()))
-            else {
+            let Some(index) = p.personal.routes.iter().position(|r| r.name == "物品") else {
                 p.prep(FpAction::Next).unwrap();
                 continue;
             };
@@ -248,29 +299,14 @@ fn late_building_shops_and_rerolls_offer_affordable_pivots() {
 }
 
 #[test]
-fn coin_refunds_each_loot_purchase_whether_applied_or_stored() {
+fn coin_rewards_each_free_loot_item() {
     for (rank, refund) in [(2, 1), (3, 2)] {
         let mut g = game(1);
         let p = &mut g.players[0];
-        p.begin_day(10);
         p.learn("X13", rank, 10).unwrap();
-        p.personal.routes = vec![protocol::FpRoute {
-            name: "战利品".into(),
-            preview: vec![],
-        }];
-        p.prep(FpAction::Visit { index: 0 }).unwrap();
-        for target in [Some(1), None] {
-            let gold = p.seat.gold;
-            let offer = p.personal.offers[0].clone();
-            p.prep(FpAction::Buy {
-                id: offer.id,
-                bag: target.is_none(),
-                slot: None,
-                target,
-            })
-            .unwrap();
-            assert_eq!(p.seat.gold, gold - offer.price + refund);
-        }
+        let gold = p.seat.gold;
+        p.gift(1, 0);
+        assert_eq!(p.seat.gold, gold + refund);
     }
 }
 
@@ -280,7 +316,7 @@ fn free_events_pay_once_and_full_storage_uses_the_tray() {
         ("搬运", 3, false),
         ("押运", 4, false),
         ("拆箱", 1, true),
-        ("搜寻", 0, true),
+        ("战利品", 0, true),
     ] {
         let mut g = game(1);
         let p = &mut g.players[0];
@@ -314,8 +350,18 @@ fn rare_buildings_are_regular_random_offers_after_unlock() {
             let mut g = seeded_game(1, seed);
             let p = &mut g.players[0];
             p.begin_day(day);
+            p.add(
+                FpItem {
+                    id: 900,
+                    code: "B01".into(),
+                    ..Default::default()
+                },
+                false,
+                None,
+            )
+            .unwrap();
             p.personal.routes = vec![protocol::FpRoute {
-                name: data::pool()[code].shop.clone(),
+                name: "物品".into(),
                 ..Default::default()
             }];
             p.prep(FpAction::Visit { index: 0 }).unwrap();
@@ -340,90 +386,57 @@ fn rare_buildings_are_regular_random_offers_after_unlock() {
 
 #[test]
 fn routes_and_merchants_obey_the_twelve_day_schedule() {
-    assert_eq!(data::pool().len(), 203);
     let mut g = game(4);
     for p in &mut g.players {
-        let mut altars = 0;
         for day in 1..=12 {
             if day > 1 {
-                p.begin_day(day)
+                p.begin_day(day);
             }
-            let mut encounters = vec![];
-            let mut doubles = 0;
+            let mut skills = 0;
             for stop in 1..=5 {
                 assert_eq!(p.seat.stop, stop);
-                let routes = &p.personal.routes;
-                assert_eq!(routes.len(), 3);
-                let shops = routes
-                    .iter()
-                    .filter(|r| {
-                        shop::STORES.contains(&r.name.as_str())
-                            || matches!(r.name.as_str(), "战利品" | "技能" | "附魔")
-                    })
-                    .count();
-                assert!((1..=2).contains(&shops));
-                doubles += usize::from(shops == 2);
-                assert!(routes
-                    .iter()
-                    .any(|r| matches!(r.name.as_str(), "搬运" | "押运")));
-                assert!(routes
-                    .iter()
-                    .all(|r| r.preview.is_empty() || r.name == "附魔"));
-                let i = routes
-                    .iter()
-                    .position(|r| matches!(r.name.as_str(), "战利品" | "技能" | "附魔" | "祭坛"))
-                    .unwrap_or_else(|| {
+                if (day, stop) != (1, 1) {
+                    let routes = &p.personal.routes;
+                    assert_eq!(routes.len(), 3);
+                    assert_eq!(
                         routes
                             .iter()
-                            .position(|r| shop::STORES.contains(&r.name.as_str()))
-                            .unwrap()
-                    });
-                p.prep(FpAction::Visit { index: i as u8 }).unwrap();
-                let name = p.personal.location.clone();
-                encounters.push(name.clone());
-                if name == "祭坛" {
-                    altars += 1
+                            .filter(|r| matches!(r.name.as_str(), "技能" | "物品"))
+                            .count(),
+                        1
+                    );
+                    assert!(routes
+                        .iter()
+                        .any(|r| matches!(r.name.as_str(), "搬运" | "押运")));
+                    assert!(routes
+                        .iter()
+                        .all(|r| r.preview.len() == usize::from(r.name == "附魔")));
+                    let index = routes
+                        .iter()
+                        .position(|r| matches!(r.name.as_str(), "技能" | "物品"))
+                        .unwrap();
+                    p.prep(FpAction::Visit { index: index as u8 }).unwrap();
                 }
-                for o in &p.personal.offers {
-                    let card = &data::pool()[&o.code];
-                    if name != "祭坛" {
+                let skills_only = p.personal.location == "技能";
+                skills += usize::from(skills_only);
+                let before = p.seat.gold;
+                for rerolled in [false, true] {
+                    if rerolled {
+                        p.prep(FpAction::Reroll).unwrap();
+                    }
+                    assert_eq!(p.personal.offers.len(), if skills_only { 3 } else { 4 });
+                    for o in &p.personal.offers {
+                        let card = &data::pool()[&o.code];
+                        assert_eq!(card.source, if skills_only { "商人" } else { "建筑" });
+                        assert!((card.min..=card.max).contains(&o.rank));
                         assert!(o.rank <= data::ceiling(day));
                     }
-                    assert!(o.rank >= card.min && o.rank <= card.max)
                 }
-                if p.personal.reroll {
-                    let previous = p.personal.offers.clone();
-                    p.prep(FpAction::Reroll).unwrap();
-                    if name == "技能" {
-                        for offers in [&previous, &p.personal.offers] {
-                            assert_eq!(offers.len(), 3);
-                            let mut seen = std::collections::HashSet::new();
-                            for o in offers {
-                                assert!(seen.insert(&o.code));
-                                assert_eq!(data::pool()[&o.code].source, "商人");
-                                assert!(p.clone().learn(&o.code, o.rank, day).is_ok());
-                            }
-                        }
-                        assert!(p
-                            .personal
-                            .offers
-                            .iter()
-                            .all(|o| previous.iter().all(|old| old.code != o.code)));
-                    }
-                    assert!(p.prep(FpAction::Reroll).is_err());
-                }
+                assert_eq!(p.seat.gold, before - 2);
                 p.prep(FpAction::Next).unwrap();
             }
-            assert_eq!(doubles, 1);
-            for store in ["技能", "战利品"] {
-                assert_eq!(encounters.iter().filter(|&s| s == store).count(), 1)
-            }
-            assert_eq!(
-                encounters.iter().any(|s| s == "附魔"),
-                matches!(day, 2 | 5 | 8 | 11)
-            )
+            assert_eq!(skills, 1);
         }
-        assert_eq!(altars, 2);
     }
 }
 
@@ -450,12 +463,6 @@ fn offline_seat_does_not_block_and_rejoins_the_same_cannon() {
 fn death_is_final_and_repair_cannot_revive() {
     let mut g = game(1);
     g.wall = 1;
-    g.players[0].seat.deck.push(FpItem {
-        code: "B62".into(),
-        slot: 2,
-        rank: 3,
-        ..Default::default()
-    });
     ready(&mut g, 0);
     g.handle_aim("0", true, 0.2, 0.);
     night(&mut g);
@@ -470,7 +477,20 @@ fn full_campaign_has_twelve_shared_nights_and_one_final_result() {
         let mut g = game(n);
         // Deterministic high-output fixture keeps the test independent of future balance tuning.
         for p in &mut g.players {
-            p.seat.deck[0].damage = 4000;
+            p.seat.deck[0].damage = 40000;
+            p.seat.bonus = 1000;
+            p.seat.deck[0].code = "B04".into();
+            p.add(
+                FpItem {
+                    code: "B53".into(),
+                    id: 999,
+                    rank: 3,
+                    ..Default::default()
+                },
+                false,
+                Some(2),
+            )
+            .unwrap();
             p.seat.deck[0].rank = 3;
             p.seat.skills = vec![
                 FpRank {
@@ -492,6 +512,7 @@ fn full_campaign_has_twelve_shared_nights_and_one_final_result() {
             let v = view(&g, 0);
             assert_eq!(v.report.as_ref().unwrap().turrets.len(), n as usize);
             assert_eq!(v.won, day == 12);
+            assert!(v.wall > 0, "{n} seats, night {day}");
             if day < 12 {
                 for i in 0..n {
                     act(&mut g, i, FpAction::Continue).unwrap()
@@ -506,41 +527,28 @@ fn full_campaign_has_twelve_shared_nights_and_one_final_result() {
 mod balance;
 
 #[test]
-fn difficulty_is_authoritative_and_locks_on_the_first_night() {
+fn difficulty_is_locked_at_start_and_unlocks_only_in_order() {
     let mut g = game(3);
-    g.starter = 1;
-    let set = |advanced| FpAction::Difficulty { advanced };
-    assert!(view(&g, 1).can_set_difficulty);
-    assert!(!view(&g, 0).advanced);
-    for i in [0, 2, 3] {
-        assert!(!view(&g, i).can_set_difficulty);
-        assert!(act(&mut g, i, set(true)).is_err());
-    }
-    act(&mut g, 1, set(true)).unwrap();
-    assert!((0..=3).all(|i| view(&g, i).advanced));
-    g.set_player_online("1", false);
-    assert!(view(&g, 0).can_set_difficulty);
-    act(&mut g, 0, set(false)).unwrap();
-    g.set_player_online("1", true);
-    assert!(!view(&g, 0).can_set_difficulty);
-    act(&mut g, 1, set(true)).unwrap();
-    ready(&mut g, 0);
-    assert!(!view(&g, 1).can_set_difficulty);
-    assert!(act(&mut g, 1, set(false)).is_err());
-    act(&mut g, 0, FpAction::Ready { ready: false }).unwrap();
-    assert!(view(&g, 1).can_set_difficulty);
-    act(&mut g, 0, FpAction::Ready { ready: true }).unwrap();
-    ready(&mut g, 1);
-    ready(&mut g, 2);
-    assert!(act(&mut g, 1, set(false)).is_err());
-    night(&mut g);
+    g.ascension = 7;
     for i in 0..3 {
-        act(&mut g, i, FpAction::Continue).unwrap();
+        assert!(act(&mut g, i, FpAction::Difficulty { advanced: false }).is_err());
+        assert_eq!(view(&g, i).ascension, 7);
+        assert!(!view(&g, i).can_set_difficulty);
     }
-    assert!(act(&mut g, 1, set(false)).is_err());
-    let v = view(&g, 1);
-    assert!(v.advanced && !v.can_set_difficulty && v.day == 2);
-    assert_eq!(v.wave_hp, data::wave_hp(2, 3, true));
+    let mut stats = protocol::PlayerStats::default();
+    for level in [7, 0, 0, 2, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] {
+        let before = stats.firepower_unlocked;
+        protocol::StatDelta {
+            firepower_clear: Some(level),
+            ..Default::default()
+        }
+        .apply_to(&mut stats);
+        assert_eq!(
+            stats.firepower_unlocked,
+            before + u8::from(level == before && before < 10)
+        );
+    }
+    assert_eq!(stats.firepower_unlocked, 10);
 }
 
 #[test]

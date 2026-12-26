@@ -24,8 +24,68 @@ impl BattleSim {
         }
         m.freeze = end;
         m.frozen_at = self.tick;
+        self.ice_worm(u);
         self.players[u].event(Event::Freeze, self.tick);
         self.fx_at(u, 38, 1, i, 0, false);
+    }
+
+    fn ice_worm(&mut self, u: usize) {
+        let deck = &mut self.players[u].deck;
+        for i in 0..deck.len() {
+            let a = deck[i].spec;
+            if a.id != 75 {
+                continue;
+            }
+            deck[i].last = self.tick;
+            for j in [a.left, a.right].into_iter().flatten() {
+                let b = &mut deck[j].spec;
+                if b.poison > 0 || b.enchant == 2 {
+                    b.extra_poison += 2 * a.q;
+                }
+            }
+        }
+    }
+
+    fn wet(&mut self, u: usize, i: usize, duration: i32) {
+        self.mobs[i].wet = self.mobs[i].wet.max(self.tick + duration);
+        self.ice_worm(u);
+    }
+
+    pub(super) fn apply_elements(&mut self, u: usize, i: usize, a: Stats) {
+        if a.poison > 0 {
+            self.mobs[i].poison[u] += a.poison + self.players[u].poison;
+        }
+        if a.fire > 0 {
+            self.ignite(u, i, a);
+        }
+        if a.effect_damage > 0 && self.mobs[i].live() {
+            self.hurt(u, a.id, i, a.effect_damage, 1, false);
+        }
+    }
+
+    pub(super) fn tick_zones(&mut self) {
+        for index in 0..self.zones.len() {
+            let zone = &self.zones[index];
+            let age = self.tick - zone.created;
+            if age == 0 || age % 10 != 0 {
+                continue;
+            }
+            let u = zone.owner;
+            let a = self.players[u].firing_stats(zone.card);
+            let targets: Vec<_> = self
+                .alive
+                .iter()
+                .copied()
+                .filter(|&j| {
+                    let m = &self.mobs[j];
+                    m.live() && (m.x - zone.x).hypot(m.y - zone.y) <= zone.radius
+                })
+                .collect();
+            for j in targets {
+                self.apply_elements(u, j, a);
+            }
+        }
+        self.zones.retain(|z| self.tick - z.created < 60);
     }
 
     fn oil(&mut self, u: usize, i: usize, duration: i32) {
@@ -36,11 +96,11 @@ impl BattleSim {
         } else {
             n
         };
-        m.oil = self.tick + duration;
+        m.oil = m.oil.max(self.tick + duration);
     }
 
-    fn ignite(&mut self, u: usize, i: usize, a: Stats, with_skills: bool) {
-        let amount = a.fire + if with_skills { self.players[u].fire } else { 0 };
+    fn ignite(&mut self, u: usize, i: usize, a: Stats) {
+        let amount = a.fire + self.players[u].fire;
         self.mobs[i].ignite(u, amount);
         let p = &mut self.players[u];
         p.event(Event::Ignite, self.tick);
@@ -48,7 +108,14 @@ impl BattleSim {
             return;
         }
         self.mobs[i].oil = 0;
+        let explosion = 12 + p.explosion_damage;
         p.event(Event::Explosion, self.tick);
+        for j in 0..p.deck.len() {
+            if p.deck[j].spec.id == 30 {
+                p.deck[j].spec.fire += p.deck[j].spec.q + 1;
+                p.buff(j, false, 20, self.tick);
+            }
+        }
         p.reactions += 1;
         for c in &mut p.deck {
             if c.spec.id == 35 {
@@ -60,7 +127,7 @@ impl BattleSim {
         let wildfire = if p.skills.has("X20") { 10 } else { 0 };
         self.fx_at(u, a.id, 2, i, 0, false);
         for j in self.near(i, radius) {
-            self.hurt(u, a.id, j, 12, 1, false);
+            self.hurt(u, a.id, j, explosion, 1, false);
             if self.mobs[i].dist2(&self.mobs[j]) <= 1. {
                 self.mobs[j].ignite(u, wildfire + if j != i { bonus } else { 0 });
             }
@@ -119,20 +186,7 @@ impl BattleSim {
             .guard
             .is_some_and(|j| self.mobs[j].live() && self.mobs[j].freeze <= self.tick);
         let wet = m.wet > self.tick;
-        let already_slowed = m.slowness(self.tick) > 0;
-        if a.id == 40 && primary && a.q >= 2 {
-            let gain = if a.q == 2 { 30 } else { 60 };
-            source.bonus = if source.last_target == Some(i) {
-                (source.bonus + gain).min(10 * gain)
-            } else {
-                0
-            };
-            source.last_target = Some(i);
-        }
-        let mut base = a.damage + p.bonus + source.bonus;
-        if a.id == 14 {
-            base += p.electric
-        }
+        let base = a.damage + p.bonus;
         let mut damage = base;
         if first {
             damage += a.opening
@@ -141,7 +195,7 @@ impl BattleSim {
         if a.poisoned > 0 && poison > 0 {
             damage += a.poisoned + poison.min(a.poisoned * 2);
         }
-        let mut multiplier = a.multiplier as f32 / 100.;
+        let mut multiplier = if a.id == 40 { (a.q * 5) as f32 } else { 1. };
         if round == 1 {
             multiplier *= 1. + 0.25 * p.skills.get("X09") as f32
         }
@@ -149,7 +203,7 @@ impl BattleSim {
             multiplier *= 0.7
         }
         if crit {
-            multiplier *= p.crit_mult as f32
+            multiplier *= p.crit_mult as f32 + p.crit_growth as f32 / 100.
         }
         if a.id == 54 && m.x <= 3. {
             multiplier *= 2.
@@ -204,45 +258,34 @@ impl BattleSim {
             }
         }
 
-        if primary && a.fire > 0 {
-            self.ignite(u, i, a, first)
-        }
-        if primary && a.enchant == 8 {
-            self.bounce(s, i, (damage as f32 * 0.6).round() as i32, false)
-        }
-        if self.mobs[i].live() && primary {
-            if a.poison > 0 {
-                let n = a.poison - if a.enchant == 2 && !first { 2 } else { 0 };
-                if n > 0 && (a.id == 32 || first) {
-                    self.mobs[i].poison[u] += n + self.players[u].poison
-                }
+        match a.enchant {
+            6 => {
+                self.wet(u, i, a.wet);
+                self.mobs[i].slow_by(20, self.tick + 20);
             }
-            if first {
-                match a.enchant {
-                    5 if already_slowed => self.freeze(u, i, a.freeze),
-                    5 => self.mobs[i].slow_by(30, self.tick + 40),
-                    6 => {
-                        for j in self.near(i, 3.).into_iter().take(3) {
-                            self.mobs[j].wet = self.tick + a.wet
-                        }
-                    }
-                    7 => self.oil(u, i, a.oil),
-
-                    _ => (),
-                }
+            7 => {
+                self.oil(u, i, a.oil);
+                self.mobs[i].slow_by(20, self.tick + 20);
             }
+            _ => (),
+        }
+        if (primary || a.enchant == 1) && a.fire > 0 {
+            self.ignite(u, i, a);
+        }
+        if self.mobs[i].live() && a.poison > 0 && (primary || a.enchant == 2) {
+            self.mobs[i].poison[u] += a.poison + self.players[u].poison;
         }
         if extra {
-            self.bounce(s, i, 15, true)
+            self.bounce(s, i, 15)
         }
         base
     }
 
-    fn bounce(&mut self, s: Shot, i: usize, damage: i32, skill: bool) {
+    fn bounce(&mut self, s: Shot, i: usize, damage: i32) {
         let Some(j) = self.near(i, 30.).into_iter().find(|&j| j != i) else {
             return;
         };
-        let id = if skill { 0 } else { s.spec.id };
+        let id = 0;
         self.fx_at(s.u, id, 3, j, 0, false);
         self.players[s.u].shots += 1;
         self.shots.push(Shot {
@@ -309,14 +352,15 @@ impl BattleSim {
                         self.oil(u, j, a.oil)
                     }
                 }
-                12 => self.ignite(u, i, a, true),
+                12 | 30 => self.apply_elements(u, i, a),
                 13 => {
                     let y = self.mobs[i].y;
                     let width = if a.q >= 2 { 2.5 } else { 1. };
                     let mut remaining = rank([4, 6, 9, 12]);
-                    for &j in &self.alive {
+                    for index in 0..self.alive.len() {
+                        let j = self.alive[index];
                         if (self.mobs[j].y - y).abs() < width && self.mobs[j].live() {
-                            self.mobs[j].wet = self.tick + a.wet;
+                            self.wet(u, j, a.wet);
                             remaining -= 1;
                             if remaining == 0 {
                                 break;
@@ -325,8 +369,8 @@ impl BattleSim {
                     }
                 }
                 15 => self.oil(u, i, a.oil),
-                28 | 30 => {
-                    let cap = if a.id == 30 { 6 } else { 5 };
+                28 => {
+                    let cap = 5;
                     let targets: Vec<_> = if s.ray.is_some() {
                         self.near(i, 3.).into_iter().take(cap).collect()
                     } else {
@@ -338,13 +382,19 @@ impl BattleSim {
                             .collect()
                     };
                     for j in targets {
-                        self.ignite(u, j, a, true)
+                        self.apply_elements(u, j, a)
                     }
                 }
                 33 => {
-                    for j in self.near(i, a.radius) {
-                        self.mobs[j].poison[u] += a.poison + self.players[u].poison
-                    }
+                    let m = &self.mobs[i];
+                    self.zones.push(PoisonZone {
+                        x: m.x,
+                        y: m.y,
+                        radius: a.radius,
+                        owner: u,
+                        card,
+                        created: self.tick,
+                    });
                 }
                 35 => {
                     for j in self.near(i, a.radius) {
@@ -372,7 +422,11 @@ impl BattleSim {
                         u,
                         a.id,
                         j,
-                        if a.id == 3 { (base + 1) / 2 } else { base },
+                        if matches!(a.id, 3 | 4) {
+                            (base + 1) / 2
+                        } else {
+                            base
+                        },
                         1,
                         false,
                     );
