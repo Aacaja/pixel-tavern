@@ -27,7 +27,6 @@ struct Player {
     contracts: Vec<&'static str>,
     stops: [u8; 5],
     recent: Vec<String>,
-    stock_shop: String,
     forged: bool,
     scrap: u8,
 }
@@ -59,7 +58,6 @@ impl Player {
             stops: [1, 2, 3, 4, 5],
             rng,
             recent: vec![],
-            stock_shop: String::new(),
             forged: false,
             scrap: 0,
         };

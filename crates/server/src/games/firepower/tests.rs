@@ -83,13 +83,11 @@ fn independent_prep_spectator_and_targeted_practice() {
 fn purchases_are_atomic_and_upgrades_are_gated() {
     let mut g = game(2);
     let p = &mut g.players[0];
-    let route = p
-        .personal
-        .routes
-        .iter()
-        .position(|r| r.preview.is_empty() && r.name != "战利品")
-        .unwrap() as u8;
-    act(&mut g, 0, FpAction::Visit { index: route }).unwrap();
+    p.personal.routes = vec![protocol::FpRoute {
+        name: "军火".into(),
+        ..Default::default()
+    }];
+    act(&mut g, 0, FpAction::Visit { index: 0 }).unwrap();
     let offer = g.players[0].personal.offers[0].clone();
     let buy = |slot| FpAction::Buy {
         id: offer.id,
@@ -223,13 +221,16 @@ fn late_building_shops_and_rerolls_offer_affordable_pivots() {
         p.begin_day(day);
         let floor = if day >= 10 { 3 } else { 2 };
         for _ in 0..5 {
-            let index = p
+            let Some(index) = p
                 .personal
                 .routes
                 .iter()
-                .position(|r| r.preview.is_empty() && r.name != "战利品")
-                .unwrap() as u8;
-            p.prep(FpAction::Visit { index }).unwrap();
+                .position(|r| shop::STORES.contains(&r.name.as_str()))
+            else {
+                p.prep(FpAction::Next).unwrap();
+                continue;
+            };
+            p.prep(FpAction::Visit { index: index as u8 }).unwrap();
             let check = |p: &Player| {
                 let offers = &p.personal.offers;
                 assert_eq!(offers.len(), 4);
@@ -274,77 +275,65 @@ fn coin_refunds_each_loot_purchase_whether_applied_or_stored() {
 }
 
 #[test]
-fn featured_routes_offer_real_purchases_and_keep_them_on_refresh() {
-    let mut g = game(1);
-    let p = &mut g.players[0];
-    for day in 4..=12 {
-        p.begin_day(day);
-        let mut featured_stops = 0;
-        for _ in 0..5 {
-            let featured: Vec<_> = p
-                .personal
-                .routes
-                .iter()
-                .filter_map(|r| {
-                    r.preview
-                        .first()
-                        .filter(|x| x.code.starts_with('B'))
-                        .cloned()
-                })
-                .collect();
-            if !featured.is_empty() {
-                featured_stops += 1;
-                assert_eq!(featured.len(), 2);
-                assert_ne!(featured[0].code, featured[1].code);
-                for item in &featured {
-                    assert!(data::pool()[&item.code].day <= day);
-                    assert_eq!(item.rank, if day >= 9 { 3 } else { 2 });
-                }
-                p.prep(FpAction::Visit { index: 0 }).unwrap();
-                let offer = p.personal.offers[0].clone();
-                assert_eq!(offer.code, featured[0].code);
-                p.prep(FpAction::Reroll).unwrap();
-                assert_eq!(p.personal.offers.len(), 5);
-                assert_eq!(p.personal.offers[0].id, offer.id);
+fn free_events_pay_once_and_full_storage_uses_the_tray() {
+    for (event, income, loot) in [
+        ("搬运", 3, false),
+        ("押运", 4, false),
+        ("拆箱", 1, true),
+        ("搜寻", 0, true),
+    ] {
+        let mut g = game(1);
+        let p = &mut g.players[0];
+        p.seat.gold = 0;
+        for _ in 0..10 {
+            p.gift(1, 0);
+        }
+        p.personal.reward.clear();
+        p.personal.routes = vec![protocol::FpRoute {
+            name: event.into(),
+            ..Default::default()
+        }];
+        p.prep(FpAction::Visit { index: 0 }).unwrap();
+        assert!(p.prep(FpAction::Visit { index: 0 }).is_err());
+        assert!(p.prep(FpAction::Reroll).is_err());
+        assert_eq!(p.seat.gold, income);
+        assert_eq!(p.personal.reward.len(), usize::from(loot));
+        assert_eq!(p.personal.tray.len(), usize::from(loot));
+        assert!(p.personal.offers.is_empty());
+        p.prep(FpAction::Next).unwrap();
+        assert!(p.personal.reward.is_empty());
+        assert_eq!(p.seat.stop, 2);
+    }
+}
+
+#[test]
+fn rare_buildings_are_regular_random_offers_after_unlock() {
+    for (day, code) in [(6, "B68"), (10, "B69")] {
+        let mut appearances = 0;
+        for seed in 0..256 {
+            let mut g = seeded_game(1, seed);
+            let p = &mut g.players[0];
+            p.begin_day(day);
+            p.personal.routes = vec![protocol::FpRoute {
+                name: data::pool()[code].shop.clone(),
+                ..Default::default()
+            }];
+            p.prep(FpAction::Visit { index: 0 }).unwrap();
+            if let Some(o) = p.personal.offers.iter().find(|o| o.code == code) {
+                appearances += 1;
                 p.prep(FpAction::Buy {
-                    id: offer.id,
+                    id: o.id,
                     bag: true,
                     slot: None,
                     target: None,
                 })
                 .unwrap();
-                assert!(p.personal.bag.iter().any(|item| item.code == offer.code));
-                p.prep(FpAction::Sell { id: offer.id }).unwrap();
-            }
-            p.prep(FpAction::Next).unwrap();
-        }
-        assert_eq!(featured_stops, 1);
-    }
-}
-
-#[test]
-fn featured_buildings_can_appear_or_be_absent_on_their_former_guarantee_days() {
-    for (day, code) in [(6, "B68"), (10, "B69")] {
-        let mut appearances = 0;
-        for seed in 0..32 {
-            let mut g = seeded_game(1, seed);
-            let p = &mut g.players[0];
-            p.begin_day(day);
-            for _ in 0..5 {
-                if p.personal
-                    .routes
-                    .iter()
-                    .flat_map(|r| &r.preview)
-                    .any(|item| item.code == code)
-                {
-                    appearances += 1;
-                }
-                p.prep(FpAction::Next).unwrap();
+                assert_eq!(p.personal.bag[0].code, code);
             }
         }
         assert!(
-            (1..32).contains(&appearances),
-            "{code} appeared {appearances}/32 times"
+            (1..256).contains(&appearances),
+            "{code} appeared {appearances}/256 times"
         );
     }
 }
@@ -360,15 +349,35 @@ fn routes_and_merchants_obey_the_twelve_day_schedule() {
                 p.begin_day(day)
             }
             let mut encounters = vec![];
+            let mut doubles = 0;
             for stop in 1..=5 {
                 assert_eq!(p.seat.stop, stop);
-                assert_eq!(p.personal.routes.len(), 3);
-                let i = p
-                    .personal
-                    .routes
+                let routes = &p.personal.routes;
+                assert_eq!(routes.len(), 3);
+                let shops = routes
                     .iter()
-                    .position(|r| !r.preview.is_empty() || r.name == "战利品")
-                    .unwrap_or(0);
+                    .filter(|r| {
+                        shop::STORES.contains(&r.name.as_str())
+                            || matches!(r.name.as_str(), "战利品" | "技能" | "附魔")
+                    })
+                    .count();
+                assert!((1..=2).contains(&shops));
+                doubles += usize::from(shops == 2);
+                assert!(routes
+                    .iter()
+                    .any(|r| matches!(r.name.as_str(), "搬运" | "押运")));
+                assert!(routes
+                    .iter()
+                    .all(|r| r.preview.is_empty() || r.name == "附魔"));
+                let i = routes
+                    .iter()
+                    .position(|r| matches!(r.name.as_str(), "战利品" | "技能" | "附魔" | "祭坛"))
+                    .unwrap_or_else(|| {
+                        routes
+                            .iter()
+                            .position(|r| shop::STORES.contains(&r.name.as_str()))
+                            .unwrap()
+                    });
                 p.prep(FpAction::Visit { index: i as u8 }).unwrap();
                 let name = p.personal.location.clone();
                 encounters.push(name.clone());
@@ -383,20 +392,29 @@ fn routes_and_merchants_obey_the_twelve_day_schedule() {
                     assert!(o.rank >= card.min && o.rank <= card.max)
                 }
                 if p.personal.reroll {
-                    let skill = p
-                        .personal
-                        .offers
-                        .iter()
-                        .find(|o| data::pool()[&o.code].source == "商人")
-                        .map(|o| o.id);
+                    let previous = p.personal.offers.clone();
                     p.prep(FpAction::Reroll).unwrap();
-                    if let Some(id) = skill {
-                        assert!(p.personal.offers.iter().any(|o| o.id == id))
+                    if name == "技能" {
+                        for offers in [&previous, &p.personal.offers] {
+                            assert_eq!(offers.len(), 3);
+                            let mut seen = std::collections::HashSet::new();
+                            for o in offers {
+                                assert!(seen.insert(&o.code));
+                                assert_eq!(data::pool()[&o.code].source, "商人");
+                                assert!(p.clone().learn(&o.code, o.rank, day).is_ok());
+                            }
+                        }
+                        assert!(p
+                            .personal
+                            .offers
+                            .iter()
+                            .all(|o| previous.iter().all(|old| old.code != o.code)));
                     }
                     assert!(p.prep(FpAction::Reroll).is_err());
                 }
                 p.prep(FpAction::Next).unwrap();
             }
+            assert_eq!(doubles, 1);
             for store in ["技能", "战利品"] {
                 assert_eq!(encounters.iter().filter(|&s| s == store).count(), 1)
             }
@@ -526,29 +544,34 @@ fn difficulty_is_authoritative_and_locks_on_the_first_night() {
 }
 
 #[test]
-fn reroll_keeps_merchant_specialty_after_buying_the_skill() {
+fn skill_shop_stays_skill_only_after_purchase() {
     let mut g = game(1);
     let p = &mut g.players[0];
-    let skill = data::pool()
+    while !p.personal.routes.iter().any(|r| r.name == "技能") {
+        p.prep(FpAction::Next).unwrap();
+    }
+    let index = p
+        .personal
+        .routes
         .iter()
-        .find(|(_, c)| c.source == "商人" && c.shop == "机械师" && c.min == 0)
-        .unwrap()
-        .0;
-    p.personal.routes = vec![protocol::FpRoute {
-        name: "技能".into(),
-        preview: vec![FpRank {
-            code: skill.clone(),
-            rank: 0,
-        }],
-    }];
-    p.prep(FpAction::Visit { index: 0 }).unwrap();
+        .position(|r| r.name == "技能")
+        .unwrap() as u8;
+    p.prep(FpAction::Visit { index }).unwrap();
+    let first = p.personal.offers[0].clone();
     p.prep(FpAction::Buy {
-        id: p.personal.offers[0].id,
+        id: first.id,
         bag: false,
         slot: None,
         target: None,
     })
     .unwrap();
+    assert_eq!(p.skill(&first.code), Some(0));
+    assert_eq!(p.personal.offers.len(), 2);
     p.prep(FpAction::Reroll).unwrap();
-    assert_eq!(data::pool()[&p.personal.offers[0].code].shop, "机械");
+    assert_eq!(p.personal.offers.len(), 3);
+    assert!(p
+        .personal
+        .offers
+        .iter()
+        .all(|o| o.code != first.code && data::pool()[&o.code].source == "商人"));
 }

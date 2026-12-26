@@ -167,32 +167,34 @@ function overview(p: Seat, frame?: Frame) {
   );
 }
 
-function feature(name: string): Rank {
-  const code = /军火|武器/.test(name)
-    ? 'B03'
-    : /化学|化工/.test(name)
-      ? 'B12'
-      : /机械|装置/.test(name)
-        ? 'B18'
-        : /战利/.test(name)
-          ? 'J01'
-          : /工坊|升级/.test(name)
-            ? 'B63'
-            : /附魔/.test(name)
-              ? 'E01'
-              : /祭坛/.test(name)
-                ? 'F02'
-                : /城防/.test(name)
-                  ? 'B62'
-                  : 'B01';
-  return { code, rank: catalog[code].min };
+const events: Record<string, string> = {
+  搬运: '搬运物资 +3 金',
+  押运: '押运车队 +4 金',
+  拆箱: '青铜战利品 +1 金',
+  搜寻: '随机战利品',
+};
+function routeTitle(name: string) {
+  if (events[name]) return events[name];
+  return name === '祭坛' ? '禁忌祭坛' : name + '店';
+}
+function routePoster(name: string, preview: Rank[]) {
+  if (name === '技能' || name === '祭坛') return icon(name === '技能' ? 'star' : 'rune');
+  if (name === '搬运' || name === '押运') return icon('coin');
+  if (events[name]) return img(sprite('chest', name === '拆箱' ? 1 : 0));
+  const signs: Record<string, string> = {
+    军火: 'B03', 化工: 'B12', 机械: 'B18', 战利品: 'J01', 工坊: 'B63', 城防: 'B62',
+  };
+  const code = signs[name] ?? 'B01';
+  const images = preview.length ? preview : [{ code, rank: catalog[code].min }];
+  return images.map((x) => '<span style="--rim:' + colors[x.rank] + '">' + picture(x) + '</span>').join('');
 }
 function featureLabel(name: string) {
-  if (name.includes('战利')) return '消耗品 · 可拖到装备上直接使用';
-  if (name.includes('附魔')) return '赋予装备额外效果，可替换原附魔';
-  if (name.includes('祭坛')) return '获得稀有技能，同时承担代价';
-  if (name.includes('技能')) return '永久生效，不占装备格';
-  return '选择地点后，今天的这一站不能再更换';
+  if (name === '搬运' || name === '押运') return '完成工作，金币立即到账。';
+  if (events[name]) return '免费领取，战利品放入背包，满时进入托盘。';
+  if (name === '战利品') return '消耗品，可拖到装备上直接使用。每店限购两件。';
+  if (name === '祭坛') return '揭示一项禁忌技能。接受契约才会生效。';
+  if (name === '技能') return '进店后随机展示三项技能，永久生效，不占装备格。';
+  return '前两件优先从本店类别抽取，另两件随机。';
 }
 
 export class FirepowerController {
@@ -581,18 +583,17 @@ export class FirepowerController {
     if (!p.location) {
       const routes = p.routes
         .map((route, i) => {
-          const pr = route.preview;
-          const title = pr[0]?.code.startsWith('B') ? route.name + ' · ' + label(pr[0]) : route.name;
-          const poster = pr.length ? pr : [feature(route.name)];
+          const title = routeTitle(route.name);
+          const free = events[route.name] || route.name === '祭坛';
           return (
-            '<button type="button" class="fp-route" data-act="visit" data-index="' +
+            '<button type="button" class="fp-route' +
+            (free ? ' fp-event' : '') +
+            '" data-act="visit" data-index="' +
             i +
             '" ' +
             hint(title) +
             '><div class="fp-poster">' +
-            poster
-              .map((x) => '<span style="--rim:' + colors[x.rank] + '">' + picture(x) + '</span>')
-              .join('') +
+            routePoster(route.name, route.preview) +
             '</div><span>' +
             esc(title) +
             icon('next') +
@@ -610,6 +611,7 @@ export class FirepowerController {
         '</div></div>'
       );
     }
+    const event = events[p.location];
     const offers = p.offers
       .map((o) => {
         const dim = seat.gold < o.price ? ' poor' : '';
@@ -637,13 +639,21 @@ export class FirepowerController {
         );
       })
       .join('');
+    const receipt = event
+      ? '<div class="fp-receipt">' + icon('check') +
+        (p.reward.length
+          ? p.reward.map((r) => picture(r) + '<div>' + info(r) + '</div>').join('') +
+            (p.location === '拆箱' ? '+1 金' : '')
+          : esc(event)) +
+        '</div>'
+      : '';
     return (
       '<div class="fp-counter"><div class="fp-heading">' +
-      icon('shop') +
-      esc(p.location) +
+      icon(event ? 'bag' : 'shop') +
+      (event ? '已领取' : esc(routeTitle(p.location))) +
       (/战利/.test(p.location) ? '<span>' + p.bought + ' / 2</span>' : '') +
       '</div><div class="fp-offers">' +
-      (offers || '<div class="fp-empty">' + icon('check') + ' 已售完</div>') +
+      (receipt || offers || '<div class="fp-empty">' + icon('check') + ' 已售完</div>') +
       '</div><div class="fp-foot">' +
       (p.reroll
         ? btn(
@@ -657,7 +667,7 @@ export class FirepowerController {
       btn(
         'next',
         (seat.stop === 5 ? '迎战' : '下一站') + icon('next'),
-        '离开商店，本次商品不再保留',
+        event ? '结束这一站' : '离开后不再保留本次选择',
         'gold',
       ) +
       '</div></div>'
@@ -894,7 +904,7 @@ export class FirepowerController {
     this.confirm(
       '火力过载',
       [
-        ['shop', '每天任选五站，所有玩家就绪后共同迎战。守住十二夜即获胜。'],
+        ['shop', '每天五站，每站选商店或免费事件。全员就绪后迎战，守住十二夜获胜。'],
         ['gun', '拖入下栏上阵。装置紧挨武器才会联动，亮线表示配合成功。'],
         ['boltUp', '同级同名装备可合并。银、金、钻分别于第 2、4、7 天开放。'],
         ['bag', '按 B 开箱，拖入收纳。拖到上方出售。战利品拖至亮起的装备上使用。'],
@@ -1040,7 +1050,7 @@ export class FirepowerController {
       const route = this.shop.routes[Number(a.index)];
       text = route.preview.length
         ? route.preview.map(info).join('<hr>')
-        : '<strong>' + esc(route.name) + '</strong>' + featureLabel(route.name);
+        : '<strong>' + esc(routeTitle(route.name)) + '</strong>' + featureLabel(route.name);
     } else if (a.hint) text = esc(a.hint);
     if (!text) return;
     this.tip.className = 'fp-tip' + (pin ? ' pinned' : '') + (a.seat ? ' wide' : '');

@@ -425,6 +425,42 @@
   border: 2px solid var(--rim);
   border-radius: 4px;
 }
+.fp-shell .fp-event {
+  border-color: #518e87;
+  background: linear-gradient(145deg, #1c424a, #10182d);
+}
+.fp-event > span {
+  border-color: #518e87;
+  color: #a8f3d2;
+}
+.fp-poster > svg {
+  width: 82px;
+  height: 82px;
+  color: #cab3ff;
+  filter: drop-shadow(0 5px #0d1325);
+}
+.fp-poster > img {
+  border: none;
+  height: 85px;
+}
+.fp-receipt {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 16px 28px;
+  background: #132239;
+  border: 3px solid #518e87;
+  border-radius: 8px;
+  box-shadow: 0 5px #141323;
+  font-size: 22px;
+  color: #a8f3d2;
+}
+.fp-receipt img {
+  height: 86px;
+}
+.fp-receipt small {
+  margin-left: 8px;
+}
 .fp-poster .fp-rune,
 .fp-talent > .fp-rune {
   font-size: 55px;

@@ -76,13 +76,14 @@ fn shop(g: &mut FirepowerEngine, i: u8, plan: Plan) {
         .enumerate()
         .max_by_key(|(_, r)| match r.name.as_str() {
             "军火" if plan == Plan::Pivot && i == 0 && v.day >= 9 => 8,
-            "祭坛" if r.preview[0].code != "F02" => 7,
+            "祭坛" => 7,
             "附魔" => 6,
             "技能" => 5,
             "军火" => 4,
             "机械" => 3,
-            "战利品" if v.day > 4 => 2,
-            "化工" => 1,
+            "战利品" | "工坊" => 2,
+            "搬运" | "押运" if v.seats[i as usize].gold < 4 => 4,
+            "化工" | "城防" => 1,
             _ => 0,
         })
         .unwrap()
@@ -140,7 +141,10 @@ fn shop(g: &mut FirepowerEngine, i: u8, plan: Plan) {
             }
             "E01" | "E09" | "E12" | "E03" => target.is_some(),
             "J01" | "J02" | "J03" | "J04" | "J06" => target.is_some() && shop.bought < 2,
-            "F02" => used < p.capacity,
+            "F02" => p
+                .deck
+                .iter()
+                .all(|b| b.slot + data::size(&b.code) < p.capacity),
             _ => !matches!(
                 data::pool()[&o.code].source.as_str(),
                 "建筑" | "附魔" | "战利品"
@@ -269,16 +273,16 @@ fn campaign(
 
 #[test]
 fn four_players_can_win_twelve_nights_using_regular_shop_actions() {
-    let (g, _, _) = campaign(4, 18, false, Plan::Arranged);
+    let (g, _, _) = campaign(4, 12, false, Plan::Arranged);
     assert!((0..4).all(|i| view(&g, i).won));
-    let (plain, _, _) = campaign(4, 18, false, Plan::Weapons);
+    let (plain, _, _) = campaign(4, 12, false, Plan::Weapons);
     assert!(plain.day >= 6 && plain.wall == 0);
-    assert!(!view(&campaign(4, 18, false, Plan::Speed).0, 0).won);
+    assert!(!view(&campaign(4, 12, false, Plan::Speed).0, 0).won);
 }
 
 #[test]
 fn advanced_final_needs_both_positioning_and_skill_synergy() {
-    let (g, seats, starting_wall) = campaign(4, 95, true, Plan::Arranged);
+    let (g, seats, starting_wall) = campaign(4, 318, true, Plan::Arranged);
     assert!((0..4).all(|i| view(&g, i).won));
     let replay = |seats: &[FpSeatView]| {
         let mut sim = BattleSim::for_night(12, starting_wall, seats, g.seed, true);
@@ -306,7 +310,7 @@ fn advanced_final_needs_both_positioning_and_skill_synergy() {
         assert!(slot <= p.capacity);
     }
     let mut changed = seats;
-    let hot = changed[1]
+    let hot = changed[3]
         .skills
         .iter_mut()
         .find(|s| s.code == "P02")

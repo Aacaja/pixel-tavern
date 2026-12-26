@@ -1,4 +1,4 @@
-const CACHE_NAME = 'queue-pixel-fp12-train';
+const CACHE_NAME = 'queue-pixel-fp12-routes';
 const ASSETS = ['/', '/hd2d-hall.js', '/manifest.webmanifest', '/icon.svg', '/font/unifont16.woff2', '/font/fusion12.woff2'];
 
 self.addEventListener('install', (e) => {

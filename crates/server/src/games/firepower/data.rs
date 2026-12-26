@@ -13,8 +13,6 @@ pub struct Card {
     pub size: u8,
     pub price: u16,
     pub shop: String,
-    #[serde(default)]
-    pub featured: bool,
 }
 
 pub fn pool() -> &'static BTreeMap<String, Card> {
