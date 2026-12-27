@@ -905,7 +905,7 @@ const palettes = [
   ['#182346', '#225586', '#30c9db', '#ccfff5'],
 ];
 function art(cv: HTMLCanvasElement, code: number, q: number, span: number) {
-  const k = [1, 2, 3, 9, 16, 4, 14, 11, 13, 6, 64, 8, 18, 22, 19, 20, 12].indexOf(code);
+  const k = [1, 2, 3, 9, 16, 4, 14, 11, 13, 6, 64, 8, 18, 22, 20, 12].indexOf(code);
   const w = span * 40,
     h = 54,
     { c, box: b, oval: o, poly: p, line: l, grad: g } = painter(cv, w, h);
@@ -1474,6 +1474,64 @@ function art(cv: HTMLCanvasElement, code: number, q: number, span: number) {
           b(-4, -7, 3, 2, lit);
           for (const x of [-6, 0, 6]) b(x - 1, 6, 3, 4, gold);
           break;
+        case 77:
+          block(-22,4,44,8,z,steel);
+          for(const x of [-17,-6,5,16]){
+            block(x-4,-9,9,15,z,steel);
+            o(x,-7,5,5,ink);o(x,-7,3,3,cyan);
+            b(x-1,-9,2,2,lit);
+          }
+          break;
+        case 78:
+          p([[-12,-14],[-4,-8],[4,-8],[12,-14],[10,4],[0,13],[-10,4]],ink);
+          p([[-10,-10],[0,-5],[10,-10],[7,4],[0,10],[-7,4]],'#db4936');
+          for(const d of [-1,1]){l(d*2,0,d*7,-3,gold,3);b(d*4-1,4,2,5,lit);}
+          break;
+        case 79:
+        case 84:
+          l(-9,10,10,-10,ink,8);
+          l(-9,10,10,-10,steel,5);
+          l(-7,6,10,-11,lit,2);
+          l(-10,-1,2,10,gold,3);
+          if(code===84)block(-13,-12,9,20,z,steel);
+          break;
+        case 80:
+        case 85:
+          o(0,0,12,12,ink);o(0,0,10,10,steel);o(0,0,8,8,z);
+          l(0,-12,0,12,gold,2);l(-12,0,12,0,gold,2);
+          spark(0,0,code===80?lit:cyan);
+          if(code===85)l(0,0,7,-5,cyan,3);
+          break;
+        case 81:
+        case 83:
+          o(0,0,15,13,ink);o(0,0,13,11,steel);
+          o(0,0,11,9,code===81?'#ce4323':'#22447b');
+          for(const d of [-1,1])l(-8,d*6,8,-d*6,gold,2);
+          spark(0,0,code===81?gold:cyan);
+          break;
+        case 86:
+          l(-11,-10,8,0,ink,6);l(-11,10,8,0,ink,6);
+          l(-11,-10,8,0,cyan,3);l(-11,10,8,0,cyan,3);
+          l(-10,-10,-10,10,lit,1);l(-13,0,14,0,gold,3);spark(12,0,lit);
+          break;
+        case 87:
+          p([[0,-14],[12,9],[-12,9]],ink);
+          p([[0,-10],[9,7],[-9,7]],cyan);
+          p([[0,-8],[0,6],[-7,6]],lit);
+          break;
+        case 88:
+          block(-4,-12,8,8,z,steel);o(0,2,10,10,ink);o(0,2,8,8,'#429075');
+          b(-6,2,12,5,'#85f667');b(-5,-3,3,3,lit);b(-5,-13,10,3,gold);
+          break;
+        case 89:
+          block(-16,-6,17,12,z,steel);
+          p([[1,-8],[18,0],[1,8]],gold);
+          for(const x of [0,4,8])l(x,5,x+3,-5,ink,2);
+          break;
+        case 90:
+          p([[-12,-5],[-3,-11],[6,-9],[12,0],[3,3],[-6,12]],steel);
+          p([[4,-3],[12,0],[5,5]],gold);b(0,-6,5,4,ink);b(2,-6,2,2,lit);
+          break;
         case 76:
           b(-23, 8, 46, 6, ink);
           b(-20, 8, 40, 3, '#3987bf');
@@ -1628,15 +1686,6 @@ function art(cv: HTMLCanvasElement, code: number, q: number, span: number) {
       l(0, 0, 5, 2, z, 2);
       o(0, 0, 1, 1, rust);
     } else if (k === 14) {
-      for (let j = 0; j < 3; j++) {
-        let X = -9 + 8 * j;
-        l(-8 + j * 2, 10, X, -9, ink, 4);
-        l(-7 + j * 2, 10, X + 1, -9, ['#59dcff', '#4f96ff', '#89ffdc'][j], 2);
-        o(X + 1, -9, 2, 2, '#dcfffa');
-      }
-      block(-12, 4, 15, 7, z, lit);
-      b(-10, 6, 10, 2, '#4de9ee');
-    } else if (k === 15) {
       block(-4, -14, 8, 3, steel, lit);
       block(-8, -10, 16, 22, '#25826b', lit);
       block(-8, -10, 16, 5, rust, gold);
@@ -1652,7 +1701,7 @@ function art(cv: HTMLCanvasElement, code: number, q: number, span: number) {
         ],
         '#ffff9f',
       );
-    } else if (k === 16) {
+    } else if (k === 15) {
       block(-8, -1, 16, 14, '#c64632', gold);
       block(-8, -5, 13, 5, steel, lit);
       hub(5, -4, 3);

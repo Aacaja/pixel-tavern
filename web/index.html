@@ -1654,6 +1654,21 @@ const Sound = (() => {
 
   return {
     isMuted: () => muted,
+    firepower(event) {
+      if (muted || document.hidden) return;
+      switch (event) {
+        case 'shot': noise(.045, 1450, .034); tone(170,.055,'triangle',.035,46); break;
+        case 'burst': noise(.2, 620, .09); tone(105,.22,'sine',.075,35); break;
+        case 'crit': tone(1650,.085,'triangle',.032,670); break;
+        case 'water': noise(.23, 2900, .036); break;
+        case 'poison': tone(240,.085,'sine',.035,530); break;
+        case 'fire': noise(.09, 1100, .05); break;
+        case 'wall': noise(.18, 820, .14); tone(145,.28,'square',.035,45); break;
+        case 'upgrade': tone(550,.13,'triangle',.06,1210); noise(.06,3800,.04); break;
+        case 'shop': this.flipCard(); break;
+        case 'buy': this.hammerCock(); break;
+      }
+    },
     toggleMute() {
       muted = !muted;
       localStorage.setItem('queue_muted', muted ? '1' : '0');
@@ -1691,6 +1706,7 @@ const Sound = (() => {
     bomb() { noise(0.34, 900, 0.3); noise(0.12, 3400, 0.24); tone(140, 0.3, 'sawtooth', 0.2, 30); }
   };
 })();
+window.FirepowerAudio = Sound;
 
 /* ============================================================================
    2. HAND-CRAFTED HI-BIT PIXEL SPRITE ENGINE (Zero emoji, razor-sharp pixels!)

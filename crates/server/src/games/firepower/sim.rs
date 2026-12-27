@@ -14,28 +14,72 @@ use protocol::{
 };
 use rand::{rngs::StdRng, seq::IteratorRandom, Rng, SeedableRng};
 use std::collections::VecDeque;
-use swarm::Enemy;
+use swarm::{Dot, Enemy};
+
+pub(super) fn item_panel(seat: &FpSeatView, i: usize) -> protocol::FpUltimate {
+    Turret::new(seat, 0.).panel(i)
+}
 
 pub(super) fn preview_combat_stats(seat: &mut FpSeatView) {
     let turret = Turret::new(seat, 0.);
     for (i, item) in seat.deck.iter_mut().enumerate() {
-        let a = turret.firing_stats(i);
-        if a.weapon() || a.poison > 0 || a.fire > 0 || a.cd>0 {
-            item.ultimate = Some(protocol::FpUltimate {
-                damage: if a.weapon() {
-                    a.damage + turret.bonus
-                } else {
-                    a.effect_damage
-                },
-                poison: if a.poison > 0 {
-                    a.poison + turret.poison
-                } else {
-                    0
-                },
-                shots: a.shots,
-                fire: if a.fire > 0 { a.fire + turret.fire } else { 0 },
-                cooldown: a.cd as f32 / 20.,
-            });
+        let panel = turret.panel(i);
+        if panel.damage > 0 || panel.poison > 0 || panel.fire > 0 || panel.cooldown > 0. {
+            item.ultimate = Some(panel);
+        }
+        item.links.clear();
+        let a = turret.deck[i].spec;
+        if turret.center == Some(i) {
+            item.links.push("核心".into());
+        }
+        if turret
+            .center
+            .is_some_and(|j| a.left == Some(j) || a.right == Some(j))
+        {
+            item.links.push("枢纽邻位".into());
+        }
+        if turret.skills.has("K04") && (i == 0 || i + 1 == turret.deck.len()) {
+            item.links.push("首尾".into());
+        }
+        if turret.skills.has("K06") {
+            let j = turret.deck.len() - 1 - i;
+            if i != j && turret.deck[j].spec.width == a.width {
+                item.links.push(format!("对称 {}", 1 + i.min(j)));
+            }
+        }
+        if turret.skills.has("K22") {
+            if let Some((l, r)) = turret.ends {
+                if i == l {
+                    item.links.push("调度源".into());
+                }
+                if i == r {
+                    item.links.push("调度端".into());
+                }
+            }
+        }
+        if turret.deck.iter().any(|c| c.spec.id == 69) && a.id != 69 {
+            let others = turret
+                .deck
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.spec.id != 69);
+            if a.cd > 0
+                && others
+                    .clone()
+                    .all(|(_, c)| c.spec.cd == 0 || c.spec.cd >= a.cd)
+            {
+                item.links.push("供速".into());
+            }
+            for (n, label) in [(0, "供伤"), (1, "供弹"), (2, "供火")] {
+                let value = |idx| {
+                    let s = turret.firing_stats(idx);
+                    [s.damage.max(s.effect_damage), s.shots, s.fire][n]
+                };
+                if value(i) > i32::from(n == 1) && others.clone().all(|(j, _)| value(j) <= value(i))
+                {
+                    item.links.push(label.into());
+                }
+            }
         }
     }
 }
@@ -75,7 +119,8 @@ struct Volley {
 }
 
 #[derive(Debug)]
-struct PoisonZone {
+struct ElementZone {
+    oil: bool,
     x: f32,
     y: f32,
     radius: f32,
@@ -86,15 +131,15 @@ struct PoisonZone {
 pub struct BattleSim {
     rng: StdRng,
     wall: i32,
-    shield:i32,
-    hunts:Vec<bool>,
+    shield: i32,
+    hunts: Vec<bool>,
     tick: i32,
     practice: bool,
     elite: Option<u8>,
     players: Vec<Turret>,
     mobs: Vec<Enemy>,
     alive: Vec<usize>,
-    zones: Vec<PoisonZone>,
+    zones: Vec<ElementZone>,
     volleys: Vec<Volley>,
     shots: Vec<Shot>,
     effects: Vec<FpFx>,
@@ -112,9 +157,23 @@ impl BattleSim {
         // by players earlier in the run.
         let mut rng = StdRng::seed_from_u64(seed ^ (u64::from(day) << 48));
         let count = seats.len().clamp(1, 4);
-        let hunters:Vec<_>=seats.iter().enumerate().filter(|(_,s)|s.hunt && day!=0).map(|(i,_)|i).collect();
-        let mut mobs=if hunters.is_empty(){swarm::spawn(day,count,seed,level,&mut rng)}else{swarm::spawn_with_hunts(day,count,seed,level,&mut rng,&hunters)};
-        if seats.iter().any(|s|s.oil_start){for m in &mut mobs{m.oil=40;m.viscosity=20;}}
+        let hunters: Vec<_> = seats
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.hunt && day != 0)
+            .map(|(i, _)| i)
+            .collect();
+        let mut mobs = if hunters.is_empty() {
+            swarm::spawn(day, count, seed, level, &mut rng)
+        } else {
+            swarm::spawn_with_hunts(day, count, seed, level, &mut rng, &hunters)
+        };
+        if seats.iter().any(|s| s.oil_start) {
+            for m in &mut mobs {
+                m.oil = 40;
+                m.viscosity = 20;
+            }
+        }
         let players = seats
             .iter()
             .take(count)
@@ -127,7 +186,9 @@ impl BattleSim {
             .collect();
         Self {
             rng,
-            wall,shield:seats.iter().map(|s|s.shield).sum(),hunts:vec![false;count],
+            wall,
+            shield: seats.iter().map(|s| s.shield).sum(),
+            hunts: vec![false; count],
             tick: 0,
             practice: day == 0,
             elite: None,
@@ -226,7 +287,28 @@ impl BattleSim {
         if !self.mobs[i].live() || damage <= 0 {
             return;
         }
-        let damage=if self.mobs[i].freeze>self.tick && self.players[u].skills.has("K18"){damage.saturating_mul(3)}else{damage};
+        let damage = if self.mobs[i].freeze > self.tick && self.players[u].skills.has("K18") {
+            damage.saturating_mul(3)
+        } else {
+            damage
+        };
+        let p = &self.players[u];
+        let ignore = p
+            .deck
+            .iter()
+            .find(|c| c.spec.id == weapon)
+            .map_or(0, |c| c.spec.ignore);
+        let armor = if p.skills.has("K11") {
+            self.mobs[i].armor / 2
+        } else {
+            self.mobs[i].armor
+        };
+        let reduction = if kind == 9 {
+            0
+        } else {
+            (armor - ignore).clamp(0, 100)
+        };
+        let damage = ((i64::from(damage) * i64::from(100 - reduction) + 50) / 100).max(1) as i32;
         let amount = damage.min(self.mobs[i].hp);
         self.players[u].damage += amount;
         self.mobs[i].hp -= amount;
@@ -236,16 +318,29 @@ impl BattleSim {
         }
         self.fx_at(u, weapon, 6, i, 0, false);
         self.players[u].kills += 1;
-        if let Some(owner)=self.mobs[i].hunter{self.hunts[owner]=true;}
-        else if self.mobs[i].elite {self.elite=Some(self.mobs[i].kind);}
-        for p in &mut self.players{
-            if p.focus==Some(i){p.focus=None;}
-            p.event(Event::Kill,self.tick);
+        if let Some(owner) = self.mobs[i].hunter {
+            self.hunts[owner] = true;
+        } else if self.mobs[i].elite {
+            self.elite = Some(self.mobs[i].kind);
         }
-        if self.players.iter().any(|p|p.skills.has("K14")){
-            let poison=self.mobs[i].poison;
-            for j in self.near(i,3.5).into_iter().take(3){
-                for (value,n) in self.mobs[j].poison.iter_mut().zip(poison){*value=(*value+n).min(10_000_000);}
+        for p in &mut self.players {
+            if p.focus == Some(i) {
+                p.focus = None;
+            }
+            p.event(Event::Kill, self.tick);
+        }
+        if self.players.iter().any(|p| p.skills.has("K14")) {
+            let mut dots = self.mobs[i].dots.clone();
+            let mut carry = 0;
+            for d in dots.iter_mut().filter(|d| d.poison) {
+                let n = d.layers + carry;
+                d.layers = n / 2;
+                carry = n % 2;
+            }
+            for j in self.near(i, 3.5).into_iter().take(3) {
+                for &d in dots.iter().filter(|d| d.poison) {
+                    self.mobs[j].add_dot(d);
+                }
             }
         }
     }
@@ -294,8 +389,25 @@ impl BattleSim {
             .iter()
             .enumerate()
             .map(|(u, p)| FpTurret {
-                seat:u as u8, beam:p.beam,hits:p.hits,hastes:p.weapon_hastes,
-                toxins:(0..p.deck.len()).map(|i|{let n=p.firing_stats(i).poison;if n>0{n+p.poison}else{0}}).collect(),
+                panels: if self.tick % 4 == 0 || done {
+                    (0..p.deck.len()).map(|i| p.panel(i)).collect()
+                } else {
+                    vec![]
+                },
+                seat: u as u8,
+                beam: p.beam,
+                hits: p.hits,
+                hastes: p.weapon_hastes,
+                toxins: (0..p.deck.len())
+                    .map(|i| {
+                        let n = p.firing_stats(i).poison;
+                        if n > 0 {
+                            n + p.poison
+                        } else {
+                            0
+                        }
+                    })
+                    .collect(),
                 x: p.aim.0,
                 y: p.aim.1,
                 manual: p.manual,
@@ -342,8 +454,20 @@ impl BattleSim {
             .collect();
         self.tick += 1;
         FpBattleFrame {
-            shield:self.shield,hunts:self.hunts.clone(),
-            poison_zones: self.zones.iter().map(|z| [z.x, z.y, z.radius]).collect(),
+            shield: self.shield,
+            hunts: self.hunts.clone(),
+            oil_zones: self
+                .zones
+                .iter()
+                .filter(|z| z.oil)
+                .map(|z| [z.x, z.y, z.radius])
+                .collect(),
+            poison_zones: self
+                .zones
+                .iter()
+                .filter(|z| !z.oil)
+                .map(|z| [z.x, z.y, z.radius])
+                .collect(),
             time: t as f32 * FP_TICK_DT,
             wall: self.wall,
             enemies,

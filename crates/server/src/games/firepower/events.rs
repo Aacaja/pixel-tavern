@@ -18,8 +18,8 @@ fn eligible(name:&str,b:&FpItem)->bool{
 }
 fn building(name:&str,k:&str)->bool{
     match name {
-        "极寒仓库"=>matches!(k,"B13"|"B38"|"B75"|"B76"),
-        "燃料仓库"=>matches!(k,"B11"|"B12"|"B15"|"B28"|"B30"|"B31"|"B35"|"B72"),
+        "极寒仓库"=>matches!(k,"B13"|"B36"|"B38"|"B75"|"B76"),
+        "燃料仓库"=>matches!(k,"B11"|"B12"|"B15"|"B28"|"B30"|"B31"|"B35"|"B72"|"B81"),
         "军械仓库"=>weapon(k),
         _=>true
     }
@@ -56,7 +56,8 @@ impl Player {
         self.rewards("",b.rank).into_iter().filter(|k|size(k)==width(b) && (!gun(&b.code)||gun(k))).collect()
     }
     pub fn roll_event(&mut self,day:u8)->FpRoute{
-        let q=quality(day,&mut self.rng);
+        let ceiling=match day{1=>0,2..=5=>1,6..=8=>2,_=>3};
+        let q=quality(day,&mut self.rng).min(ceiling);
         let mut events=vec![("搬运",0),("战争贷款",0),("战地维修",0),("军火订单",1),("临时工事",1),("战利品",q),("军备演习",1)];
         if day<=5 {events.push(("商会投资",1));}
         if day>=5 {events.push(("押运",1));}
@@ -68,8 +69,8 @@ impl Player {
         for (name,grade) in [("废品回收站",0),("熟练铁匠",1),("武器重铸",1),("零件拆解",1),("精密车床",2),("弹道研究所",2),("军工流水线",2)]{
             if (grade<2 || day>=4 && self.rng.gen_bool(0.35)) && !self.service_targets(name).is_empty(){events.push((name,grade));}
         }
-        events.retain(|(n,_)|!self.seen.iter().any(|old|old==n));
-        let (name,quality)=if day>=7 && !self.mini_shown && !self.seen.iter().any(|n|n=="微型化技术") && self.rng.gen_bool(0.002) && !self.service_targets("微型化技术").is_empty(){
+        events.retain(|(n,grade)|*grade<=ceiling && !self.seen.iter().any(|old|old==n));
+        let (name,quality)=if ceiling==3 && !self.mini_shown && !self.seen.iter().any(|n|n=="微型化技术") && self.rng.gen_bool(0.002) && !self.service_targets("微型化技术").is_empty(){
             ("微型化技术",3)
         }else{events.choose(&mut self.rng).copied().unwrap_or(("补给",q))};
         FpRoute{name:name.into(),quality,..Default::default()}

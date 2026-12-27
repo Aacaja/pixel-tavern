@@ -5,8 +5,8 @@ use super::*;
 #[derive(Clone, Copy, Default, Debug)]
 pub(super) struct Stats {
     pub id: u8,
-    pub width:u8,
-    pub base_cd:i32,
+    pub width: u8,
+    pub base_cd: i32,
     pub q: i32,
     pub enchant: u8,
     pub cd: i32,
@@ -15,6 +15,7 @@ pub(super) struct Stats {
     // Flat damage on non-weapon effects (furnace, powder keg and elemental enchantments).
     pub effect_damage: i32,
     pub crit: i32,
+    pub crit_damage: i32,
     pub radius: f32,
     pub fire: i32,
     pub poison: i32,
@@ -37,6 +38,13 @@ pub(super) struct Stats {
 }
 
 impl Stats {
+    // With a two-item loop the left and right slots can point at the same card.
+    pub fn neighbors(self) -> impl Iterator<Item = usize> {
+        self.left
+            .into_iter()
+            .chain(self.right.filter(|&j| Some(j) != self.left))
+    }
+
     pub fn weapon(&self) -> bool {
         self.damage > 0
     }
@@ -57,15 +65,17 @@ impl Stats {
         a.cd = match id {
             1 | 3 | 6 | 40 | 74 => 100,
             13 if q >= 2 => 40,
-            2 | 4 | 13 | 15 | 30 | 31 | 52 | 53 | 54 | 69 => 60,
-            7 | 11 | 18 | 55 | 71 => 80,
+            2 | 4 | 13 | 15 | 30 | 31 | 52 | 53 | 54 | 69 | 36 | 79 | 81 | 88 | 89 | 90 => 60,
+            7 | 11 | 18 | 55 | 71 | 84 => 80,
             68 => rank([0, 0, 120, 100]),
             72 | 75 => 120,
-            76=>160,
+            76 => 160,
+            77 => 240,
+            86 => 80,
             33 | 38 if q >= 2 => 50,
             33 | 38 => 80,
             22 if q == 3 => 30,
-            10 | 12 | 14 | 22 | 28 | 32 | 36 | 65 | 70 => 40,
+            10 | 12 | 14 | 22 | 28 | 32 | 65 | 70 => 40,
             _ => 0,
         };
         a.damage = match id {
@@ -79,7 +89,13 @@ impl Stats {
             9 => rank([0, 16, 16, 18]),
             10 => rank([0, 5, 8, 12]),
             14 => rank([12, 18, 48, 90]),
-            32 => 3,
+            32 => rank([0, 0, 6, 12]),
+            77 => rank([0, 0, 34, 58]),
+            79 => rank([0, 12, 20, 36]),
+            84 => q * 70,
+            86 => q * 6,
+            89 => q * 24,
+            90 => rank([9, 15, 24, 38]),
             36 => rank([7, 11, 16, 24]),
             37 => rank([0, 18, 48, 95]),
             39 => rank([0, 16, 45, 90]),
@@ -94,7 +110,7 @@ impl Stats {
             70 => rank([0, 0, 5, 8]),
             71 => rank([0, 0, 8, 12]),
             72 => rank([0, 0, 145, 235]),
-            76=>rank([0,0,45,85]),
+            76 => rank([0, 0, 45, 85]),
             _ => 0,
         };
         a.effect_damage = match id {
@@ -108,6 +124,9 @@ impl Stats {
             8 => q - 1,
             9 => q,
             71 => 4,
+            77 => 3 * q,
+            84 => 2,
+            86 => q + 2,
             _ => 1,
         };
         a.radius = match id {
@@ -130,10 +149,11 @@ impl Stats {
             28 => rank([2, 3, 10, 18]),
             30 => rank([4, 6, 9, 12]),
             72 => rank([0, 0, 16, 28]),
+            81 => q * 5,
             _ => 0,
         };
         a.poison = match id {
-            32 => q + 1,
+            88 => q * 4,
             74 => 6,
             33 => rank([2, 3, 12, 24]),
             _ => 0,
@@ -143,7 +163,11 @@ impl Stats {
             15 => rank([40, 60, 80, 120]),
             _ => 0,
         };
-        a.wet = match id{13=>100,76=>40,_=>0};
+        a.wet = match id {
+            13 => 100,
+            76 | 36 => 40,
+            _ => 0,
+        };
         a.haste = match id {
             16 => 10 * q,
             18 => 20 * (q + 1),
@@ -155,7 +179,7 @@ impl Stats {
         }
         a.charge = match id {
             17 => 20,
-            19 => 20 * (q - 1),
+            85 => 10 * q,
             _ => 0,
         };
         a.pierce = match id {
@@ -166,8 +190,18 @@ impl Stats {
         if id == 14 {
             a.arcs = 3
         }
-        if matches!(id,38|75) {
+        if matches!(id, 38 | 75) {
             a.freeze = 20
+        }
+        a.crit = match id {
+            81 => q * 15,
+            88 => 25,
+            89 => 20,
+            _ => 0,
+        };
+        if id == 84 {
+            // The base crit multiplier is already 200%.
+            a.crit_damage = 100 * (q - 2);
         }
         match enchant {
             6 => a.wet = a.wet.max(20),
@@ -181,7 +215,14 @@ impl Stats {
     // Resolve conversions on the live panel, without changing the donor or
     // turning pure elemental effects into projectile weapons.
     fn enchanted(mut self, bonus: i32) -> Self {
-        let hit = if self.weapon(){self.damage+bonus}else{self.effect_damage.max(5*(self.q+1))};
+        let hit = if self.weapon() {
+            self.damage + bonus
+        } else {
+            self.effect_damage.max(5 * (self.q + 1))
+        };
+        if self.id == 32 {
+            self.poison += if self.enchant == 3 { hit * 2 } else { hit };
+        }
         if self.fire > 0 {
             self.fire += std::mem::take(&mut self.extra_fire);
         }
@@ -235,7 +276,7 @@ impl Stats {
                 }
             }
             8 => self.radius += 0.1 * (q + 1) as f32,
-            9 => self.ignore += 1 + q,
+            9 => self.ignore += 5 * (1 + q),
             10 => self.opening += [3, 5, 8, 12][q as usize],
             11 if self.freeze > 0 => self.freeze += q,
             13 => self.pierce += q - 1,
@@ -250,13 +291,15 @@ impl Stats {
 #[derive(Default, Debug)]
 pub(super) struct Skills(std::collections::HashSet<String>);
 impl Skills {
-    pub fn has(&self,id:&str)->bool{self.0.contains(id)}
+    pub fn has(&self, id: &str) -> bool {
+        self.0.contains(id)
+    }
 }
 
-#[derive(Default,Debug)]
+#[derive(Default, Debug)]
 pub(super) struct Card {
-    pub channel:Option<i32>,
-    pub growth:i32,
+    pub channel: Option<i32>,
+    pub growth: i32,
     pub spec: Stats,
     pub loaded: i32,
     pub haste: i32,
@@ -310,12 +353,12 @@ pub(super) struct Turret {
     pub y: f32,
     pub deck: Vec<Card>,
     pub skills: Skills,
-    pub center:Option<usize>,
-    pub ends:Option<(usize,usize)>,
-    pub left_count:i32,
-    pub motor:u128,
-    pub wet_count:i32,
-    pub beam:Option<[f32;2]>,
+    pub center: Option<usize>,
+    pub ends: Option<(usize, usize)>,
+    pub left_count: i32,
+    pub motor: u128,
+    pub wet_count: i32,
+    pub beam: Option<[f32; 2]>,
     pub focus: Option<usize>,
     pub manual: bool,
     pub aim: (f32, f32),
@@ -341,8 +384,11 @@ impl Turret {
     pub fn firing_stats(&self, index: usize) -> Stats {
         let mut result = self.deck[index].spec;
         if result.id != 69 {
-            if result.weapon(){result.damage+=self.deck[index].bonus;}
-            else {result.effect_damage+=self.deck[index].bonus;}
+            if result.weapon() {
+                result.damage += self.deck[index].bonus;
+            } else {
+                result.effect_damage += self.deck[index].bonus;
+            }
             return result.enchanted(self.bonus);
         }
         let (mut damage, mut shots, mut fire) = (1, 1, 0);
@@ -360,7 +406,48 @@ impl Turret {
         result.damage += damage - 1 + self.deck[index].bonus;
         result.shots += shots - 1;
         result.fire += fire;
+        if result.q == 3 {
+            result.damage = result.damage * 2 + self.bonus;
+            result.shots *= 2;
+            result.fire = result.fire * 2 + if result.fire > 0 { self.fire } else { 0 };
+        }
         result.enchanted(self.bonus)
+    }
+
+    pub fn crit_factor(&self, a: Stats) -> f32 {
+        let chance = a.crit + self.crit;
+        let overflow = if self.skills.has("K10") {
+            (chance - 100).max(0) * 2
+        } else {
+            0
+        };
+        let prism = a
+            .left
+            .map(|i| self.deck[i].spec)
+            .filter(|b| b.id == 87)
+            .map_or(0, |b| b.q * chance.min(100));
+        2. + (overflow + prism + a.crit_damage) as f32 / 100.
+    }
+
+    pub fn panel(&self, i: usize) -> protocol::FpUltimate {
+        let a = self.firing_stats(i);
+        protocol::FpUltimate {
+            damage: if a.weapon() {
+                a.damage + self.bonus
+            } else {
+                a.effect_damage
+            },
+            fire: if a.fire > 0 { a.fire + self.fire } else { 0 },
+            poison: if a.poison > 0 {
+                a.poison + self.poison
+            } else {
+                0
+            },
+            shots: a.shots,
+            crit: a.crit + self.crit,
+            ignore: a.ignore,
+            cooldown: a.cd as f32 / 20.,
+        }
     }
 
     pub fn feed_trains(&mut self, source: usize, tick: i32) {
@@ -380,50 +467,83 @@ impl Turret {
                 cards[i - 1].right = Some(i);
             }
         }
-        let len=cards.len();
-        let linked=self.skills.has("K04");
-        if linked && len>1 {
-            cards[0].left=Some(len-1);
-            cards[len-1].right=Some(0);
+        let len = cards.len();
+        let linked = self.skills.has("K04");
+        if linked && len > 1 {
+            cards[0].left = Some(len - 1);
+            cards[len - 1].right = Some(0);
         }
-        let lone=self.skills.has("K01") && cards.iter().filter(|a|a.weapon()).count()==1;
-        let small=cards.iter().filter(|a|a.width==1).fold(0u128,|mask,a|mask | (1u128<<a.id)).count_ones() as i32;
-        let first=cards.iter().position(|a|a.cd>0);
-        let last=cards.iter().rposition(|a|a.cd>0);
-        self.ends=first.zip(last).filter(|(a,b)|a!=b);
-        for (i,c) in self.deck.iter_mut().enumerate(){
-            let mut a=cards[i];
-            for (left,side) in [(true,a.left),(false,a.right)]{
-                let Some(j)=side else {continue};
-                let b=cards[j];
-                let factor=if linked{2}else{1};
-                let rank=|v:[i32;4]|v[b.q as usize]*factor;
-                match b.id{
-                    24 if !left && a.weapon()=>a.damage+=rank([20,30,40,55]),
-                    25 if left && a.weapon()=>a.shots+=b.q*factor,
-                    29 if !left && (a.fire>0 || a.enchant==1)=>a.extra_fire+=rank([1,2,3,5]),
-                    34 if !left=>a.poisoned+=rank([4,7,11,16]),
-                    42 if !left || a.left!=a.right=>a.crit+=rank([10,20,30,40]),
-                    _=>()
+        let lone = self.skills.has("K01") && cards.iter().filter(|a| a.weapon()).count() == 1;
+        let small = cards
+            .iter()
+            .filter(|a| a.width == 1)
+            .fold(0u128, |mask, a| mask | (1u128 << a.id))
+            .count_ones() as i32;
+        for a in &cards {
+            if a.id == 80 {
+                self.crit += 5 + 10 * a.q;
+            }
+        }
+        let min_cd = cards
+            .iter()
+            .filter(|a| a.id != 69 && a.cd > 0)
+            .map(|a| a.cd)
+            .min()
+            .unwrap_or(60);
+        let first = cards.iter().position(|a| a.cd > 0);
+        let last = cards.iter().rposition(|a| a.cd > 0);
+        self.ends = first.zip(last).filter(|(a, b)| a != b);
+        for (i, c) in self.deck.iter_mut().enumerate() {
+            let mut a = cards[i];
+            if a.id == 69 {
+                a.cd = min_cd;
+                a.base_cd = min_cd;
+            }
+            if linked && matches!(a.id, 16 | 18) {
+                a.haste *= 2;
+            }
+            for (left, side) in [(true, a.left), (false, a.right)] {
+                let Some(j) = side else { continue };
+                let b = cards[j];
+                let factor = if linked { 2 } else { 1 };
+                let rank = |v: [i32; 4]| v[b.q as usize] * factor;
+                match b.id {
+                    24 if !left && a.weapon() => a.damage += rank([20, 30, 40, 55]),
+                    25 if left && a.weapon() => a.shots += b.q * factor,
+                    29 if !left && (a.fire > 0 || a.enchant == 1) => {
+                        a.extra_fire += rank([1, 2, 3, 5])
+                    }
+                    34 if !left => a.poisoned += rank([4, 7, 11, 16]),
+                    42 if !left || a.left != a.right => a.crit += rank([10, 20, 30, 40]),
+                    _ => (),
                 }
             }
-            if a.weapon(){
-                for hammer in cards.iter().filter(|b|b.id==27){a.ignore+=[1,2,3,5][hammer.q as usize];}
-                if a.width==1 && self.skills.has("K02"){a.damage+=4*small;a.crit+=5*small;}
-                if lone{a.shots*=2;}
+            if a.weapon() {
+                for hammer in cards.iter().filter(|b| b.id == 27) {
+                    a.ignore += 5 * [1, 2, 3, 5][hammer.q as usize];
+                }
+                if a.width == 1 && self.skills.has("K02") {
+                    a.damage += 4 * small;
+                    a.crit += 5 * small;
+                }
+                if lone {
+                    a.shots *= 2;
+                }
             }
-            c.spec=a;
-            c.last=-100;
+            c.spec = a;
+            c.last = -100;
         }
     }
 
     pub fn complete_timer(&mut self, id: u8, tick: i32) {
-        if self.skills.has("K19"){
-            self.motor|=1u128<<id;
-            if self.motor.count_ones()>=4 {
-                self.motor=0;
-                self.bonus+=5;
-                for i in 0..self.deck.len(){self.buff(i,false,20,tick);}
+        if self.skills.has("K19") {
+            self.motor |= 1u128 << id;
+            if self.motor.count_ones() >= 4 {
+                self.motor = 0;
+                self.bonus += 5;
+                for i in 0..self.deck.len() {
+                    self.buff(i, false, 20, tick);
+                }
             }
         }
         self.rod_sources |= 1u128 << id;
@@ -437,30 +557,71 @@ impl Turret {
         }
     }
 
-    pub fn event(&mut self,ev:Event,tick:i32){
-        self.counts[ev as usize]+=1;
-        match ev{
-            Event::Haste=>for c in &mut self.deck{
-                if c.spec.id==9{c.queue(tick+1,Proc::Fire(None));}
-            },
-            Event::Hit if self.skills.has("K10")=>self.crit+=1,
-            Event::Explosion if self.skills.has("K13")=>self.fire+=2,
-            Event::Freeze if self.skills.has("K15")=>self.bonus+=3,
-            _=>()
+    pub fn critical(&mut self, source: Option<usize>, tick: i32) {
+        for i in 0..self.deck.len() {
+            let a = self.deck[i].spec;
+            match a.id {
+                77 => {
+                    self.buff(i, false, 40, tick);
+                }
+                78 => {
+                    for j in a.neighbors() {
+                        let b = &mut self.deck[j].spec;
+                        if b.fire > 0 || b.enchant == 1 || b.id == 69 {
+                            b.extra_fire += a.q;
+                        }
+                    }
+                }
+                79 => self.deck[i].bonus += 2 * a.q,
+                83 => self.deck[i].queue(tick + 1, Proc::Fire(None)),
+                85 if source.is_some() && source == a.left => {
+                    if let Some(j) = a.right {
+                        self.deck[i].queue(tick + 1, Proc::Relay(j));
+                    }
+                }
+                86 if source == Some(i) && self.deck[i].counter == 0 => {
+                    self.deck[i].counter = 1;
+                    self.deck[i].spec.shots += a.q + 1;
+                }
+                _ => (),
+            }
         }
     }
-    pub fn buff(&mut self,index:usize,haste:bool,amount:i32,tick:i32)->bool{
-        let c=&mut self.deck[index];
-        if c.spec.cd==0 || c.channel.is_some() || amount<=0{return false}
+
+    pub fn event(&mut self, ev: Event, tick: i32) {
+        self.counts[ev as usize] += 1;
+        match ev {
+            Event::Haste => {
+                for c in &mut self.deck {
+                    if c.spec.id == 9 {
+                        c.queue(tick + 1, Proc::Fire(None));
+                    }
+                }
+            }
+            Event::Hit if self.skills.has("K10") => self.crit += 1,
+            Event::Explosion if self.skills.has("K13") => self.fire += 2,
+            Event::Freeze if self.skills.has("K15") => self.bonus += 3,
+            _ => (),
+        }
+    }
+    pub fn buff(&mut self, index: usize, haste: bool, amount: i32, tick: i32) -> bool {
+        let c = &mut self.deck[index];
+        if c.spec.cd == 0 || c.channel.is_some() || amount <= 0 {
+            return false;
+        }
         if haste {
-            c.haste+=amount;
-            self.weapon_hastes+=1;
-            if self.skills.has("K21"){c.bonus+=5;}
-            self.event(Event::Haste,tick);
+            c.haste += amount;
+            self.weapon_hastes += 1;
+            if self.skills.has("K21") {
+                c.bonus += 5;
+            }
+            self.event(Event::Haste, tick);
         } else {
-            if c.loaded>=c.spec.cd{return false;}
-            c.loaded=(c.loaded+amount).min(c.spec.cd);
-            self.event(Event::Charge,tick);
+            if c.loaded >= c.spec.cd {
+                return false;
+            }
+            c.loaded = (c.loaded + amount).min(c.spec.cd);
+            self.event(Event::Charge, tick);
         }
         true
     }
@@ -475,14 +636,10 @@ impl Turret {
         let mut turret = Self {
             aim: (22., y),
             y,
-            skills: Skills(
-                seat.skills
-                    .iter()
-                    .map(|s| s.code.clone())
-                    .collect(),
-            ),
-            bonus: seat.bonus+if seat.drill{20}else{0},
-            fire:seat.chemicals,poison:seat.chemicals,
+            skills: Skills(seat.skills.iter().map(|s| s.code.clone()).collect()),
+            bonus: seat.bonus + if seat.drill { 20 } else { 0 },
+            fire: seat.chemicals,
+            poison: seat.chemicals,
             crit: seat.crit,
             ..Self::default()
         };
@@ -490,16 +647,22 @@ impl Turret {
         for item in &seat.deck {
             let id = code(&item.code);
             let mut a = Stats::base(id, i32::from(item.rank.min(3)), code(&item.enchant));
-            a.base_cd=a.cd;
-            if item.machined{a.cd=a.cd*4/5;}
-            let base_cd=a.cd;
-            a.shots+=item.extra_shots;
-            for upgrade in &item.loot {
-                let count=if turret.skills.has("K23"){2}else{1};
-                for _ in 0..count {a.loot(code(&upgrade.code), i32::from(upgrade.rank.min(3)));}
-                if id==65{a.shots-=count-1;}
+            a.base_cd = a.cd;
+            if item.machined {
+                a.cd = a.cd * 4 / 5;
             }
-            a.cd=a.cd.max((base_cd*7+9)/10);
+            let base_cd = a.cd;
+            a.shots += item.extra_shots;
+            for upgrade in &item.loot {
+                let count = if turret.skills.has("K23") { 2 } else { 1 };
+                for _ in 0..count {
+                    a.loot(code(&upgrade.code), i32::from(upgrade.rank.min(3)));
+                }
+                if id == 65 {
+                    a.shots -= count - 1;
+                }
+            }
+            a.cd = a.cd.max((base_cd * 7 + 9) / 10);
             if a.weapon() {
                 a.damage += item.damage
             }
@@ -507,7 +670,7 @@ impl Turret {
                 a.extra_fire += item.burn
             }
             let size = data::width(item);
-            a.width=size;
+            a.width = size;
             positions.push((item.slot, size));
             turret.deck.push(Card {
                 spec: a,
@@ -515,16 +678,25 @@ impl Turret {
             });
         }
         turret.arrange(&positions);
-        if turret.skills.has("K05"){
-            turret.center=positions.iter().enumerate().filter(|(i,_)|turret.deck[*i].spec.cd>0)
-                .min_by_key(|(_, (x,w))| (x*2+w).abs_diff(seat.capacity)).map(|(i,_)|i);
+        if turret.skills.has("K05") {
+            turret.center = positions
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| turret.deck[*i].spec.cd > 0)
+                .min_by_key(|(_, (x, w))| (x * 2 + w).abs_diff(seat.capacity))
+                .map(|(i, _)| i);
         }
-        for i in 0..turret.deck.len(){
-            let a=turret.deck[i].spec;
-            if a.width==3 && a.cd>0 && turret.skills.has("K03"){turret.deck[i].queue(0,Proc::Fire(None));}
+        for i in 0..turret.deck.len() {
+            let a = turret.deck[i].spec;
+            if a.width == 3 && a.cd > 0 && turret.skills.has("K03") {
+                turret.deck[i].queue(0, Proc::Fire(None));
+            }
             match a.id {
                 20 => {
-                    if let Some(r) = a.right.filter(|&r| turret.deck[r].spec.gun()) {
+                    if let Some(r) = a
+                        .right
+                        .filter(|&r| turret.deck[r].spec.gun() && turret.deck[r].spec.id != 76)
+                    {
                         for round in 0..=a.q {
                             turret.deck[r].queue(round * 2, Proc::Fire(None));
                         }

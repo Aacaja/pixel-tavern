@@ -4,7 +4,9 @@ import { CATALOG as catalog } from './catalog';
 import { icon, sprite, skillArt } from './sprites';
 
 export type Rank = { code: string; rank: number };
+export type Panel = { damage:number; shots:number; fire:number; poison?:number; cooldown:number; crit?:number; ignore?:number };
 export type Item = Rank & {
+  links?: string[];
   id: number;
   slot: number;
   compact?: boolean;
@@ -16,7 +18,7 @@ export type Item = Rank & {
   burn: number;
   bank: number;
   sale: number;
-  ultimate?: { damage: number; shots: number; fire: number; poison?: number; cooldown: number };
+  ultimate?: Panel;
 };
 export type Seat = {
   seat_idx: number;
@@ -42,6 +44,7 @@ export type Seat = {
 };
 export type Offer = Rank & { id: number; price: number; enchant?: string; targets: number[] };
 export type Personal = {
+  previews?: {source:number;target:number;before:Panel;after:Panel}[];
   routes: { name: string; quality?: number; preview: Rank[] }[];
   offers: Offer[];
   event_options?: string[];
@@ -148,8 +151,8 @@ export const info = (r: Rank) =>
   '</small></strong><div>' +
   mark(desc(r)) +
   '</div>';
-const direct = [1, 2, 3, 4, 6, 7, 8, 9, 10, 14, 32, 36, 37, 39, 40, 43, 52, 53, 54, 55, 65, 69, 70, 71, 72, 76];
-const burning = [12, 28, 30, 72];
+const direct = [1, 2, 3, 4, 6, 7, 8, 9, 10, 14, 32, 36, 37, 39, 40, 43, 52, 53, 54, 55, 65, 69, 70, 71, 72, 76, 77, 79, 84, 86, 89, 90];
+const burning = [12, 28, 30, 72, 81];
 const area = [3, 4, 8, 11, 33, 35, 37, 55];
 const num = (r?: Rank) => (r?.code.startsWith('B') ? Number(r.code.slice(1)) : NaN);
 const flat = (n: number) => Number(n.toFixed(2));
@@ -157,7 +160,7 @@ export const weapon = (r?: Rank) => direct.includes(num(r));
 // A passive support occupying either side would prevent the hammer from firing.
 const supportedWeapon = (r?: Rank) => weapon(r) && num(r) !== 37;
 export const cd = (r?: Rank) => (r ? Number(desc(r).match(/^([\d.]+)s/)?.[1] ?? 0) : 0);
-const hasTimer = (r?: Rank) => cd(r) > 0;
+const hasTimer = (r?: Rank) => num(r) === 69 || cd(r) > 0;
 export const gun = (r?: Rank) => weapon(r) && hasTimer(r);
 export const timerTypes = (deck: Item[]) => new Set(deck.filter(hasTimer).map((o) => o.code)).size;
 
@@ -174,8 +177,8 @@ export function suitable(code: string, item: Item): boolean {
     case 'E09':
     case 'E12':
       return true;
+    case 'J03': return true;
     case 'J01':
-    case 'J03':
     case 'J09':
       return weapon(item);
     case 'J02':
@@ -183,11 +186,11 @@ export function suitable(code: string, item: Item): boolean {
     case 'J04':
       return burning.includes(n) || ench === 'E01';
     case 'J05':
-      return [32, 33, 74].includes(n) || ench === 'E02';
+      return [32, 33, 74, 88].includes(n) || ench === 'E02';
     case 'J06':
       return [16, 18, 22].includes(n) || ench === 'E09';
     case 'J07':
-      return [17, 19, 68].includes(n);
+      return [17, 68].includes(n);
     case 'J08':
       return area.includes(n);
     case 'J10':
@@ -199,7 +202,7 @@ export function suitable(code: string, item: Item): boolean {
     case 'J14':
       return n === 11 || n === 15 || ench === 'E07';
     case 'J15':
-      return n === 13 || n === 76 || ench === 'E06';
+      return n === 13 || n === 36 || n === 76 || ench === 'E06';
     case 'J16':
       return n === 14;
     default:
@@ -210,7 +213,9 @@ export function suitable(code: string, item: Item): boolean {
 export function neighbors(item: Item, deck: Item[]) {
   const a = deck.find((o) => o.slot + span(o) === item.slot),
     b = deck.find((o) => item.slot + span(item) === o.slot);
-  return [a, b] as const;
+  const ring = item.links?.includes('首尾') && deck.length > 1;
+  return [a ?? (ring && deck[0]===item ? deck.at(-1) : undefined),
+    b ?? (ring && deck.at(-1)===item ? deck[0] : undefined)] as const;
 }
 
 // An illuminated cable denotes a valid directional synergy, including a missing link on either side.
@@ -227,7 +232,10 @@ export function links(item: Item, deck: Item[]) {
     }
     case 18:
       return [hasTimer(a), false];
-    case 20:
+    case 20: return [false, gun(b) && right !== 76];
+    case 78: return [burning.includes(left),burning.includes(right)];
+    case 85: return [!!a,hasTimer(b)];
+    case 87: return [false,!!b];
     case 46:
       return [false, gun(b)];
     case 24:
@@ -250,14 +258,14 @@ export function links(item: Item, deck: Item[]) {
     case 39:
       return [false, gun(b) && timerTypes(deck) >= 3];
     case 73: {
-      const canAct = (r?: Rank) => weapon(r) || hasTimer(r) || [16,17,19,35,46].includes(num(r));
+      const canAct = (r?: Rank) => weapon(r) || hasTimer(r) || [16,17,35,46,83,85].includes(num(r));
       const connected = canAct(a) && canAct(b);
       return [connected, connected];
     }
     case 74:
       return [!!a, !!b];
     case 75:
-      return [[32,33,74].includes(left) || a?.enchant==='E02', [32,33,74].includes(right) || b?.enchant==='E02'];
+      return [[32,33,74,88].includes(left) || a?.enchant==='E02', [32,33,74,88].includes(right) || b?.enchant==='E02'];
     default:
       return [false, false];
   }
@@ -271,7 +279,6 @@ const effects: Record<number, [string, string]> = {
   16: ['haste', '#75f2df'],
   17: ['bolt', '#74e8ff'],
   18: ['haste', '#75f2df'],
-  19: ['bolt', '#74e8ff'],
   20: ['bolt', '#74e8ff'],
   22: ['haste', '#75f2df'],
   24: ['shot', '#ffe3a8'],
@@ -297,6 +304,13 @@ const effects: Record<number, [string, string]> = {
   73: ['repeat', '#83f4eb'],
   74: ['poison', '#a5e872'],
   75: ['snow', '#bdeaff'],
+  78: ['fire', '#ff9950'],
+  80: ['aim', '#ff9baf'],
+  81: ['fire', '#ff9950'],
+  83: ['haste', '#83f4eb'],
+  85: ['bolt', '#74e8ff'],
+  87: ['aim', '#ff9baf'],
+  88: ['poison', '#a5e872'],
 };
 const modifierBadge: Record<string, string> = {
   J01: 'shot',
@@ -334,7 +348,7 @@ export function metric(r: Piece, seat?: Seat) {
     return { top, bottom: bottom + (ench ? rune(ench) : '') };
   }
   if (n===76) return {top:icon('time')+'8s',bottom:icon('shot')+(q===2?'45':'85')+(ench?rune(ench):'')};
-  if (n===69) return {top:icon('time')+'3s', bottom:icon('star')+'取各项最优值'};
+  if (n===69) return {top:icon('time')+'最快', bottom:icon('star')+(q===3?'复制 ×2':'复制')+(ench?rune(ench):'')};
   const ticks = Math.round(cd(r) * (item?.machined ? 16 : 20));
   const cooldown = panel?.cooldown ?? Math.max(Math.ceil(ticks * 0.7), ticks - loot('J02')) / 20;
   const first = rule.split(' · ')[0];
@@ -367,13 +381,18 @@ export function metric(r: Piece, seat?: Seat) {
           9: q,
           65: 1 + (item?.loot.length ?? 0),
           71: 4,
+          77: q * 3,
+          84: 2,
+          86: q + 2,
         } as Record<number, number>
       )[n] ?? 1;
+    count += item?.extra_shots ?? 0;
     hit += (item?.damage ?? 0) + (seat?.bonus ?? 0) + loot('J01');
     if (a && num(a) === 25) count += a.rank;
     if (b && num(b) === 24) hit += [20,30,40,55][b.rank];
     if (ench === 'E03') hit *= 2;
     value = String(hit) + (count > 1 ? '×' + count : '');
+    if(n===32) value += icon('poison')+hit;
     if (n === 72) {
       const bellows = b?.code === 'B29' ? [1, 2, 3, 5][b.rank] : 0;
       const burn = (q === 3 ? 28 : 16) + (item?.burn ?? 0) + loot('J04', (x) => x) + bellows;
@@ -393,7 +412,11 @@ export function metric(r: Piece, seat?: Seat) {
   else if (n === 17) value = '+1s';
   else if (n === 22) value = '1.25s';
   else if (n === 35) value = String([0, 48, 120, 240][q]);
-  else if (n === 19) value = '+' + (q-1) + 's';
+  else if (n === 81) value = String(q * 5);
+  else if (n === 83) value = '1s';
+  else if (n === 85) value = q / 2 + 's';
+  else if (n === 87) value = '+' + q + '%';
+  else if (n === 88) value = String(q * 4);
   else if ([15, 16, 18].includes(n)) value += 's';
   const bottom =
     '<span style="color:' +
@@ -438,6 +461,7 @@ export function card(item: Piece, zone: Zone, seat?: Seat) {
     size +
     '">' +
     picture(item) +
+    ('links' in item && item.links?.length ? '<span class="fp-role'+(item.links.includes('核心')?' hub':'')+'">'+esc(item.links[0])+(item.links.length>1?' +'+(item.links.length-1):'')+'</span>' : '') +
     (top ? '<span class="fp-cd">' + top + '</span>' : '') +
     '<span class="fp-dots">' +
     strength +

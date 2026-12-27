@@ -21,6 +21,7 @@ interface Enemy extends Point {
   armor?: number; flags: number; burn: number; poison: number; timer: number;
 }
 export interface Turret extends Point {
+  panels?: import('./cards').Panel[];
   toxins?: number[]; beam?: [number,number];
   seat: number; manual: boolean; focus: number | null; haste: boolean[]; progress: number[];
   damage: number; dps: number; shots: number; kills: number; reactions: number;
@@ -31,7 +32,7 @@ interface Event extends Point {
 }
 export interface Frame {
   shield?: number;
-  time: number; wall: number; poison_zones?: [number,number,number][]; enemies: Enemy[]; turrets: Turret[]; fx: Event[]; done: boolean;
+  time: number; wall: number; oil_zones?: [number,number,number][]; poison_zones?: [number,number,number][]; enemies: Enemy[]; turrets: Turret[]; fx: Event[]; done: boolean;
 }
 interface Actor extends Point {
   current: Enemy; from: Enemy; hit: number;
@@ -358,6 +359,17 @@ export class FirepowerCanvasRenderer {
       g.fillRect(Math.floor(x),Math.floor(y),i%4?7:3,2);
     }
     const phase=clamp((now-this.received)/50,0,1);
+    for (const [x,y,radius] of f?.oil_zones ?? []) {
+      const cx=X+x*DX, cy=Y+y*DY;
+      oval(g,cx,cy,radius*DX,radius*DY,'#231c38b8');
+      g.strokeStyle='#ffb456';
+      g.lineWidth=2;
+      g.stroke();
+      for(let j=0;j<5;j++){
+        const phase=this.reduced ? 0.5 : (now/800+j*.23)%1;
+        oval(g,cx+Math.cos(j*7)*radius*DX*.6,cy+(phase-.5)*radius*DY,7,3,'#ffb14f9c');
+      }
+    }
     for (const [x,y,radius] of f?.poison_zones ?? []) {
       const cx=X+x*DX, cy=Y+y*DY;
       g.beginPath();
@@ -530,11 +542,11 @@ export class FirepowerCanvasRenderer {
     if (m.armor && (boss || elite || m.id === this.hovered || m.hp < m.max_hp)) {
       g.save();
       g.fillStyle = '#162942';
-      g.fillRect(left + bar + 1, top - 4, 22, 15);
+      g.fillRect(left + bar + 1, top - 4, 32, 15);
       g.fillStyle = '#bdeaff';
       g.font = 'bold 13px sans-serif';
       g.textAlign = 'center';
-      g.fillText(String(m.armor), left + bar + 12, top + 8);
+      g.fillText(m.armor+"%", left + bar + 16, top + 8);
       g.restore();
     }
     if (elite) {

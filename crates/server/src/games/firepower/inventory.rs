@@ -125,7 +125,12 @@ impl Player {
                 return Err("战利品不能上阵".into());
             }
             let cap = self.cap(old_bag);
-            let free_at = free(self.container(old_bag), old_slot, super::data::width(&other), cap);
+            let free_at = free(
+                self.container(old_bag),
+                old_slot,
+                super::data::width(&other),
+                cap,
+            );
             self.add(other, old_bag, free_at.then_some(old_slot))?;
         }
         Ok(())
@@ -173,7 +178,10 @@ impl Player {
         if !item.enchant.is_empty()
             || !item.loot.is_empty()
             || item.damage + item.burn > 0
-            || item.bank > 0 || item.compact || item.machined || item.extra_shots > 0
+            || item.bank > 0
+            || item.compact
+            || item.machined
+            || item.extra_shots > 0
         {
             return Err("请将未强化的同级装备拖到主装备上".into());
         }
@@ -187,13 +195,15 @@ impl Player {
         )
     }
     pub fn after_night(&mut self, day: u8) -> i32 {
-        self.seat.drill=false;
-        self.seat.oil_start=false;
-        self.seat.shield=0;
+        self.seat.drill = false;
+        self.seat.oil_start = false;
+        self.seat.shield = 0;
         for i in 0..self.seat.deck.len() {
             let (prev, rest) = self.seat.deck.split_at_mut(i);
             let b = &mut rest[0];
-            let left = prev.last_mut().filter(|a| a.slot + super::data::width(a) == b.slot);
+            let left = prev
+                .last_mut()
+                .filter(|a| a.slot + super::data::width(a) == b.slot);
             match b.code.as_str() {
                 "B64" => {
                     if let Some(a) = left.filter(|a| weapon(&a.code)) {
@@ -211,7 +221,7 @@ impl Player {
         // Collect rewards before adding loot to the same inventory.
         let mut gifts = vec![];
         if self.skill("K23").is_some() {
-            gifts.extend([quality(day,&mut self.rng),quality(day,&mut self.rng)]);
+            gifts.extend([quality(day, &mut self.rng), quality(day, &mut self.rng)]);
         }
         for item in self.seat.deck.iter_mut().chain(&mut self.personal.bag) {
             match item.code.as_str() {
@@ -227,5 +237,79 @@ impl Player {
             self.gift(day, q)
         }
         0
+    }
+}
+
+// Run the same modifier pipeline as combat, against a copy of the selected item.
+impl Player {
+    fn preview_panel(&self, item: &FpItem) -> protocol::FpUltimate {
+        let mut seat = self.seat.clone();
+        let index = if let Some(i) = seat.deck.iter().position(|b| b.id == item.id) {
+            seat.deck[i] = item.clone();
+            i
+        } else {
+            seat.deck = vec![item.clone()];
+            0
+        };
+        super::sim::item_panel(&seat, index)
+    }
+    pub fn previews(&self) -> Vec<protocol::FpPreview> {
+        let mut previews = vec![];
+        for b in self.owned().filter(|b| b.code.starts_with('B')) {
+            let mut before = None;
+            let mut add = |source: u32, after: FpItem| {
+                previews.push(protocol::FpPreview {
+                    source,
+                    target: b.id,
+                    before: before.get_or_insert_with(|| self.preview_panel(b)).clone(),
+                    after: self.preview_panel(&after),
+                });
+            };
+            for o in &self.personal.offers {
+                if !o.targets.contains(&b.id) {
+                    continue;
+                }
+                let mut after = b.clone();
+                if o.code.starts_with('B') {
+                    after.rank += 1;
+                    if after.enchant.is_empty() {
+                        after.enchant = o.enchant.clone();
+                    }
+                } else if o.code.starts_with('E') {
+                    after.enchant = o.code.clone();
+                } else {
+                    after.loot.push(FpRank {
+                        code: o.code.clone(),
+                        rank: o.rank,
+                    });
+                }
+                add(o.id, after);
+            }
+            for loot in self
+                .personal
+                .bag
+                .iter()
+                .chain(&self.personal.tray)
+                .filter(|l| l.code.starts_with('J') && accepts(b, &l.code))
+            {
+                let mut after = b.clone();
+                after.loot.push(FpRank {
+                    code: loot.code.clone(),
+                    rank: loot.rank,
+                });
+                add(loot.id, after);
+            }
+            if self.personal.event_targets.contains(&b.id) {
+                let mut after = b.clone();
+                match self.personal.location.as_str() {
+                    "军工流水线" | "熟练铁匠" => after.rank += 1,
+                    "精密车床" => after.machined = true,
+                    "弹道研究所" => after.extra_shots += 1,
+                    _ => continue,
+                }
+                add(0, after);
+            }
+        }
+        previews
     }
 }

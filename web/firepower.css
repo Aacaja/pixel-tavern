@@ -574,6 +574,16 @@
 .fp-enemy span {
   color: #fce6dd;
 }
+.fp-enemy .fp-armor {
+  position: absolute;
+  top: 6px;
+  right: 5px;
+  padding: 3px 5px;
+  background: #162942;
+  color: #bdeaff;
+  border-radius: 3px;
+  font-size: 15px;
+}
 .fp-recap {
   flex-direction: column;
   gap: 4px;
@@ -1249,3 +1259,22 @@
 .fp-services { display:flex; flex-wrap:wrap; justify-content:center; align-content:center; height:168px; gap:9px; overflow:auto; }
 .fp-services .fp-btn { font-size:16px; min-height:42px; padding:4px 8px; }
 .fp-services img { height:29px; max-width:55px; object-fit:contain; }
+
+.fp-role {
+  position: absolute;
+  left: 3px;
+  bottom: 30px;
+  color: #afffea;
+  background: #142535f5;
+  border: 1px solid #539d9a;
+  padding: 2px 4px;
+  font-size: 14px;
+  border-radius: 3px;
+}
+.fp-role.hub { color: #241707; background: #ffda79; border-color: #fff1bc; }
+.fp-card:has(.fp-role.hub) { outline: 3px solid #ffd472; box-shadow: 0 0 14px #ffae37; }
+.fp-shell .fp-preview { pointer-events: none; z-index: 36; }
+.fp-shell .fp-preview .fp-good { color: #72f9ce; margin-top: 7px; }
+.fp-event-grade { z-index: 2; }
+.fp-shell .fp-draft { height: 216px; }
+.fp-draft > small { font-size: 16px; }

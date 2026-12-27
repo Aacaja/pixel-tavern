@@ -22,7 +22,9 @@ pub fn pool() -> &'static BTreeMap<String, Card> {
     })
 }
 pub fn width(item: &FpItem) -> u8 {
-    size(&item.code).saturating_sub(u8::from(item.compact)).max(1)
+    size(&item.code)
+        .saturating_sub(u8::from(item.compact))
+        .max(1)
 }
 pub fn size(code: &str) -> u8 {
     pool().get(code).map_or(1, |c| c.size)
@@ -106,7 +108,14 @@ pub fn gun(code: &str) -> bool {
             | "B69"
             | "B70"
             | "B71"
-            | "B72" | "B76"
+            | "B72"
+            | "B76"
+            | "B77"
+            | "B79"
+            | "B84"
+            | "B86"
+            | "B89"
+            | "B90"
     )
 }
 pub fn weapon(code: &str) -> bool {
@@ -121,41 +130,50 @@ pub fn accepts(b: &FpItem, code: &str) -> bool {
     match code {
         "E01" | "E02" | "E03" | "E06" | "E07" | "E09" | "E12" => true,
         "J10" => gun(id),
-        "J01" | "J03" | "J09" => weapon(id),
+        "J01" | "J09" => weapon(id),
+        "J03" => true,
         "J02" => cd && id != "B69",
-        "J04" => matches!(id, "B12" | "B28" | "B30" | "B72") || b.enchant == "E01",
-        "J05" => matches!(id, "B32" | "B33" | "B74") || b.enchant == "E02",
+        "J04" => matches!(id, "B12" | "B28" | "B30" | "B72" | "B81") || b.enchant == "E01",
+        "J05" => matches!(id, "B32" | "B33" | "B74" | "B88") || b.enchant == "E02",
         "J06" => matches!(id, "B16" | "B18" | "B22") || b.enchant == "E09",
-        "J07" => matches!(id, "B17" | "B19" | "B68"),
+        "J07" => matches!(id, "B17" | "B68"),
         "J08" => matches!(
             id,
             "B03" | "B04" | "B08" | "B11" | "B33" | "B35" | "B37" | "B55"
         ),
-        "J11" => matches!(id,"B38"|"B75"),
+        "J11" => matches!(id, "B38" | "B75"),
         "J13" => matches!(id, "B06" | "B52"),
         "J14" => matches!(id, "B11" | "B15") || b.enchant == "E07",
-        "J15" => matches!(id,"B13"|"B76") || b.enchant == "E06",
+        "J15" => matches!(id, "B13" | "B76" | "B36") || b.enchant == "E06",
         "J16" => id == "B14",
         _ => false,
     }
 }
 
 // Per-player HP. Swarms and bosses have different time windows at the wall.
-// First three nights teach the same openings in both modes. Escorts on boss
-// nights use the same swarm curve, independently of the boss's own HP.
 pub fn level_hp(day: u8, players: usize, level: u8) -> [i32; 9] {
     let normal = [0, 22, 26, 32, 36, 39, 48, 75, 96, 167, 235, 310, 360];
-    let hard = [0, 22, 26, 32, 40, 45, 57, 85, 115, 198, 250, 370, 420];
     let mut hp = [34, 132, 62, 75, 88, 1250, 5000, 14500, 60000];
-    let mut peak = [34, 132, 62, 75, 88, 1650, 6800, 20000, 82000];
-    for i in 0..5 {
-        hp[i] = (hp[i] * normal[day as usize] + 50) / 100;
-        peak[i] = (peak[i] * hard[day as usize] + 50) / 100;
+    for base in &mut hp[..5] {
+        *base = (*base * normal[day as usize] + 50) / 100;
     }
-    for (v, high) in hp.iter_mut().zip(peak) {
-        *v = (*v * 10 + (high - *v) * i32::from(level.min(10))) * players as i32 / 2;
+    for value in &mut hp {
+        *value = (*value * 5 * players as i32 * (100 + 3 * i32::from(level.min(10))) + 50) / 100;
     }
     hp
+}
+
+pub fn encounter(day: u8, seed: u64, level: u8) -> [u8; 9] {
+    let mut counts = wave(day, seed, level >= 5);
+    if level >= 3 && counts[0] > 0 {
+        counts[0] += if level >= 8 { 3 } else { 1 };
+    }
+    if level >= 10 {
+        for n in &mut counts[5..] {
+            *n *= 2;
+        }
+    }
+    counts
 }
 
 // One seed per campaign. Only small substitutions are allowed so the HP budget
@@ -205,6 +223,25 @@ pub fn elite(day: u8, seed: u64) -> Option<u8> {
     }
 }
 pub fn timed(id: &str) -> bool {
-    gun(id) || matches!(id, "B11"|"B12"|"B13"|"B15"|"B18"|"B22"|"B28"|"B30"|"B31"|"B33"|"B38"|"B68"|"B74"|"B75")
+    gun(id)
+        || matches!(
+            id,
+            "B11"
+                | "B12"
+                | "B13"
+                | "B15"
+                | "B18"
+                | "B22"
+                | "B28"
+                | "B30"
+                | "B31"
+                | "B33"
+                | "B38"
+                | "B68"
+                | "B74"
+                | "B75"
+                | "B81"
+                | "B88"
+        )
 }
-pub const ARMOR: [i32;9] = [0,4,0,1,2,3,8,4,10];
+pub const ARMOR: [i32; 9] = [0, 25, 0, 5, 10, 15, 40, 20, 35];

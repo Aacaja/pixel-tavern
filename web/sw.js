@@ -1,4 +1,4 @@
-const CACHE_NAME = 'queue-pixel-fp15-draft';
+const CACHE_NAME = 'queue-pixel-fp17-crit-volley';
 const ASSETS = ['/', '/hd2d-hall.js', '/manifest.webmanifest', '/icon.svg', '/font/unifont16.woff2', '/font/fusion12.woff2'];
 
 self.addEventListener('install', (e) => {

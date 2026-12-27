@@ -4,6 +4,8 @@ import { enemyPortrait, turretPortrait, seatColors } from './battleSprites';
 import { icon, sprite } from './sprites';
 import {
   type Item,
+  type Panel,
+  metric,
   type Rank,
   type Seat,
   type Frame,
@@ -34,6 +36,25 @@ import {
   suitable,
   isSkill,
 } from './cards';
+
+declare const FirepowerAudio: {
+  firepower(effect:string): void;
+  isMuted(): boolean;
+  toggleMute(): boolean;
+};
+function sound(effect:string) {
+  if (typeof FirepowerAudio !== 'undefined') FirepowerAudio.firepower?.(effect);
+}
+function panelText(panel:Panel) {
+  return [
+    panel.damage && panel.damage+'伤'+(panel.shots>1?' ×'+panel.shots:''),
+    panel.fire && '火 '+panel.fire,
+    panel.poison && '毒 '+panel.poison,
+    panel.cooldown && panel.cooldown+'s',
+    panel.crit && '暴击 '+panel.crit+'%',
+    panel.ignore && '穿甲 '+panel.ignore+'%',
+  ].filter(Boolean).join(' · ');
+}
 
 export interface FirepowerCallbacks {
   sendAction: (action: unknown) => void;
@@ -181,7 +202,7 @@ const events: Record<string, string> = {
 };
 const posters: Record<string, string> = {
   全物品店:'B03',小型店:'B52',中型店:'B01',武器店:'B40',化工店:'B33',机械店:'B68',战利品店:'J01',
-  极寒仓库:'B75',燃料仓库:'B11',军械仓库:'B04',危险化学品:'B74',弹道研究所:'B71',微型化技术:'B19',
+  极寒仓库:'B75',燃料仓库:'B11',军械仓库:'B04',危险化学品:'B74',弹道研究所:'B71',微型化技术:'B80',
   熟练铁匠:'B27',军工流水线:'B65',精密车床:'B46',武器重铸:'B64',军备演习:'B55',零件拆解:'B63',
 };
 const infoText = (r: Rank) => grades[r.rank]+' · '+label(r)+' '+desc(r);
@@ -209,6 +230,8 @@ export class FirepowerController {
   private renderer: FirepowerCanvasRenderer;
   private view!: View;
   private frame?: Frame;
+  private audioAt = 0;
+  private livePanels: Panel[] = [];
   private top: HTMLElement;
   private panel: HTMLElement;
   private board: HTMLElement;
@@ -315,6 +338,7 @@ export class FirepowerController {
       this.cancel();
       this.close();
       this.frame = undefined;
+      this.livePanels = [];
       this.bag = this.intel = false;
       this.pick = undefined;
       this.manual = false;
@@ -354,6 +378,18 @@ export class FirepowerController {
   }
   public onBattleFrame(frame: Frame) {
     if (!this.view || !this.battle) return;
+    const now = performance.now();
+    if (now >= this.audioAt) {
+      const effects = frame.fx.filter(e => e.seat === this.view.me || e.kind === 7);
+      const cue = effects.some(e=>e.kind===7) ? 'wall' : effects.some(e=>e.crit) ? 'crit'
+        : effects.some(e=>e.kind===2) ? 'burst' : effects.some(e=>e.kind===9) ? 'poison'
+        : effects.some(e=>e.kind===8) ? 'fire' : effects.some(e=>e.kind===0) ? 'shot'
+        : frame.turrets.some(t=>t.seat===this.view.me && t.beam) ? 'water' : '';
+      if (cue) {
+        sound(cue);
+        this.audioAt=now+(cue==='water'?210:95);
+      }
+    }
     this.frame = frame;
     this.renderer.onBattleFrame(frame);
     this.updateCounters(frame);
@@ -371,10 +407,10 @@ export class FirepowerController {
       }
     }
     put('time', frame.time.toFixed(1) + 's');
-    put('wall', frame.wall);
+    put('wall', frame.shield ? frame.wall+' +'+frame.shield : frame.wall);
     put('count', frame.enemies.length);
-    const boss = frame.enemies.find((e) => e.kind >= 5);
-    put('boss', boss ? boss.hp + ' / ' + boss.max_hp : '已击破');
+    const bosses = frame.enemies.filter(e=>e.kind>=5);
+    put('boss', bosses.length ? bosses.map(b=>b.hp).join(' · ') : '已击破');
     const fill = this.top.querySelector<HTMLElement>('.fp-life i');
     if (fill) fill.style.width = Math.max(0, frame.wall) + '%';
     const me = frame.turrets.find((t) => t.seat === this.seat.seat_idx);
@@ -382,11 +418,21 @@ export class FirepowerController {
     this.board.querySelectorAll<HTMLElement>('[data-zone="deck"]').forEach((el, index) => {
       const fill = el.querySelector<HTMLElement>('.fp-progress')!;
       fill.style.transform = 'scaleX(' + (me.progress[index] || 0) + ')';
-      const toxin = me.toxins?.[index];
+      const panel = me.panels?.[index];
+      const item = this.seat.deck[index];
       const stat = el.querySelector<HTMLElement>('.fp-stat');
-      if (toxin && stat && stat.dataset.toxin !== String(toxin)) {
-        stat.dataset.toxin = String(toxin);
-        stat.innerHTML = icon('poison') + toxin;
+      if (panel && item && stat) {
+        this.livePanels[index] = panel;
+        const key=panelText(panel);
+        if (stat.dataset.livePanel!==key) {
+          stat.dataset.livePanel=key;
+          const nextVolley = item.code === 'B71' ? '下轮 ' : '';
+          stat.innerHTML = nextVolley + metric({...item,ultimate:panel}, this.seat).bottom;
+          const detail = this.tip.querySelector<HTMLElement>('[data-panel-id="' + item.id + '"]');
+          if (detail) detail.innerHTML = mark(nextVolley + key);
+          stat.style.fontSize='';
+          if (stat.scrollWidth > stat.clientWidth) stat.style.fontSize='12px';
+        }
       }
       el.classList.toggle('haste', !!me.haste[index]);
     });
@@ -398,7 +444,7 @@ export class FirepowerController {
     const level = this.view.ascension ?? Number(!!this.view.advanced);
     const mode = level ? '进阶 ' + level : '普通';
     return '<span class="fp-row" data-difficulty="' + level + '" ' +
-      hint(mode + ' · 通关个人最高档解锁下一阶，进阶 5 起首领带护卫') +
+      hint(mode + ' · 每阶生命 +3%、移速 +1%。2、7 阶各减 1 日收，3、8 阶加怪，5 阶起后期护卫，10 阶双首领') +
       '>' + icon(level ? 'boltUp' : 'rune') + mode + '</span>';
   }
   private header() {
@@ -453,6 +499,7 @@ export class FirepowerController {
     return (
       title +
       this.difficulty() +
+      (typeof FirepowerAudio !== 'undefined' ? btn('fp-audio', FirepowerAudio.isMuted() ? '静音' : '音效', '切换音效') : '') +
       '<div class="fp-squad' +
       (v.stage === 'Battle' ? ' fp-scoreboard' : '') +
       '">' +
@@ -525,6 +572,7 @@ export class FirepowerController {
               MONSTERS[k][0] +
               '">' +
               (k === v.elite ? icon('crown') : '') +
+              (v.armor?.[k] ? '<small class="fp-armor">护甲 ' + v.armor[k] + '%</small>' : '') +
               img(enemyPortrait(k)) +
               '<div>×' +
               n +
@@ -576,7 +624,7 @@ export class FirepowerController {
     if (p.event_options?.length) {
       const eligible = [...seat.deck,...p.bag].filter(b => p.event_targets?.includes(b.id));
       const buttons = eligible.length ? eligible.map(b => btn('resolve', picture(b)+esc(label(b)),
-        infoText(b), '', ' data-index="0" data-item="'+b.id+'" style="border-color:'+colors[b.rank]+'"')).join('')
+        this.eventPreview(p.location,b), '', ' data-index="0" data-item="'+b.id+'" style="border-color:'+colors[b.rank]+'"')).join('')
         : p.event_options.map((name,i) => {
           const r = {code:name,rank: [...seat.deck,...p.bag].find(b => b.id===p.event_source)?.rank ?? 0};
           return btn('resolve', catalog[name]?picture(r)+esc(label(r)):esc(name), catalog[name]?infoText(r):name, '', ' data-index="'+i+'"');
@@ -798,7 +846,32 @@ export class FirepowerController {
       else if ('slot' in t.item && this.valid(p, t.item)) el.classList.add('fp-lit');
     });
   }
+  private eventPreview(location: string, item: Item) {
+    const upgrade = location === '熟练铁匠' || location === '军工流水线';
+    const result = upgrade ? { ...item, rank: item.rank + 1 } : item;
+    return (upgrade ? '升至' + grades[result.rank] + ' · ' : '') +
+      infoText(result) + this.previewText(0, item.id);
+  }
+  private previewText(source:number,target:number) {
+    const preview=this.shop?.previews?.find(p=>p.source===source && p.target===target);
+    if(!preview) return '';
+    const a=panelText(preview.before), b=panelText(preview.after);
+    return a !== b ? ' ' + (a || '无基础数值') + ' → ' + (b || '无基础数值') : '';
+  }
+  private comparison(source: Piece, target:Item) {
+    const upgraded=source.code.startsWith('B');
+    const rule=upgraded ? info({code:target.code,rank:target.rank+1}) : info(source);
+    const prior = source.code.startsWith('E') && target.enchant ?
+      '替换 '+esc(catalog[target.enchant].name)+' · ' : '';
+    return '<strong>'+esc(label(target))+' · '+prior+(upgraded?'升品':'强化')+'</strong>'+
+      rule + '<div class="fp-good">'+mark(this.previewText(source.id,target.id))+'</div>';
+  }
   private send(action: unknown) {
+    if (typeof action === 'object' && action) {
+      if ('Buy' in action) sound('buy');
+      if ('Visit' in action) sound('shop');
+      if ('Apply' in action || 'Event' in action) sound('upgrade');
+    } else if (action==='Reroll') sound('shop');
     this.hide();
     this.pick = undefined;
     this.glowOff();
@@ -920,6 +993,8 @@ export class FirepowerController {
         ['bag', '存钱罐和工具箱放在箱里也会结算。箱满时在托盘领取战利品。'],
         ['shop', '物品店第 7 天起至少一件黄金或更高，第 10 天起至少一件钻石。'],
         ['aim', '点击敌人集火，按住拖动接管炮台，准星按钮锁定手动模式。'],
+        ['fire', '灼烧每 0.5 秒、毒素每秒结算。每个来源独立暴击、计入直击，每跳扣除 10% 层数，向上取整。'],
+        ['poison', '护甲按百分比减免子弹与灼烧伤害，毒素无视护甲。潮湿使敌人减速 20%，受到的直击伤害增加 10%。'],
         ['burst', 'DPS 取最近 3 秒的实际伤害，旁边是本夜总伤害。战报显示本夜平均 DPS。'],
         ['heart', '共用 100 点耐久。开局、第 5 和第 10 夜后各选一项技能。'],
       ]
@@ -959,6 +1034,12 @@ export class FirepowerController {
       actions = '';
     if (entry.target) content += '<small>' + esc(entry.target) + '</small>';
     if ('slot' in r) {
+      if (r.links?.length) content += '<small class="fp-good">'+esc(r.links.join(' · '))+'</small>';
+      const live=this.livePanels[this.seat.deck.findIndex(b=>b.id===r.id)] ?? r.ultimate;
+      if (live && panelText(live)) {
+        const nextVolley = this.battle && r.code === 'B71' ? '下轮 ' : '';
+        content += '<small class="fp-good" data-panel-id="' + r.id + '">' + mark(nextVolley + panelText(live)) + '</small>';
+      }
       if (r.compact) content += '<small>已微型化</small>';
       if (r.machined) content += '<small>精密车床 · 读条 −20%</small>';
       if (r.extra_shots) content += '<small>额外弹丸 +'+r.extra_shots+'</small>';
@@ -1011,6 +1092,10 @@ export class FirepowerController {
         actions += btn('sell', icon('sell') + money(r.sale), '出售');
       }
     } else {
+      if (r.code.startsWith('B') && r.targets.length) {
+        const target=[...this.seat.deck,...this.shop.bag].find(b=>b.id===r.targets[0]);
+        if (target) content+='<hr>'+this.comparison(r,target);
+      }
       if (r.enchant) content += '<hr>'+info({code:r.enchant,rank:0});
       if (isSkill(r.code)) actions = btn('learn', icon('plus') + ' 学习 ' + money(r.price), '学习', 'gold');
       else {
@@ -1031,14 +1116,19 @@ export class FirepowerController {
     return content + (actions && pin && this.editable ? '<div class="fp-foot">' + actions + '</div>' : '');
   }
   private show(anchor: HTMLElement, pin = false) {
-    if (!this.view || this.drag?.clone || (this.pinned && !pin)) return;
+    if (!this.view || this.drag?.clone) return;
     const a = anchor.dataset;
+    if (this.pinned && !pin) {
+      const target = a.zone && this.pick ? this.from(anchor)?.item : undefined;
+      if (!this.pick || !target || !('slot' in target) || !this.valid(this.pick, target)) return;
+    }
     let text = '';
     if (a.zone) {
       const p = this.from(anchor);
       if (!p) return;
       if (this.editable && !this.pick) this.light(p);
-      text = this.explain(p, pin);
+      text = this.pick && 'slot' in p.item && this.valid(this.pick,p.item)
+        ? this.comparison(this.pick.item,p.item) : this.explain(p,pin);
     } else if (a.ref) text = info({ code: a.ref, rank: Number(a.q) });
     else if (a.seat) {
       const s = this.view.seats.find((x) => x.seat_idx === Number(a.seat));
@@ -1058,7 +1148,7 @@ export class FirepowerController {
         ' −' +
         harm +
         '</small></strong>' +
-        '护甲 '+(this.view.armor?.[kind] ?? 0)+' · 每次直击最后扣甲，至少 1 伤。<hr>' +
+        '护甲 '+(this.view.armor?.[kind] ?? 0)+'% · 子弹和灼烧按比例减伤，毒素无视护甲。<hr>' +
         mark(action.replace('{heal}', String(heal))) +
         '<hr>' +
         esc(tip);
@@ -1159,6 +1249,10 @@ export class FirepowerController {
     }
     this.hide();
     switch (act) {
+      case 'fp-audio':
+        FirepowerAudio.toggleMute();
+        this.top.innerHTML = this.header();
+        break;
       case 'test':
         this.send({ Practice: { active: true } });
         break;
@@ -1340,7 +1434,18 @@ export class FirepowerController {
       Math.round(pt.y - d.clone.offsetHeight * 0.5) +
       'px)';
     this.clearDrop();
-    this.target(e, d)?.targets.forEach((el) => el.classList.add('fp-drop'));
+    const drop=this.target(e,d);
+    drop?.targets.forEach(el=>el.classList.add('fp-drop'));
+    const el=drop?.targets[0];
+    const target=el?.dataset.zone ? this.from(el)?.item : undefined;
+    if (el && target && 'slot' in target && this.valid(d,target)) {
+      this.tip.className='fp-tip fp-preview';
+      this.tip.innerHTML=this.comparison(d.item,target);
+      this.tip.hidden=false;
+      const b=this.bounds(el);
+      this.tip.style.left=Math.max(6, Math.min(b.x, this.shell.clientWidth-this.tip.offsetWidth-6))+'px';
+      this.tip.style.top=Math.max(6, b.y-this.tip.offsetHeight-10)+'px';
+    } else this.tip.hidden=true;
   };
   private up = (e: PointerEvent) => {
     const d = this.drag;
@@ -1361,6 +1466,7 @@ export class FirepowerController {
   private cancel = () => {
     this.drag = undefined;
     this.ghost.replaceChildren();
+    if (this.tip.classList.contains("fp-preview")) this.tip.hidden=true;
     this.panel.classList.remove('selling');
     this.shell.classList.remove('dragging');
     this.clearDrop();

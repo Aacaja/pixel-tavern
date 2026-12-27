@@ -570,7 +570,7 @@ function renderSeatedTableHud(snap, table) {
       <button class="table-opt-pill" data-act="fp-level" data-val="-1" aria-label="降低进阶" ${level ? '' : 'disabled'}>−</button>
       <span class="table-opt-pill active">${label(level)}</span>
       <button class="table-opt-pill" data-act="fp-level" data-val="1" aria-label="提高进阶" ${level < unlocked ? '' : 'disabled'}>＋</button>`;
-    optsHtml = `<div class="table-dock-opts" title="通关个人最高档解锁下一档。每阶加快行军，逐步提高血量，进阶 5 起首领带护卫。">
+    optsHtml = `<div class="table-dock-opts" title="通关个人最高档解锁下一档。每阶生命 +3%、移速 +1%。2、7 阶各减 1 日收，3、8 阶增加工虫，5 阶起后期护卫，10 阶双首领。">
       ${controls}<span class="table-opt-pill active">个人进度 ${unlocked} / 10</span></div>`;
   }
 

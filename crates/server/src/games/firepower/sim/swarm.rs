@@ -8,9 +8,9 @@ const BREACH: [i32; 9] = [2, 3, 2, 2, 6, 16, 28, 32, 100];
 #[derive(Default, Debug)]
 pub(super) struct Enemy {
     pub kind: u8,
-    pub armor:i32,
-    pub hunter:Option<usize>,
-    pub shatter:Option<(usize,i32)>,
+    pub armor: i32,
+    pub hunter: Option<usize>,
+    pub shatter: Option<(usize, i32)>,
     pub x: f32,
     pub y: f32,
     x0: f32,
@@ -33,7 +33,14 @@ pub(super) struct Enemy {
     clock: i32,
     pub fire: [i32; 4],
     pub poison: [i32; 4],
-    pub layers: VecDeque<(usize, i32)>,
+    pub dots: Vec<Dot>,
+}
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Dot {
+    pub owner: usize,
+    pub card: Option<usize>,
+    pub poison: bool,
+    pub layers: i32,
 }
 impl Enemy {
     pub fn dist2(&self, b: &Self) -> f32 {
@@ -53,28 +60,39 @@ impl Enemy {
             _ => false,
         }
     }
-    pub fn ignite(&mut self, u: usize, layers: i32) {
-        if !self.live() || layers <= 0 {
+    pub fn add_dot(&mut self, mut dot: Dot) {
+        if !self.live() || dot.layers <= 0 {
             return;
         }
-        self.fire[u] += layers;
-        if let Some((owner, n)) = self.layers.back_mut() {
-            if *owner == u {
-                *n += layers;
-                return;
-            }
+        let total = if dot.poison {
+            &mut self.poison[dot.owner]
+        } else {
+            &mut self.fire[dot.owner]
+        };
+        dot.layers = dot.layers.min(10_000_000 - *total);
+        if dot.layers <= 0 {
+            return;
         }
-        self.layers.push_back((u, layers));
+        *total += dot.layers;
+        if let Some(old) = self
+            .dots
+            .iter_mut()
+            .find(|d| d.owner == dot.owner && d.card == dot.card && d.poison == dot.poison)
+        {
+            old.layers += dot.layers;
+        } else {
+            self.dots.push(dot);
+        }
     }
 
-    fn decay(&mut self) {
-        if let Some((u, n)) = self.layers.front_mut() {
-            self.fire[*u] -= 1;
-            *n -= 1;
-            if *n <= 0 {
-                self.layers.pop_front();
-            }
-        }
+    #[cfg(test)]
+    pub fn ignite(&mut self, owner: usize, layers: i32) {
+        self.add_dot(Dot {
+            owner,
+            card: None,
+            poison: false,
+            layers,
+        });
     }
 
     pub fn slow_by(&mut self, percent: i32, until: i32) {
@@ -110,7 +128,7 @@ impl Enemy {
         FpEnemy {
             id: (id + 1) as u32,
             kind: self.kind,
-            armor:self.armor,
+            armor: self.armor,
             x: self.x,
             y: self.y,
             hp: self.hp,
@@ -125,11 +143,18 @@ impl Enemy {
 }
 
 pub(super) fn spawn(day: u8, count: usize, seed: u64, level: u8, rng: &mut StdRng) -> Vec<Enemy> {
-    spawn_with_hunts(day,count,seed,level,rng,&[])
+    spawn_with_hunts(day, count, seed, level, rng, &[])
 }
-pub(super) fn spawn_with_hunts(day:u8,count:usize,seed:u64,level:u8,rng:&mut StdRng,hunters:&[usize])->Vec<Enemy>{
-    let mut plan = data::wave(day, seed, level >= 5);
-    plan[4]+=hunters.len() as u8;
+pub(super) fn spawn_with_hunts(
+    day: u8,
+    count: usize,
+    seed: u64,
+    level: u8,
+    rng: &mut StdRng,
+    hunters: &[usize],
+) -> Vec<Enemy> {
+    let mut plan = data::encounter(day, seed, level);
+    plan[4] += hunters.len() as u8;
     let life = data::level_hp(day, count, level);
     let mut order = Vec::new();
     // Front armour, rams, interleaved healers/drummers, then the swarm.
@@ -151,11 +176,12 @@ pub(super) fn spawn_with_hunts(day:u8,count:usize,seed:u64,level:u8,rng:&mut Std
             .iter()
             .enumerate()
             .filter(|(_, k)| **k == kind as usize)
-            .skip(if kind==4{hunters.len()}else{0})
+            .skip(if kind == 4 { hunters.len() } else { 0 })
             .map(|(i, _)| i)
             .choose(rng)
     });
-    let mut owners=hunters.iter().copied();
+    let mut boss_index = 0;
+    let mut owners = hunters.iter().copied();
     order
         .into_iter()
         .enumerate()
@@ -168,22 +194,30 @@ pub(super) fn spawn_with_hunts(day:u8,count:usize,seed:u64,level:u8,rng:&mut Std
                 13. + col as f32 * 9. / ((plan.iter().sum::<u8>() as usize).div_ceil(6)) as f32
                     + rng.gen_range(-0.2..0.2)
             };
-            let y = if k >= 5 {
+            let y = if k >= 5 && plan[k] > 1 {
+                boss_index += 1;
+                if boss_index == 1 {
+                    3.5
+                } else {
+                    8.5
+                }
+            } else if k >= 5 {
                 6.
             } else {
                 1. + row as f32 * 2. + rng.gen_range(-0.32..0.32)
             };
             let hp = life[k];
-            let hunter=if k==4{owners.next()}else{None};
+            let hunter = if k == 4 { owners.next() } else { None };
             Enemy {
-                hunter,armor:data::ARMOR[k],
+                hunter,
+                armor: data::ARMOR[k],
                 kind: k as u8,
                 x,
                 y,
                 x0: x,
                 y0: y,
                 y1: if k >= 5 {
-                    6.
+                    y
                 } else {
                     1. + ((row + 2 + col % 3) % 6) as f32 * 2.
                 },
@@ -196,7 +230,7 @@ pub(super) fn spawn_with_hunts(day:u8,count:usize,seed:u64,level:u8,rng:&mut Std
                     * (1. + 0.01 * f32::from(level)),
                 hp,
                 max_hp: hp,
-                elite: hunter.is_some() || elite==Some(i),
+                elite: hunter.is_some() || elite == Some(i),
                 freeze: -20,
                 frozen_at: -20,
                 ..Enemy::default()
@@ -214,12 +248,14 @@ impl BattleSim {
             if !m.live() || m.freeze > t || t == 0 {
                 continue;
             }
-            if let Some((owner,hp))=m.shatter.take(){
-                let damage=(hp-m.hp)*3/10;
-                self.hurt(owner,0,i,damage,2,false);
-                if !self.mobs[i].live(){continue;}
+            if let Some((owner, hp)) = m.shatter.take() {
+                let damage = (hp - m.hp) * 3 / 10;
+                self.hurt(owner, 0, i, damage, 2, false);
+                if !self.mobs[i].live() {
+                    continue;
+                }
             }
-            let m=&mut self.mobs[i];
+            let m = &mut self.mobs[i];
             m.clock += 1;
             let speed = m.speed
                 * (1. - m.slowness(t) as f32 * 0.01)
@@ -234,9 +270,9 @@ impl BattleSim {
             if m.x <= 0. {
                 m.hp = 0;
                 let cost = BREACH[m.kind as usize];
-                let absorbed=self.shield.min(cost);
-                self.shield-=absorbed;
-                self.wall=(self.wall-cost+absorbed).max(0);
+                let absorbed = self.shield.min(cost);
+                self.shield -= absorbed;
+                self.wall = (self.wall - cost + absorbed).max(0);
                 self.fx_at(0, 0, 7, i, cost, false);
                 if self.wall == 0 {
                     return;
@@ -310,21 +346,35 @@ impl BattleSim {
         if self.tick == 0 || self.tick % 10 != 0 {
             return;
         }
-        // Snapshot before dealing damage so transferred embers wait for the next pulse.
-        let old: Vec<_> = self.mobs.iter().map(|m| m.fire).collect();
-        for (i, layers) in old.into_iter().enumerate() {
-            for (u, layers) in layers.into_iter().take(self.players.len()).enumerate() {
-                if layers > 0 && self.mobs[i].live() {
-                    self.hurt(u, 0, i, layers, 8, false);
+        // Snapshot sources before damage. Spread from a kill starts next pulse.
+        let snapshot: Vec<_> = self.mobs.iter().map(|m| m.dots.clone()).collect();
+        for (i, dots) in snapshot.into_iter().enumerate() {
+            for dot in dots {
+                if !self.mobs[i].live() {
+                    break;
                 }
-                let poison = self.mobs[i].poison[u];
-                if self.tick % 20 == 0 && poison > 0 && self.mobs[i].live() {
-                    self.hurt(u, 0, i, poison, 9, false);
+                if dot.poison && self.tick % 20 != 0 {
+                    continue;
+                }
+                self.element_hit(dot.owner, dot.card, i, dot.layers, dot.poison);
+                let m = &mut self.mobs[i];
+                // Round loss up so the last layer eventually expires.
+                let loss = (dot.layers + 9) / 10;
+                let total = if dot.poison {
+                    &mut m.poison[dot.owner]
+                } else {
+                    &mut m.fire[dot.owner]
+                };
+                *total -= loss;
+                if let Some(active) = m
+                    .dots
+                    .iter_mut()
+                    .find(|d| d.owner == dot.owner && d.card == dot.card && d.poison == dot.poison)
+                {
+                    active.layers -= loss;
                 }
             }
-            if layers.iter().sum::<i32>() > 0 {
-                self.mobs[i].decay()
-            }
+            self.mobs[i].dots.retain(|d| d.layers > 0);
         }
     }
 }

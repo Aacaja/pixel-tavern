@@ -22,7 +22,7 @@ export const MONSTERS: [name: string, speed: string, breach: string, action: str
     '18s',
     '3',
     '3.5 格内就近保护两只非盾同伴，所受直击伤害降低 40%。',
-    '蓝线所连目标可用溅射、火伤打。',
+    '冻结铁盾虫可暂停保护。溅射能绕过保护。',
   ],
   [
     '蜜蜂医师',

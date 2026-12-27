@@ -35,7 +35,7 @@ fn run(sim: &mut BattleSim) -> FpBattleFrame {
 
 #[test]
 fn all_nights_spawn_on_tick_zero_and_scale_to_real_seats() {
-    for advanced in [false, true] {
+    for level in [0, 10] {
         for n in 1..=4 {
             for i in 0..12 {
                 let mut sim = BattleSim::at_level(
@@ -43,19 +43,27 @@ fn all_nights_spawn_on_tick_zero_and_scale_to_real_seats() {
                     100,
                     &vec![FpSeatView::default(); n],
                     77,
-                    if advanced { 10 } else { 0 },
+                    level,
                 );
                 let frame = sim.step();
                 if i == 0 {
-                    assert_eq!(frame.enemies.len(), 7);
-                    assert!(frame.enemies.iter().all(|m| m.hp == 35 * n as i32));
+                    assert_eq!(frame.enemies.len(), if level == 10 { 10 } else { 7 });
+                    let expected = (35 * n as i32 * (100 + i32::from(level) * 3) + 50) / 100;
+                    assert!(frame.enemies.iter().all(|m| m.hp == expected));
+                }
+                if matches!(i, 3 | 6 | 9 | 11) {
+                    let bosses = frame.enemies.iter().filter(|m| m.kind >= 5).count();
+                    assert_eq!(bosses, if level == 10 { 2 } else { 1 });
                 }
                 if i == 11 {
                     let boss = frame.enemies.iter().find(|m| m.kind == 8).unwrap();
-                    assert_eq!(boss.hp, if advanced { 82000 } else { 60000 } * 5 * n as i32);
+                    assert_eq!(
+                        boss.hp,
+                        if level == 10 { 390000 } else { 300000 } * n as i32
+                    );
                 }
-                let preview = data::wave(i as u8 + 1, 77, advanced);
-                let hp = data::level_hp(i as u8 + 1, n, if advanced { 10 } else { 0 });
+                let preview = data::encounter(i as u8 + 1, 77, level);
+                let hp = data::level_hp(i as u8 + 1, n, level);
                 assert!(frame
                     .enemies
                     .iter()
@@ -92,7 +100,7 @@ fn all_nights_spawn_on_tick_zero_and_scale_to_real_seats() {
 fn empty_range_allows_firing_without_on_hit_procs() {
     let s = seat(
         &[(0, 1, 1), (2, 16, 1), (3, 2, 1), (4, 8, 3), (6, 9, 1)],
-        &["K07","K21"],
+        &["K07", "K21"],
     );
     let mut sim = BattleSim::new(0, 100, &[s], 3);
     let frame = run(&mut sim);
@@ -102,7 +110,7 @@ fn empty_range_allows_firing_without_on_hit_procs() {
     let p = &sim.players[0];
     assert_eq!(p.hits, 0);
     assert!(p.bonus > 0);
-    assert_eq!(p.crit,0);
+    assert_eq!(p.crit, 0);
     assert_eq!(p.deck[3].rounds, 0);
     assert!(p.deck[4].rounds > 0);
 }
@@ -111,7 +119,7 @@ fn empty_range_allows_firing_without_on_hit_procs() {
 fn doubled_shots_require_a_single_weapon() {
     let mut s = seat(&[(0, 1, 1), (2, 18, 0)], &["K01"]);
     let p = Turret::new(&s, 6.);
-    assert_eq!(p.firing_stats(0).shots,12);
+    assert_eq!(p.firing_stats(0).shots, 12);
     s.deck.push(FpItem {
         slot: 3,
         code: "B08".to_string(),
@@ -119,7 +127,7 @@ fn doubled_shots_require_a_single_weapon() {
         ..FpItem::default()
     });
     let p = Turret::new(&s, 6.);
-    assert_eq!(p.firing_stats(0).shots,6);
+    assert_eq!(p.firing_stats(0).shots, 6);
 }
 
 #[test]
@@ -147,7 +155,7 @@ fn one_player_can_ignite_anothers_oil() {
     let m = &sim.mobs[0];
     assert_eq!(m.oil, 0);
     assert_eq!(m.fire, [0, 6, 0, 0]);
-    assert_eq!(m.hp, m.max_hp - 12);
+    assert_eq!(m.hp, m.max_hp - 10);
     assert_eq!(sim.players[1].reactions, 1);
 }
 
@@ -232,14 +240,11 @@ fn cooldown_cap_relics_and_enchant_replacement() {
 
 #[test]
 fn empty_slots_break_a_link_and_triggered_shots_do_not_recurse() {
-    let s = seat(
-        &[(0, 2, 1), (1, 16, 1), (2, 2, 1), (3, 9, 1)],
-        &["K21"],
-    );
+    let s = seat(&[(0, 2, 1), (1, 16, 1), (2, 2, 1), (3, 9, 1)], &["K21"]);
     let mut sim = BattleSim::new(0, 100, &[s.clone()], 17);
     run(&mut sim);
     assert!(sim.players[0].deck[3].rounds > 0);
-    assert!(sim.players[0].deck[0].bonus>0);
+    assert!(sim.players[0].deck[0].bonus > 0);
     assert!(sim.players[0].deck.iter().all(|c| c.dropped == 0));
     let mut cut = s;
     cut.deck[2].slot += 1;
@@ -250,35 +255,42 @@ fn empty_slots_break_a_link_and_triggered_shots_do_not_recurse() {
 }
 
 #[test]
-fn burn_fifo_and_poison_share_a_clock_but_keep_credit() {
+fn burn_and_poison_decay_by_source_and_keep_credit() {
     let mut sim = BattleSim::new(4, 100, &[FpSeatView::default(), FpSeatView::default()], 13);
     let m = &mut sim.mobs[0];
     m.ignite(1, 2);
     m.ignite(0, 4);
-    m.poison[1] += 5;
+    m.add_dot(Dot {
+        owner: 1,
+        poison: true,
+        layers: 5,
+        card: None,
+    });
     for _ in 0..21 {
         sim.step();
     }
-    assert_eq!(sim.mobs[0].fire, [4, 0, 0, 0]);
-    assert_eq!(sim.players[0].damage, 8);
+    assert_eq!(sim.mobs[0].fire, [2, 0, 0, 0]);
+    assert_eq!(sim.players[0].damage, 6);
     assert_eq!(sim.players[1].damage, 8);
 }
 
 #[test]
 fn bosses_resist_freezing_and_freeze_alone_cannot_swing_a_hammer() {
-    let loadout = seat(&[(0,37,1)], &[]);
+    let loadout = seat(&[(0, 37, 1)], &[]);
     let mut boss = BattleSim::new(4, 100, &[loadout.clone()], 60);
     for _ in 0..105 {
         boss.step();
     }
-    boss.freeze(0,0,20);
+    boss.freeze(0, 0, 20);
     assert_eq!(boss.mobs[0].slowness(105), 30);
     assert_eq!(boss.players[0].deck[0].rounds, 0);
     let mut wave = BattleSim::new(1, 100, &[loadout], 60);
     for _ in 0..105 {
         wave.step();
     }
-    for i in 0..wave.mobs.len(){wave.freeze(0,i,20);}
+    for i in 0..wave.mobs.len() {
+        wave.freeze(0, i, 20);
+    }
     wave.step();
     assert_eq!(wave.players[0].deck[0].rounds, 0);
     assert_eq!(wave.players[0].kills, 0);
@@ -305,7 +317,7 @@ fn hammer_stores_left_activations_until_the_right_timer_fires() {
         sim.step();
     }
     assert_eq!(sim.step().turrets[0].progress[1], 1.);
-    for _ in 31..=40 {
+    for _ in 31..=60 {
         sim.step();
     }
     assert_eq!(sim.players[0].deck[1].counter, 0);
@@ -319,8 +331,8 @@ fn hammer_stores_left_activations_until_the_right_timer_fires() {
     );
     let before = sim.players[0].damage;
     sim.step();
-    assert_eq!(sim.players[0].damage - before, 6 * (95 - data::ARMOR[5]));
-    for (left, right, slot, hits) in [(36, 10, 3, 1), (10, 36, 4, 0)] {
+    assert_eq!(sim.players[0].damage - before, 6 * 81);
+    for (left, right, slot, hits) in [(10, 14, 3, 1), (10, 14, 4, 0)] {
         let mut sim = BattleSim::new(
             4,
             100,
@@ -393,7 +405,7 @@ fn beams_feed_drums_and_furnaces_use_teammates_fire_without_consuming_it() {
     sim.mobs[0].ignite(0, 12);
     sim.players[1].deck[0].loaded = 60;
     sim.step();
-    assert_eq!(sim.players[1].damage, 60 + 2 * 12);
+    assert_eq!(sim.players[1].damage, 50);
     assert_eq!(sim.mobs[0].fire, [12, 0, 0, 0]);
 }
 
@@ -417,20 +429,23 @@ fn sniper_multiplies_the_flat_modified_panel() {
         for _ in 0..106 {
             sim.step();
         }
-        assert_eq!(sim.players[0].damage, 40 * 5 * i32::from(q)-data::ARMOR[5]);
+        assert_eq!(sim.players[0].damage, 170 * i32::from(q));
     }
 }
 
 #[test]
 fn player_count_is_locked_at_nightfall_and_kills_are_shared() {
-    let mut s = seat(&[(0, 1, 3), (2, 18, 2), (3, 4, 3)], &[ "K10"]);
+    let mut s = seat(&[(0, 1, 3), (2, 18, 2), (3, 4, 3)], &["K10"]);
     s.bonus = 1800;
-    let p = seat(&[], &[ "K10"]);
+    let p = seat(&[], &["K10"]);
     let mut sim = BattleSim::new(3, 100, &[s, p], 20);
     let end = run(&mut sim);
     assert!(sim.elite_killed().is_some());
     assert_eq!(end.turrets[1].kills, 0);
-    assert_eq!(sim.players[1].counts[Event::Kill as usize],end.turrets[0].kills as i32);
+    assert_eq!(
+        sim.players[1].counts[Event::Kill as usize],
+        end.turrets[0].kills as i32
+    );
     assert_eq!(sim.players[0].bonus, 1800 + sim.players[1].bonus);
 }
 
@@ -438,7 +453,7 @@ fn player_count_is_locked_at_nightfall_and_kills_are_shared() {
 fn four_seats_keep_shot_feedback_even_in_dense_barrages() {
     let s = seat(
         &[(0, 4, 3), (2, 4, 3), (4, 4, 3), (6, 4, 3), (8, 4, 3)],
-        &["K20","K07","K09"],
+        &["K20", "K07", "K09"],
     );
     let mut sim = BattleSim::new(12, 100, &vec![s; 4], 12);
     let mut saw_shots = false;
@@ -618,6 +633,7 @@ fn same_tick_freezes_use_longest_duration_without_skipping_immunity() {
 #[test]
 fn dps_tracks_three_seconds_per_seat_while_total_keeps_actual_hits() {
     let mut sim = BattleSim::new(4, 100, &vec![FpSeatView::default(); 4], 7);
+    sim.mobs[0].armor = 0;
     for t in 0..=100 {
         if t == 10 {
             sim.hurt(0, 1, 0, 30, 1, false);
@@ -647,13 +663,20 @@ fn dps_tracks_three_seconds_per_seat_while_total_keeps_actual_hits() {
 }
 
 #[test]
-fn hit_growth_and_ammo_count_each_timer(){
-    let mut sim=BattleSim::new(12,100,&[seat(&[(0,10,1),(1,2,2)],&["K09","K10"])],1);
-    for _ in 0..67{sim.step();}
-    let p=&sim.players[0];
-    assert_eq!(p.crit,2);
-    assert_eq!(p.firing_stats(0).shots,2);
-    assert_eq!(p.firing_stats(1).shots,2);
+fn hit_growth_and_ammo_count_each_timer() {
+    let mut sim = BattleSim::new(
+        12,
+        100,
+        &[seat(&[(0, 10, 1), (1, 2, 2)], &["K09", "K10"])],
+        1,
+    );
+    for _ in 0..67 {
+        sim.step();
+    }
+    let p = &sim.players[0];
+    assert_eq!(p.crit, 2);
+    assert_eq!(p.firing_stats(0).shots, 2);
+    assert_eq!(p.firing_stats(1).shots, 2);
 }
 
 #[test]
@@ -662,7 +685,7 @@ fn haste_needs_a_weapon_to_scale_and_fireworks_cannot_chain_each_other() {
     assert!(p.buff(0, true, 5, 0) && p.buff(0, true, 5, 0));
     assert_eq!(p.bonus, 0);
     assert!(p.buff(1, true, 5, 0) && p.buff(1, true, 5, 0));
-    assert_eq!(p.deck[1].bonus,10);
+    assert_eq!(p.deck[1].bonus, 10);
     let mut s = seat(&[(0, 2, 1), (1, 43, 1), (3, 43, 1)], &[]);
     s.crit = 100;
     let mut sim = BattleSim::new(12, 100, &[s], 3);
@@ -678,7 +701,7 @@ fn enchant_conversion_and_echo_work_for_weapons_and_elements() {
     for (id, enchant, hit, fire, poison) in [
         (2, "E03", 64, 0, 0),
         (2, "E02", 32, 0, 7),
-        (32, "E01", 3, 4, 4),
+        (32, "E01", 12, 12, 12),
         (12, "E01", 0, 28, 0),
         (12, "E02", 0, 14, 14),
         (33, "E02", 0, 0, 48),
@@ -712,7 +735,7 @@ fn machine_gun_releases_each_rank_and_enchants_every_bullet() {
             sim.step();
         }
         let p = &sim.players[0];
-        assert_eq!((p.shots, p.hits), (count, count));
+        assert_eq!((p.shots, p.hits), (count, count + 1));
         assert_eq!(p.firing_stats(0).fire, if rank < 2 { 1 } else { 2 });
     }
 }
@@ -727,7 +750,10 @@ fn poison_cloud_ticks_six_times_in_place_and_expires() {
     assert_eq!(sim.zones.len(), 1);
     for delta in 1..=60 {
         sim.step();
-        assert_eq!(sim.mobs[0].poison[0], 2 * (delta / 10));
+        assert_eq!(
+            sim.mobs[0].poison[0],
+            2 * (delta / 10) - ((delta + 12) / 20 - 1).max(0)
+        );
     }
     assert!(sim.zones.is_empty());
 }
@@ -735,7 +761,7 @@ fn poison_cloud_ticks_six_times_in_place_and_expires() {
 #[test]
 fn core_observes_both_sides_and_ice_worm_buff_lasts_one_battle() {
     let deck = seat(
-        &[(0, 2, 0), (1, 74, 2), (4, 75, 1), (5, 32, 1), (6, 13, 1)],
+        &[(0, 2, 0), (1, 74, 2), (4, 75, 1), (5, 32, 2), (6, 13, 1)],
         &[],
     );
     let mut sim = BattleSim::new(12, 100, &[deck], 3);
@@ -749,19 +775,21 @@ fn core_observes_both_sides_and_ice_worm_buff_lasts_one_battle() {
         sim.step();
     }
     assert_eq!(sim.players[0].firing_stats(1).poison, 8);
-    assert_eq!(sim.players[0].firing_stats(3).poison, 4);
+    assert_eq!(sim.players[0].firing_stats(3).poison, 8);
     sim.players[0].deck[1].loaded = 100;
     let before = sim.mobs[0].hp;
     sim.step();
-    assert_eq!(before - sim.mobs[0].hp, 18);
+    // The core detonates six stacks at 3x, with the wet target's 10% hit bonus.
+    assert!(sim.mobs[0].wet > sim.tick);
+    assert_eq!(before - sim.mobs[0].hp, 20);
 }
 
 #[test]
-fn fiber_spans_gaps_and_clock_only_hastens_left() {
+fn clock_only_hastens_left() {
     let mut sim = BattleSim::new(
         12,
         100,
-        &[seat(&[(0, 2, 0), (1, 18, 3), (5, 19, 2), (8, 40, 1)], &[])],
+        &[seat(&[(0, 2, 0), (1, 18, 3), (8, 40, 1)], &[])],
         1,
     );
     for i in [0, 1] {
@@ -770,8 +798,8 @@ fn fiber_spans_gaps_and_clock_only_hastens_left() {
     sim.step();
     assert_eq!(sim.players[0].deck[0].haste, 80);
     sim.step();
-    assert_eq!(sim.players[0].deck[3].loaded, 21);
-    assert_eq!(sim.players[0].deck[3].haste, 0);
+    assert_eq!(sim.players[0].deck[2].loaded, 1);
+    assert_eq!(sim.players[0].deck[2].haste, 0);
 }
 
 #[test]
@@ -830,17 +858,17 @@ fn ultimate_combines_three_donors_and_ignites_on_each_projectile() {
     let stats = build.deck[0].ultimate.as_ref().unwrap();
     assert_eq!(
         (stats.damage, stats.shots, stats.fire, stats.cooldown),
-        (260, 8, 14, 3.)
+        (520, 16, 28, 2.)
     );
     let mut sim = BattleSim::new(12, 100, &[build], 34);
     sim.players[0].deck[0].loaded = 60;
     sim.step();
-    assert_eq!(sim.shots.len(), 8);
+    assert_eq!(sim.shots.len(), 16);
     for _ in 0..5 {
         sim.step();
     }
-    assert_eq!(sim.players[0].damage, 8 * (260-data::ARMOR[8]));
-    assert_eq!(sim.mobs[0].fire[0], 8 * 14);
+    assert_eq!(sim.players[0].damage, 16 * 338);
+    assert_eq!(sim.mobs[0].fire[0], 16 * 28);
 }
 
 #[test]
@@ -852,19 +880,19 @@ fn ultimate_refreshes_growing_donors_but_never_copies_another_ultimate() {
         rank: 3,
     });
     let mut p = Turret::new(&build, 6.);
-    assert_eq!(p.firing_stats(0).damage, 335);
-    assert_eq!(p.firing_stats(1).damage, 235);
-    assert_eq!(p.firing_stats(1).fire, 28);
-    assert_eq!(p.firing_stats(1).cd, 60);
-    assert_eq!(p.firing_stats(1).shots, 4);
+    assert_eq!(p.firing_stats(0).damage, 670);
+    assert_eq!(p.firing_stats(1).damage, 470);
+    assert_eq!(p.firing_stats(1).fire, 56);
+    assert_eq!(p.firing_stats(1).cd, 76);
+    assert_eq!(p.firing_stats(1).shots, 8);
     for _ in 0..10 {
         assert!(p.buff(2, false, 5, 0));
     }
-    assert_eq!(p.firing_stats(1).shots, 4);
+    assert_eq!(p.firing_stats(1).shots, 8);
     build.deck.truncate(2);
     let p = Turret::new(&build, 6.);
     let a = p.firing_stats(1);
-    assert_eq!((a.damage, a.shots, a.fire, a.cd), (1, 1, 0, 60));
+    assert_eq!((a.damage, a.shots, a.fire, a.cd), (2, 2, 0, 60));
 }
 
 // Fixed boards isolate positioning and one-card swaps from shop luck.
@@ -887,7 +915,7 @@ fn compare_late_builds() {
             slot += data::size(&format!("B{id:02}"));
         }
         assert_eq!(slot, 10);
-        let mut build = seat(&items, &["K21","K07","K10"]);
+        let mut build = seat(&items, &["K21", "K07", "K10"]);
         build.skills[0].rank = 2;
         build.skills[1].rank = 2;
         for day in [11, 12] {
@@ -908,47 +936,208 @@ fn compare_late_builds() {
 }
 
 #[test]
-fn water_beam_stays_on_and_wets_every_target_in_line(){
-    let mut sim=BattleSim::new(1,100,&[seat(&[(0,76,2)],&[])],12);
-    for m in &mut sim.mobs{m.hp=5000;m.max_hp=5000;}
-    for _ in 0..160 {sim.step();}
-    for m in &mut sim.mobs {m.y=6.;m.freeze=200;}
-    assert_eq!(sim.players[0].hits,0);
-    let first=sim.step();
+fn water_beam_stays_on_and_wets_every_target_in_line() {
+    let mut sim = BattleSim::new(1, 100, &[seat(&[(0, 76, 2)], &[])], 12);
+    for m in &mut sim.mobs {
+        m.hp = 5000;
+        m.max_hp = 5000;
+    }
+    for _ in 0..160 {
+        sim.step();
+    }
+    for m in &mut sim.mobs {
+        m.y = 6.;
+        m.freeze = 200;
+    }
+    assert_eq!(sim.players[0].hits, 0);
+    let first = sim.step();
     assert!(first.turrets[0].beam.is_some());
-    assert_eq!(sim.players[0].hits,7);
-    assert!(sim.mobs.iter().all(|m|m.wet>160));
-    for _ in 0..9 {sim.step();}
-    assert_eq!(sim.players[0].hits,7);
+    assert_eq!(sim.players[0].hits, 7);
+    assert!(sim.mobs.iter().all(|m| m.wet > 160));
+    for _ in 0..9 {
+        sim.step();
+    }
+    assert_eq!(sim.players[0].hits, 7);
     sim.step();
-    assert_eq!(sim.players[0].hits,14);
-    assert_eq!(sim.players[0].deck[0].rounds,1);
+    assert_eq!(sim.players[0].hits, 14);
+    assert_eq!(sim.players[0].deck[0].rounds, 1);
 }
 
 #[test]
-fn ice_worm_freeze_increases_actual_core_dose_and_metronome_supports_chemicals(){
-    let mut sim=BattleSim::new(1,100,&[seat(&[(0,74,2),(3,75,1),(4,16,1),(5,15,0)],&[])],48);
-    sim.players[0].deck[1].loaded=120;
-    let first=sim.step();
-    assert_eq!(first.turrets[0].toxins[0],8);
-    assert!(first.enemies.iter().any(|m|m.flags&8!=0));
-    sim.players[0].deck[3].loaded=60;
-    let frame=sim.step();
-    assert_eq!(frame.enemies.iter().map(|e|e.poison).sum::<i32>(),6+8+8);
+fn ice_worm_freeze_increases_actual_core_dose_and_metronome_supports_chemicals() {
+    let mut sim = BattleSim::new(
+        1,
+        100,
+        &[seat(&[(0, 74, 2), (3, 75, 1), (4, 16, 1), (5, 15, 0)], &[])],
+        48,
+    );
+    sim.players[0].deck[1].loaded = 120;
+    let first = sim.step();
+    assert_eq!(first.turrets[0].toxins[0], 8);
+    assert!(first.enemies.iter().any(|m| m.flags & 8 != 0));
+    sim.players[0].deck[3].loaded = 60;
+    let frame = sim.step();
+    assert_eq!(
+        frame.enemies.iter().map(|e| e.poison).sum::<i32>(),
+        6 + 8 + 8
+    );
     assert!(frame.turrets[0].haste[3]);
 }
 
 #[test]
-fn train_motor_and_repeats_obey_four_tick_floor(){
-    let mut s=seat(&[(0,68,3),(3,70,3),(4,18,3),(5,10,3),(6,22,3)],&["K19","K20","K05"]);
-    s.deck[0].enchant="E12".into();
-    let mut sim=BattleSim::new(0,100,&[s],5);
-    let mut last=[-4;5];
-    for tick in 0..600{
+fn train_motor_and_repeats_obey_four_tick_floor() {
+    let mut s = seat(
+        &[(0, 68, 3), (3, 70, 3), (4, 18, 3), (5, 10, 3), (6, 22, 3)],
+        &["K19", "K20", "K05"],
+    );
+    s.deck[0].enchant = "E12".into();
+    let mut sim = BattleSim::new(0, 100, &[s], 5);
+    let mut last = [-4; 5];
+    for tick in 0..600 {
         sim.step();
-        for (prev,c) in last.iter_mut().zip(&sim.players[0].deck){
-            if c.last==tick {assert!(tick-*prev>=4);*prev=tick;}
+        for (prev, c) in last.iter_mut().zip(&sim.players[0].deck) {
+            if c.last == tick {
+                assert!(tick - *prev >= 4);
+                *prev = tick;
+            }
         }
     }
-    assert!(sim.players[0].bonus>=5);
+    assert!(sim.players[0].bonus >= 5);
+}
+
+#[test]
+fn crit_pulses_respect_armor_and_feed_array() {
+    let mut s = seat(&[(0, 77, 2), (3, 79, 1), (5, 81, 1), (7, 78, 1)], &[]);
+    s.crit = 100;
+    let mut sim = BattleSim::new(4, 100, &[s], 14);
+    sim.mobs[0].armor = 40;
+    for poison in [false, true] {
+        sim.mobs[0].add_dot(Dot {
+            owner: 0,
+            card: Some(2),
+            layers: 100,
+            poison,
+        });
+    }
+    sim.tick = 20;
+    let frame = sim.step();
+    assert_eq!(frame.turrets[0].damage, 120 + 200);
+    assert_eq!(frame.turrets[0].hits, 2);
+    assert_eq!(sim.players[0].deck[0].loaded, 81);
+    assert_eq!(frame.turrets[0].panels[1].damage, 16);
+    assert_eq!(frame.turrets[0].panels[2].fire, 7);
+    assert_eq!((frame.enemies[0].poison, frame.enemies[0].burn), (90, 90));
+}
+#[test]
+fn wet_poison_hits_trigger_conduction_and_crit_growth_once() {
+    let mut sim = BattleSim::new(4, 100, &[seat(&[(0, 32, 2)], &["K10", "K16"])], 9);
+    sim.mobs[0].armor = 0;
+    sim.wet(0, 0, 40);
+    sim.element_hit(0, Some(0), 0, 100, true);
+    assert_eq!(sim.players[0].damage, 110 + 55);
+    assert_eq!(sim.players[0].hits, 1);
+    assert_eq!(sim.players[0].crit, 1);
+}
+
+#[test]
+fn death_spreads_half_and_pulse_waits_until_next_second() {
+    let mut sim = BattleSim::new(1, 100, &[seat(&[], &["K14"])], 9);
+    sim.step();
+    sim.mobs[0].add_dot(Dot {
+        owner: 0,
+        card: None,
+        layers: 21,
+        poison: true,
+    });
+    sim.mobs[0].hp = 1;
+    sim.tick = 20;
+    sim.step();
+    assert_eq!(sim.mobs[1].poison[0], 10);
+    assert_eq!(sim.players[0].hits, 1);
+}
+#[test]
+fn battery_excludes_water_and_ice_worm_fires_once() {
+    let mut sim = BattleSim::new(
+        4,
+        100,
+        &[seat(
+            &[
+                (0, 2, 1),
+                (2, 20, 3),
+                (3, 76, 2),
+                (6, 75, 2),
+                (7, 33, 2),
+                (9, 24, 0),
+            ],
+            &[],
+        )],
+        9,
+    );
+    sim.players[0].deck[0].loaded = 60;
+    sim.step();
+    sim.step();
+    assert!(sim.players[0].deck[2].channel.is_none());
+    sim.wet(0, 0, 40);
+    sim.wet(0, 0, 40);
+    assert_eq!(sim.players[0].panel(4).poison, 16);
+    let mut ring = BattleSim::new(4, 100, &[seat(&[(0, 75, 2), (1, 33, 2)], &["K04"])], 9);
+    ring.wet(0, 0, 40);
+    assert_eq!(ring.players[0].panel(1).poison, 16);
+}
+#[test]
+fn hive_volley_and_live_panel_grow_together() {
+    for rank in [2, 3] {
+        let mut sim = BattleSim::new(12, 100, &[seat(&[(0, 71, rank)], &[])], 42);
+        let mut fired = 0;
+        for count in 4..=6 {
+            while sim.tick % 80 != 0 || sim.tick == 0 {
+                sim.step();
+            }
+            let frame = sim.step();
+            fired += count;
+            assert_eq!(frame.turrets[0].shots, fired);
+            assert_eq!(sim.shots.len(), count as usize);
+            assert_eq!(frame.turrets[0].panels[0].shots, count as i32 + 1);
+        }
+    }
+}
+
+#[test]
+fn guillotine_fires_two_projectiles_and_drum_hastens_one_timer_per_crit() {
+    for rank in [2, 3] {
+        let mut s = seat(
+            &[(0, 84, rank), (2, 83, rank), (3, 77, 2), (6, 80, rank)],
+            &[],
+        );
+        s.crit = 100;
+        let mut sim = BattleSim::new(12, 100, &[s], 12);
+        sim.mobs[0].armor = 0;
+        for _ in 0..81 {
+            sim.step();
+        }
+        assert_eq!(sim.shots.len(), 2);
+        for _ in 0..12 {
+            sim.step();
+        }
+        let p = &sim.players[0];
+        assert_eq!(p.damage, if rank == 2 { 560 } else { 1260 });
+        assert_eq!(p.weapon_hastes, 2);
+        assert_eq!(p.crit, 105 + 10 * i32::from(rank));
+    }
+}
+
+#[test]
+fn oil_pool_renews_oil_after_consumption() {
+    let mut sim = BattleSim::new(4, 100, &[seat(&[(0, 11, 3)], &[])], 42);
+    sim.players[0].deck[0].loaded = 80;
+    for _ in 0..23 {
+        sim.step();
+    }
+    assert!(sim.mobs[0].oil > sim.tick);
+    sim.mobs[0].oil = 0;
+    for _ in 0..10 {
+        sim.step();
+    }
+    assert!(sim.mobs[0].oil > sim.tick);
+    assert_eq!(sim.step().oil_zones.len(), 1);
 }

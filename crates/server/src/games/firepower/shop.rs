@@ -11,8 +11,8 @@ fn in_shop(shop:&str,code:&str,card:&Card)->bool{
         "武器店"=>weapon(code),
         "小型店"=>card.size==1,
         "中型店"=>card.size==2,
-        "化工店"=>matches!(code,"B11"|"B12"|"B13"|"B15"|"B28"|"B29"|"B30"|"B31"|"B32"|"B33"|"B34"|"B35"|"B38"|"B72"|"B74"|"B75"|"B76"),
-        "机械店"=>matches!(code,"B01"|"B04"|"B08"|"B09"|"B14"|"B16"|"B17"|"B18"|"B19"|"B20"|"B22"|"B25"|"B27"|"B39"|"B46"|"B65"|"B68"|"B69"|"B70"|"B71"|"B73"),
+        "化工店"=>matches!(code,"B11"|"B12"|"B13"|"B15"|"B28"|"B29"|"B30"|"B31"|"B32"|"B33"|"B34"|"B35"|"B38"|"B72"|"B74"|"B75"|"B76"|"B36"|"B78"|"B81"|"B88"),
+        "机械店"=>matches!(code,"B01"|"B04"|"B08"|"B09"|"B14"|"B16"|"B17"|"B18"|"B20"|"B22"|"B25"|"B27"|"B39"|"B46"|"B65"|"B68"|"B69"|"B70"|"B71"|"B73"|"B77"|"B80"|"B83"|"B85"|"B86"|"B87"),
         _=>true
     }
 }
@@ -26,9 +26,9 @@ impl Player {
             let fits=|k:&&String|self.owned().any(|b|match k.as_str(){
                 "K02"=>width(b)==1 && weapon(&b.code),
                 "K03"=>width(b)==3,
-                "K13"=>matches!(b.code.as_str(),"B12"|"B28"|"B30"|"B72")||b.enchant=="E01",
-                "K14"|"K17"=>matches!(b.code.as_str(),"B32"|"B33"|"B74")||b.enchant=="E02",
-                "K15"|"K16"|"K18"=>matches!(b.code.as_str(),"B13"|"B38"|"B75"|"B76")||b.enchant=="E06",
+                "K13"=>matches!(b.code.as_str(),"B12"|"B28"|"B30"|"B72"|"B81")||b.enchant=="E01",
+                "K14"|"K17"=>matches!(b.code.as_str(),"B32"|"B33"|"B74"|"B88")||b.enchant=="E02",
+                "K15"|"K16"|"K18"=>matches!(b.code.as_str(),"B13"|"B36"|"B38"|"B75"|"B76")||b.enchant=="E06",
                 "K21"=>matches!(b.code.as_str(),"B16"|"B18"|"B22")||b.enchant=="E09",
                 "K07"|"K09"|"K10"|"K11"|"K12"=>gun(&b.code),
                 _=>false,
@@ -90,8 +90,8 @@ impl Player {
         let mut event=self.roll_event(day);
         // At most one enchantment roll per day. Echo occupies only the
         // rare diamond outcome, including when there is just one target.
-        if day >= 2 && stop == self.enchant_stop && self.rng.gen_bool(0.20) {
-            let echo = day >= 7 && self.rng.gen_bool(0.05);
+        if day >= 6 && stop == self.enchant_stop && self.rng.gen_bool(0.20) {
+            let echo = day >= 9 && self.rng.gen_bool(0.05);
             let eligible: Vec<_> = pool()
                 .iter()
                 .filter(|(code, c)| {
@@ -132,8 +132,7 @@ impl Player {
             id,
             code,
             rank,
-            price,enchant: enchant.clone(),
-            targets: if !enchant.is_empty(){self.targets(&enchant,0,self.day)}else{targets},
+            price,enchant,targets,
         })
     }
     pub fn visit(&mut self, index: u8) -> Result<(), String> {

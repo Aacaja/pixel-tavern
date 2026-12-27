@@ -212,7 +212,9 @@ impl FirepowerEngine {
                 self.lost = 0;
                 self.repaired = 0;
                 for p in &mut self.players {
-                    p.begin_day(self.day)
+                    p.begin_day(self.day);
+                    let tax=u16::from(self.ascension>=2)+u16::from(self.ascension>=7);
+                    p.seat.gold=p.seat.gold.saturating_sub(tax);
                 }
             }
             _ => return false,
@@ -353,12 +355,17 @@ impl GameEngine for FirepowerEngine {
             wall:(self.wall+self.players.iter().map(|p|p.repair).sum::<i32>()).min(FP_WALL_MAX_HP),
             me: me.map(|i| i as u8),
             seats: self.seats(),
-            personal: me.map(|i| self.players[i].personal.clone()),
+            personal: me.map(|i|{
+                let player=&self.players[i];
+                let mut personal=player.personal.clone();
+                if self.stage==FpStage::Prep{personal.previews=player.previews();}
+                personal
+            }),
             advanced: self.ascension > 0,
             ascension: self.ascension,
             can_set_difficulty: false,
             wave: {
-                let mut wave=data::wave(self.day,self.seed,self.ascension>=5);
+                let mut wave=data::encounter(self.day,self.seed,self.ascension);
                 if self.stage!=FpStage::Report {wave[4]+=self.players.iter().filter(|p|p.seat.hunt).count() as u8;}
                 wave.to_vec()
             },
