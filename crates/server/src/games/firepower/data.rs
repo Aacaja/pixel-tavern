@@ -21,6 +21,9 @@ pub fn pool() -> &'static BTreeMap<String, Card> {
             .expect("invalid Firepower catalog")
     })
 }
+pub fn width(item: &FpItem) -> u8 {
+    size(&item.code).saturating_sub(u8::from(item.compact)).max(1)
+}
 pub fn size(code: &str) -> u8 {
     pool().get(code).map_or(1, |c| c.size)
 }
@@ -103,7 +106,7 @@ pub fn gun(code: &str) -> bool {
             | "B69"
             | "B70"
             | "B71"
-            | "B72"
+            | "B72" | "B76"
     )
 }
 pub fn weapon(code: &str) -> bool {
@@ -114,27 +117,9 @@ pub fn accepts(b: &FpItem, code: &str) -> bool {
     if !id.starts_with('B') || (code.starts_with('J') && b.loot.len() >= 3) || b.enchant == code {
         return false;
     }
-    let cd = gun(id)
-        || matches!(
-            id,
-            "B11"
-                | "B12"
-                | "B13"
-                | "B15"
-                | "B18"
-                | "B22"
-                | "B28"
-                | "B31"
-                | "B33"
-                | "B38"
-                | "B68"
-                | "B30"
-                | "B74"
-        );
+    let cd = timed(id);
     match code {
-        "E01" | "E02" | "E03" => weapon(id) || matches!(id, "B12" | "B28" | "B30" | "B33" | "B74"),
-        "E06" | "E07" => weapon(id),
-        "E09" | "E12" => cd || weapon(id) || matches!(id, "B16" | "B17" | "B19" | "B35" | "B46"),
+        "E01" | "E02" | "E03" | "E06" | "E07" | "E09" | "E12" => true,
         "J10" => gun(id),
         "J01" | "J03" | "J09" => weapon(id),
         "J02" => cd && id != "B69",
@@ -146,10 +131,10 @@ pub fn accepts(b: &FpItem, code: &str) -> bool {
             id,
             "B03" | "B04" | "B08" | "B11" | "B33" | "B35" | "B37" | "B55"
         ),
-        "J11" => id == "B38",
+        "J11" => matches!(id,"B38"|"B75"),
         "J13" => matches!(id, "B06" | "B52"),
         "J14" => matches!(id, "B11" | "B15") || b.enchant == "E07",
-        "J15" => id == "B13" || b.enchant == "E06",
+        "J15" => matches!(id,"B13"|"B76") || b.enchant == "E06",
         "J16" => id == "B14",
         _ => false,
     }
@@ -219,11 +204,7 @@ pub fn elite(day: u8, seed: u64) -> Option<u8> {
         _ => None,
     }
 }
-pub fn legacy(kind: u8) -> &'static str {
-    match kind {
-        2 => "L02",
-        3 => "S04",
-        4 => "S05",
-        _ => "L03",
-    }
+pub fn timed(id: &str) -> bool {
+    gun(id) || matches!(id, "B11"|"B12"|"B13"|"B15"|"B18"|"B22"|"B28"|"B30"|"B31"|"B33"|"B38"|"B68"|"B74"|"B75")
 }
+pub const ARMOR: [i32;9] = [0,4,0,1,2,3,8,4,10];

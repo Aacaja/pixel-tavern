@@ -18,9 +18,10 @@ interface View {
 interface Point { x: number; y: number }
 interface Enemy extends Point {
   id: number; kind: number; hp: number; max_hp: number; guard: number | null;
-  flags: number; burn: number; poison: number; timer: number;
+  armor?: number; flags: number; burn: number; poison: number; timer: number;
 }
 export interface Turret extends Point {
+  toxins?: number[]; beam?: [number,number];
   seat: number; manual: boolean; focus: number | null; haste: boolean[]; progress: number[];
   damage: number; dps: number; shots: number; kills: number; reactions: number;
 }
@@ -29,6 +30,7 @@ interface Event extends Point {
   value: number; crit: boolean;
 }
 export interface Frame {
+  shield?: number;
   time: number; wall: number; poison_zones?: [number,number,number][]; enemies: Enemy[]; turrets: Turret[]; fx: Event[]; done: boolean;
 }
 interface Actor extends Point {
@@ -383,6 +385,14 @@ export class FirepowerCanvasRenderer {
         line(g,a.x,a.y,guard.x,guard.y,'#79d8ff',2);
       }
     }
+    for (const t of f?.turrets ?? []) {
+      if (!t.beam) continue;
+      const y = towerY(t.seat, this.skins.length);
+      const endX = X + DX * t.beam[0], endY = Y + DY * t.beam[1];
+      line(g, X, y, endX, endY, '#0086d483', 38);
+      line(g, X, y, endX, endY, '#3cdfffdb', 21);
+      line(g, X, y, endX, endY, '#dffeff', 8 + Math.sin(now / 75) * 2);
+    }
     const own=f?.turrets.find(t=>t.seat===this.view?.me);
     const focus=this.manual()?null:own?.focus;
     for (const a of byDepth) {
@@ -516,6 +526,16 @@ export class FirepowerCanvasRenderer {
       g.fillRect(left,y0,bar,3);
       g.fillStyle=k===3?'#ffce49':'#82ffb2';
       g.fillRect(left,y0,Math.round(bar*ratio),3);
+    }
+    if (m.armor && (boss || elite || m.id === this.hovered || m.hp < m.max_hp)) {
+      g.save();
+      g.fillStyle = '#162942';
+      g.fillRect(left + bar + 1, top - 4, 22, 15);
+      g.fillStyle = '#bdeaff';
+      g.font = 'bold 13px sans-serif';
+      g.textAlign = 'center';
+      g.fillText(String(m.armor), left + bar + 12, top + 8);
+      g.restore();
     }
     if (elite) {
       const cx=x-8;

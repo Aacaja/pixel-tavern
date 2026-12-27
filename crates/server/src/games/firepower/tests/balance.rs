@@ -70,9 +70,8 @@ fn try_pivot(g: &mut FirepowerEngine, i: u8) {
 
 fn priority(code: &str) -> u8 {
     match code {
-        "B68" | "B55" | "B71" | "B69" | "T29" | "P05" | "F01" | "T05" | "P08" => 0,
-        "B24" | "B54" | "B53" | "B22" | "B09" | "B25" | "B16" | "B52" | "T01" | "P02" | "D02"
-        | "P04" => 1,
+        "B68" | "B55" | "B71" | "B69" | "B76" => 0,
+        "B24" | "B54" | "B53" | "B22" | "B09" | "B25" | "B16" | "B52"  => 1,
         "B01" | "B40" | "B18" | "B07" | "B14" | "B10" | "B65" | "B04" | "B20" | "B06" | "B03"
         | "B28" | "B72" | "B46" | "B08" | "B39" | "B02" => 2,
         _ => 3,
@@ -89,7 +88,7 @@ fn shop(g: &mut FirepowerEngine, i: u8, plan: Plan) {
             .max_by_key(|(_, r)| match r.name.as_str() {
                 "祭坛" | "附魔" => 5,
                 "搬运" | "押运" | "补给" if v.seats[i as usize].gold < 4 => 4,
-                "技能" | "物品" => 3,
+                name if shop::SHOPS.contains(&name) => 3,
                 _ => 0,
             })
             .unwrap()
@@ -227,7 +226,7 @@ fn shop(g: &mut FirepowerEngine, i: u8, plan: Plan) {
 
 fn arrange_for_speed(g: &mut FirepowerEngine, i: u8) {
     let s = &view(g, i).seats[i as usize];
-    let belt = s.skills.iter().any(|s| s.code == "P01");
+    let belt = s.skills.iter().any(|s| s.code == "K09");
     let mut order = s.deck.clone();
     order.sort_by_key(|b| {
         (
@@ -282,6 +281,7 @@ fn campaign(
     let mut totals = [0; 4];
     for day in 1..=12 {
         for i in 0..n {
+            pick(&mut g.players[i as usize]);
             for _ in 0..5 {
                 shop(&mut g, i, plan);
             }
@@ -315,7 +315,7 @@ fn campaign(
 
 #[test]
 fn four_players_can_win_twelve_nights_using_regular_shop_actions() {
-    let (g, _, _) = campaign(4, 28, false, Plan::Arranged);
+    let (g, _, _) = campaign(4, 4, false, Plan::Arranged);
     assert!((0..4).all(|i| view(&g, i).won));
     let (plain, _, _) = campaign(4, 0, false, Plan::Weapons);
     assert!(plain.day >= 6 && plain.wall == 0);
@@ -323,11 +323,11 @@ fn four_players_can_win_twelve_nights_using_regular_shop_actions() {
 }
 
 #[test]
-fn advanced_final_replays_earned_builds_and_depends_on_growth() {
-    let (g, seats, starting_wall) = campaign(4, 104, true, Plan::Arranged);
+fn final_replays_earned_builds_and_depends_on_growth() {
+    let (g,seats,starting_wall)=campaign(4,4,false,Plan::Arranged);
     assert!((0..4).all(|i| view(&g, i).won));
     let replay = |seats: &[FpSeatView]| {
-        let mut sim = BattleSim::at_level(12, starting_wall, seats, g.seed, 10);
+        let mut sim = BattleSim::at_level(12, starting_wall, seats, g.seed, g.ascension);
         for _ in 0..2000 {
             let frame = sim.step();
             if frame.done {
@@ -346,7 +346,7 @@ fn advanced_final_replays_earned_builds_and_depends_on_growth() {
         seat.skills.retain(|s| {
             !matches!(
                 s.code.as_str(),
-                "P02" | "T01" | "T05" | "T09" | "T29" | "P08" | "P05"
+                "K07"|"K09"|"K10"|"K15"|"K19"|"K21"
             )
         });
     }

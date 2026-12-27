@@ -8,7 +8,7 @@ impl BattleSim {
         if !m.live() {
             return;
         }
-        let end = self.tick + duration + 2 * self.players[u].skills.get("X05");
+        let end = self.tick + duration;
         if m.boss() {
             m.slow_by(30, end);
             return;
@@ -23,7 +23,8 @@ impl BattleSim {
             return;
         }
         m.freeze = end;
-        m.frozen_at = self.tick;
+        m.frozen_at=self.tick;
+        m.shatter=self.players[u].skills.has("K18").then_some((u,m.hp));
         self.ice_worm(u);
         self.players[u].event(Event::Freeze, self.tick);
         self.fx_at(u, 38, 1, i, 0, false);
@@ -46,18 +47,37 @@ impl BattleSim {
         }
     }
 
-    fn wet(&mut self, u: usize, i: usize, duration: i32) {
+    pub(super) fn wet(&mut self, u: usize, i: usize, duration: i32) {
         self.mobs[i].wet = self.mobs[i].wet.max(self.tick + duration);
         self.ice_worm(u);
+        let p=&mut self.players[u];
+        p.wet_count+=1;
+        if p.skills.has("K15") && p.wet_count%5==0 {
+            let targets:Vec<_>=self.alive.iter().copied().filter(|&k|self.mobs[k].live()&&self.mobs[k].wet>self.tick).take(2).collect();
+            for k in targets{self.freeze(u,k,20);}
+        }
     }
 
+    fn toxin(&mut self,u:usize,i:usize,amount:i32){
+        if amount<=0{return;}
+        let double=self.players[u].skills.has("K14")&&self.alive.iter().filter(|&&k|self.mobs[k].live()).count()==1;
+        self.mobs[i].poison[u]=(self.mobs[i].poison[u]+amount*if double{2}else{1}).min(10_000_000);
+    }
+    fn elements(&mut self,u:usize,i:usize,a:Stats,primary:bool){
+        match a.enchant{
+            6=>{self.wet(u,i,a.wet);self.mobs[i].slow_by(20,self.tick+20);}
+            7=>{self.oil(u,i,a.oil);self.mobs[i].slow_by(20,self.tick+20);}
+            _=>()
+        }
+        let convert=self.players[u].skills.has("K17");
+        let poison=if a.poison>0 && (primary||a.enchant==2){a.poison+self.players[u].poison}else{0};
+        let fire=if a.fire>0 && (primary||a.enchant==1){a.fire+self.players[u].fire}else{0};
+        self.toxin(u,i,poison+if convert{fire}else{0});
+        let amount=fire+if convert{poison}else{0};
+        if amount>0 {self.ignite(u,i,a,amount);}
+    }
     pub(super) fn apply_elements(&mut self, u: usize, i: usize, a: Stats) {
-        if a.poison > 0 {
-            self.mobs[i].poison[u] += a.poison + self.players[u].poison;
-        }
-        if a.fire > 0 {
-            self.ignite(u, i, a);
-        }
+        self.elements(u,i,a,true);
         if a.effect_damage > 0 && self.mobs[i].live() {
             self.hurt(u, a.id, i, a.effect_damage, 1, false);
         }
@@ -88,9 +108,9 @@ impl BattleSim {
         self.zones.retain(|z| self.tick - z.created < 60);
     }
 
-    fn oil(&mut self, u: usize, i: usize, duration: i32) {
+    fn oil(&mut self, _u: usize, i: usize, duration: i32) {
         let m = &mut self.mobs[i];
-        let n = 20 + self.players[u].skills.get("X06") * 5;
+        let n = 20;
         m.viscosity = if m.oil > self.tick {
             m.viscosity.max(n)
         } else {
@@ -99,8 +119,7 @@ impl BattleSim {
         m.oil = m.oil.max(self.tick + duration);
     }
 
-    fn ignite(&mut self, u: usize, i: usize, a: Stats) {
-        let amount = a.fire + self.players[u].fire;
+    fn ignite(&mut self, u: usize, i: usize, a: Stats,amount:i32) {
         self.mobs[i].ignite(u, amount);
         let p = &mut self.players[u];
         p.event(Event::Ignite, self.tick);
@@ -108,7 +127,7 @@ impl BattleSim {
             return;
         }
         self.mobs[i].oil = 0;
-        let explosion = 12 + p.explosion_damage;
+        let explosion = 12;
         p.event(Event::Explosion, self.tick);
         for j in 0..p.deck.len() {
             if p.deck[j].spec.id == 30 {
@@ -122,21 +141,20 @@ impl BattleSim {
                 c.queue(self.tick + 1, Proc::Fire(Some(i)));
             }
         }
-        let radius = 1. + p.skills.get("X03") as f32 * 0.25;
-        let bonus = p.skills.value("S06", [2, 3, 4, 6]);
-        let wildfire = if p.skills.has("X20") { 10 } else { 0 };
-        self.fx_at(u, a.id, 2, i, 0, false);
-        for j in self.near(i, radius) {
-            self.hurt(u, a.id, j, explosion, 1, false);
-            if self.mobs[i].dist2(&self.mobs[j]) <= 1. {
-                self.mobs[j].ignite(u, wildfire + if j != i { bonus } else { 0 });
+        let spread=p.skills.has("K13");
+        self.fx_at(u,a.id,2,i,0,false);
+        for j in self.near(i,1.){
+            self.hurt(u,a.id,j,explosion,1,false);
+            if spread && !self.mobs[j].live(){
+                let layers=self.mobs[j].fire.iter().sum();
+                for k in self.near(j,2.75){self.mobs[k].ignite(u,layers);}
             }
         }
     }
 
     /// Count a direct hit, including bounces, exactly once. Indirect damage never
     /// traverses this path. The next-tick queue breaks trigger cycles.
-    fn record_hit(&mut self, u: usize, source: Option<usize>, crit: bool) -> bool {
+    fn record_hit(&mut self, u: usize, source: Option<usize>, crit: bool) {
         let p = &mut self.players[u];
         p.hits += 1;
         p.event(Event::Hit, self.tick);
@@ -161,11 +179,6 @@ impl BattleSim {
                 _ => (),
             }
         }
-        if source.is_some() {
-            p.non_bounce_hits += 1;
-            return p.skills.proc("S07", p.non_bounce_hits, [14, 10, 8, 6]);
-        }
-        false
     }
 
     /// Return the unamplified, non-critical main damage for splash and conduction.
@@ -196,53 +209,31 @@ impl BattleSim {
             damage += a.poisoned + poison.min(a.poisoned * 2);
         }
         let mut multiplier = if a.id == 40 { (a.q * 5) as f32 } else { 1. };
-        if round == 1 {
-            multiplier *= 1. + 0.25 * p.skills.get("X09") as f32
-        }
-        if p.skills.has("F03") {
-            multiplier *= 0.7
-        }
-        if crit {
-            multiplier *= p.crit_mult as f32 + p.crit_growth as f32 / 100.
-        }
-        if a.id == 54 && m.x <= 3. {
-            multiplier *= 2.
-        }
-        if m.boss() {
-            multiplier *= 1. + 0.1 * p.skills.get("X12") as f32
-        }
-        if 4 * m.hp < m.max_hp {
-            multiplier *= 1. + 0.15 * p.skills.get("X11") as f32
-        }
+        if p.skills.has("K01")&&p.deck.iter().filter(|c|c.spec.weapon()).count()==1{multiplier*=2.;}
+        if p.skills.has("K08")&&a.base_cd>=80{multiplier*=1.+a.base_cd as f32*0.01;}
+        if crit {multiplier*=2.+if p.skills.has("K10"){(a.crit+p.crit-100).max(0) as f32*0.02}else{0.};}
+        if a.id==54 && m.x<=3.{multiplier*=2.;}
+        if !primary && a.pierce>1{multiplier*=1.5;}
         if wet {
             multiplier *= 1.1
         }
         if protected {
-            multiplier *= 0.6 + p.skills.value("S02", [20, 30, 40, 40]) as f32 * 0.01
+            multiplier*=0.6;
         }
-        let armor = match m.kind {
-            1 => 1,
-            6 => 3,
-            8 => 2,
-            _ => 0,
-        };
-        damage = ((damage as f32 * multiplier).round() as i32 - (armor - a.ignore).max(0)).max(1);
-
-        let bleeding = p.skills.get("S03");
-        let trip = p.skills.value("S05", [0, 30, 40, 50]);
-        let m = &mut self.mobs[i];
-        m.no_heal = m.no_heal.max(self.tick + 20 * bleeding);
-        if m.charging() && trip > 0 {
-            m.slow_by(trip, self.tick + 20)
-        }
+        let piercing=p.skills.has("K11");
+        if piercing && m.armor==0{multiplier*=1.3;}
+        let armor=if piercing{m.armor/2}else{m.armor};
+        damage=((damage as f32*multiplier).round() as i32-(armor-a.ignore).max(0)).max(1);
+        let m=&mut self.mobs[i];
+        if piercing{m.armor=(m.armor-1).max(0);}
         if a.id == 36 {
             m.slow_by(40, self.tick + 40)
         }
-        let extra = self.record_hit(u, Some(card), crit);
+        self.record_hit(u, Some(card), crit);
         self.hurt(u, a.id, i, damage, 1, crit);
 
         if a.id == 14 && wet {
-            let count = (a.arcs + self.players[u].skills.get("X04")) as usize;
+            let count = a.arcs as usize;
             let targets: Vec<_> = self
                 .near(i, 2.75)
                 .into_iter()
@@ -251,56 +242,29 @@ impl BattleSim {
                 .collect();
             if !targets.is_empty() {
                 self.players[u].reactions += 1;
-                self.players[u].electric += self.players[u].skills.value("P06", [3, 5, 8, 12]);
                 for j in targets {
                     self.hurt(u, a.id, j, base, 3, false);
                 }
             }
         }
 
-        match a.enchant {
-            6 => {
-                self.wet(u, i, a.wet);
-                self.mobs[i].slow_by(20, self.tick + 20);
+        self.elements(u,i,a,primary);
+        if wet && self.players[u].skills.has("K16"){
+            let targets:Vec<_>=self.near(i,3.5).into_iter().filter(|&j|j!=i && self.mobs[j].wet>self.tick).take(2).collect();
+            if targets.is_empty(){self.hurt(u,a.id,i,(damage+1)/2,3,false);}
+            for j in targets{self.hurt(u,a.id,j,damage*4/5,3,false);}
+        }
+        if primary && self.players[u].skills.has("K12"){
+            let other=self.near(i,30.).into_iter().find(|&j|j!=i);
+            if let Some(j)=other{
+                self.record_hit(u,None,false);
+                self.hurt(u,a.id,j,damage,3,false);
+            }else if self.mobs[i].live(){
+                self.record_hit(u,None,false);
+                self.hurt(u,a.id,i,(damage+1)/2,3,false);
             }
-            7 => {
-                self.oil(u, i, a.oil);
-                self.mobs[i].slow_by(20, self.tick + 20);
-            }
-            _ => (),
-        }
-        if (primary || a.enchant == 1) && a.fire > 0 {
-            self.ignite(u, i, a);
-        }
-        if self.mobs[i].live() && a.poison > 0 && (primary || a.enchant == 2) {
-            self.mobs[i].poison[u] += a.poison + self.players[u].poison;
-        }
-        if extra {
-            self.bounce(s, i, 15)
         }
         base
-    }
-
-    fn bounce(&mut self, s: Shot, i: usize, damage: i32) {
-        let Some(j) = self.near(i, 30.).into_iter().find(|&j| j != i) else {
-            return;
-        };
-        let id = 0;
-        self.fx_at(s.u, id, 3, j, 0, false);
-        self.players[s.u].shots += 1;
-        self.shots.push(Shot {
-            flight: Flight::Ricochet,
-            spec: Stats {
-                id,
-                damage,
-                ..Stats::default()
-            },
-            target: Some(j),
-            ray: None,
-            start: self.tick,
-            due: self.tick + 2,
-            ..s
-        });
     }
 
     fn continue_bounce(&mut self, s: Shot, i: usize, crit: bool, visited: u128) {
@@ -339,17 +303,12 @@ impl BattleSim {
             self.continue_bounce(s, i, crit, visited);
             return;
         }
-        if matches!(s.flight, Flight::Ricochet) {
-            self.record_hit(u, None, false);
-            self.hurt(u, a.id, i, a.damage, 1, false);
-            return;
-        }
         if !a.weapon() {
             self.fx_at(u, a.id, if a.radius > 0. { 2 } else { 1 }, i, 0, false);
             match a.id {
                 11 => {
                     for j in self.near(i, a.radius) {
-                        self.oil(u, j, a.oil)
+                        self.oil(u, j, a.oil);self.apply_elements(u,j,a);
                     }
                 }
                 12 | 30 => self.apply_elements(u, i, a),
@@ -361,6 +320,7 @@ impl BattleSim {
                         let j = self.alive[index];
                         if (self.mobs[j].y - y).abs() < width && self.mobs[j].live() {
                             self.wet(u, j, a.wet);
+                            if a.enchant!=6{self.apply_elements(u,j,a);}else{self.mobs[j].slow_by(20,self.tick+20);}
                             remaining -= 1;
                             if remaining == 0 {
                                 break;
@@ -368,7 +328,7 @@ impl BattleSim {
                         }
                     }
                 }
-                15 => self.oil(u, i, a.oil),
+                15 => {self.oil(u,i,a.oil);self.apply_elements(u,i,a);},
                 28 => {
                     let cap = 5;
                     let targets: Vec<_> = if s.ray.is_some() {
@@ -398,7 +358,7 @@ impl BattleSim {
                 }
                 35 => {
                     for j in self.near(i, a.radius) {
-                        self.hurt(u, a.id, j, a.effect_damage, 1, false)
+                        self.apply_elements(u,j,a)
                     }
                 }
                 _ => (),
@@ -406,16 +366,11 @@ impl BattleSim {
             return;
         }
         let p = &self.players[u];
-        let mut chance = a.crit + p.crit;
-        if self.mobs[i].hp == self.mobs[i].max_hp {
-            chance += p.skills.value("X10", [20, 40, 70, 100])
-        }
-        let crit = (s.round == 1 && p.skills.has("X18")) || s.roll < chance;
+        let crit=s.roll<a.crit+p.crit;
         let y = p.y;
         let base = self.direct(s, i, crit, true);
         if a.radius > 0. {
             self.fx_at(u, a.id, 2, i, 0, false);
-            let mut splash = false;
             for j in self.near(i, a.radius) {
                 if j != i {
                     self.hurt(
@@ -430,11 +385,7 @@ impl BattleSim {
                         1,
                         false,
                     );
-                    splash = true;
                 }
-            }
-            if splash {
-                self.players[u].deck[card].bonus += self.players[u].skills.get("P04") * 6
             }
         }
         if a.pierce > 1 {
@@ -450,7 +401,7 @@ impl BattleSim {
                     j != i
                         && m.live()
                         && m.x >= self.mobs[i].x
-                        && ((m.y - y) * dx - m.x * dy).abs() < 0.65
+                        && ((m.y - y) * dx - m.x * dy).abs() < 1.15
                 })
                 .take((a.pierce - 1) as usize)
                 .collect();

@@ -20,7 +20,7 @@ pub(super) fn preview_combat_stats(seat: &mut FpSeatView) {
     let turret = Turret::new(seat, 0.);
     for (i, item) in seat.deck.iter_mut().enumerate() {
         let a = turret.firing_stats(i);
-        if a.weapon() || a.poison > 0 || a.fire > 0 {
+        if a.weapon() || a.poison > 0 || a.fire > 0 || a.cd>0 {
             item.ultimate = Some(protocol::FpUltimate {
                 damage: if a.weapon() {
                     a.damage + turret.bonus
@@ -59,7 +59,6 @@ struct Shot {
 #[derive(Debug, Clone, Copy)]
 enum Flight {
     Main,
-    Ricochet,
     Return { crit: bool },
     // A wave has at most 72 persistent indices. No target can be struck twice.
     Bounce { crit: bool, visited: u128 },
@@ -87,6 +86,8 @@ struct PoisonZone {
 pub struct BattleSim {
     rng: StdRng,
     wall: i32,
+    shield:i32,
+    hunts:Vec<bool>,
     tick: i32,
     practice: bool,
     elite: Option<u8>,
@@ -111,7 +112,9 @@ impl BattleSim {
         // by players earlier in the run.
         let mut rng = StdRng::seed_from_u64(seed ^ (u64::from(day) << 48));
         let count = seats.len().clamp(1, 4);
-        let mobs = swarm::spawn(day, count, seed, level, &mut rng);
+        let hunters:Vec<_>=seats.iter().enumerate().filter(|(_,s)|s.hunt && day!=0).map(|(i,_)|i).collect();
+        let mut mobs=if hunters.is_empty(){swarm::spawn(day,count,seed,level,&mut rng)}else{swarm::spawn_with_hunts(day,count,seed,level,&mut rng,&hunters)};
+        if seats.iter().any(|s|s.oil_start){for m in &mut mobs{m.oil=40;m.viscosity=20;}}
         let players = seats
             .iter()
             .take(count)
@@ -124,7 +127,7 @@ impl BattleSim {
             .collect();
         Self {
             rng,
-            wall,
+            wall,shield:seats.iter().map(|s|s.shield).sum(),hunts:vec![false;count],
             tick: 0,
             practice: day == 0,
             elite: None,
@@ -223,6 +226,7 @@ impl BattleSim {
         if !self.mobs[i].live() || damage <= 0 {
             return;
         }
+        let damage=if self.mobs[i].freeze>self.tick && self.players[u].skills.has("K18"){damage.saturating_mul(3)}else{damage};
         let amount = damage.min(self.mobs[i].hp);
         self.players[u].damage += amount;
         self.mobs[i].hp -= amount;
@@ -232,37 +236,16 @@ impl BattleSim {
         }
         self.fx_at(u, weapon, 6, i, 0, false);
         self.players[u].kills += 1;
-        if self.mobs[i].elite {
-            self.elite = Some(self.mobs[i].kind)
+        if let Some(owner)=self.mobs[i].hunter{self.hunts[owner]=true;}
+        else if self.mobs[i].elite {self.elite=Some(self.mobs[i].kind);}
+        for p in &mut self.players{
+            if p.focus==Some(i){p.focus=None;}
+            p.event(Event::Kill,self.tick);
         }
-        let mut next = None;
-        for (owner, p) in self.players.iter_mut().enumerate() {
-            if p.focus == Some(i) {
-                p.focus = None
-            }
-            p.event(Event::Kill, self.tick);
-            if self.mobs[i].poison[owner] > 0 {
-                p.poison_kills += 1;
-                if p.skills.proc("P07", p.poison_kills, [5, 4, 3, 2]) {
-                    p.poison += 1
-                }
-            }
-            let transfer = self.mobs[i].fire[owner] * p.skills.get("S08") / 4;
-            if transfer > 0 {
-                let recipient = next.get_or_insert_with(|| {
-                    self.alive
-                        .iter()
-                        .copied()
-                        .filter(|&j| self.mobs[j].live())
-                        .min_by(|&a, &b| {
-                            self.mobs[i]
-                                .dist2(&self.mobs[a])
-                                .total_cmp(&self.mobs[i].dist2(&self.mobs[b]))
-                        })
-                });
-                if let Some(j) = *recipient {
-                    self.mobs[j].ignite(owner, transfer)
-                }
+        if self.players.iter().any(|p|p.skills.has("K14")){
+            let poison=self.mobs[i].poison;
+            for j in self.near(i,3.5).into_iter().take(3){
+                for (value,n) in self.mobs[j].poison.iter_mut().zip(poison){*value=(*value+n).min(10_000_000);}
             }
         }
     }
@@ -311,7 +294,8 @@ impl BattleSim {
             .iter()
             .enumerate()
             .map(|(u, p)| FpTurret {
-                seat: u as u8,
+                seat:u as u8, beam:p.beam,hits:p.hits,hastes:p.weapon_hastes,
+                toxins:(0..p.deck.len()).map(|i|{let n=p.firing_stats(i).poison;if n>0{n+p.poison}else{0}}).collect(),
                 x: p.aim.0,
                 y: p.aim.1,
                 manual: p.manual,
@@ -358,6 +342,7 @@ impl BattleSim {
             .collect();
         self.tick += 1;
         FpBattleFrame {
+            shield:self.shield,hunts:self.hunts.clone(),
             poison_zones: self.zones.iter().map(|z| [z.x, z.y, z.radius]).collect(),
             time: t as f32 * FP_TICK_DT,
             wall: self.wall,

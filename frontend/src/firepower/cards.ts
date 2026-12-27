@@ -7,6 +7,9 @@ export type Rank = { code: string; rank: number };
 export type Item = Rank & {
   id: number;
   slot: number;
+  compact?: boolean;
+  machined?: boolean;
+  extra_shots?: number;
   enchant: string;
   loot: Rank[];
   damage: number;
@@ -26,14 +29,25 @@ export type Seat = {
   stop: number;
   deck: Item[];
   skills: Rank[];
+  choices?: Rank[];
+  income?: number;
+  shield?: number;
+  hunt?: boolean;
+  drill?: boolean;
+  chemicals?: number;
+  oil_start?: boolean;
   bonus: number;
   crit: number;
   damage: number;
 };
-export type Offer = Rank & { id: number; price: number; targets: number[] };
+export type Offer = Rank & { id: number; price: number; enchant?: string; targets: number[] };
 export type Personal = {
   routes: { name: string; quality?: number; preview: Rank[] }[];
   offers: Offer[];
+  event_options?: string[];
+  event_targets?: number[];
+  event_source?: number;
+  order?: string;
   bag: Item[];
   tray: Item[];
   reroll: boolean;
@@ -51,6 +65,7 @@ export type View = {
   advanced?: boolean;
   ascension?: number;
   wave: number[];
+  armor?: number[];
   wave_hp?: number[];
   elite: number | null;
   report: Frame | null;
@@ -80,7 +95,7 @@ export const esc = (value: string) =>
     .replaceAll('"', '&quot;');
 export const mark = (s: string) => esc(s).replace(/[+−-]?\d+(?:\.\d+)?%?/g, '<em>$&</em>');
 export const isSkill = (code: string) => !['B', 'J', 'E'].includes(code[0]);
-export const span = (r: Rank) => catalog[r.code]?.size ?? 1;
+export const span = (r: Rank & { compact?: boolean }) => Math.max(1, (catalog[r.code]?.size ?? 1) - Number(!!r.compact));
 export const label = (r: Rank) => catalog[r.code]?.name ?? r.code;
 export const desc = (r: Rank) => catalog[r.code]?.desc[r.rank] ?? '';
 export const used = (items: Item[]) => items.reduce((n, item) => n + span(item), 0);
@@ -129,11 +144,11 @@ export const info = (r: Rank) =>
   '">' +
   esc(label(r)) +
   '<small>' +
-  (r.code[0] === 'E' ? '附魔' : grades[r.rank]) +
+  (r.code[0] === 'E' ? '附魔' : isSkill(r.code) ? '技能' : grades[r.rank]) +
   '</small></strong><div>' +
   mark(desc(r)) +
   '</div>';
-const direct = [1, 2, 3, 4, 6, 7, 8, 9, 10, 14, 32, 36, 37, 39, 40, 43, 52, 53, 54, 55, 65, 69, 70, 71, 72];
+const direct = [1, 2, 3, 4, 6, 7, 8, 9, 10, 14, 32, 36, 37, 39, 40, 43, 52, 53, 54, 55, 65, 69, 70, 71, 72, 76];
 const burning = [12, 28, 30, 72];
 const area = [3, 4, 8, 11, 33, 35, 37, 55];
 const num = (r?: Rank) => (r?.code.startsWith('B') ? Number(r.code.slice(1)) : NaN);
@@ -151,6 +166,14 @@ export function suitable(code: string, item: Item): boolean {
   const n = num(item),
     ench = item.enchant;
   switch (code) {
+    case 'E01':
+    case 'E02':
+    case 'E03':
+    case 'E06':
+    case 'E07':
+    case 'E09':
+    case 'E12':
+      return true;
     case 'J01':
     case 'J03':
     case 'J09':
@@ -170,13 +193,13 @@ export function suitable(code: string, item: Item): boolean {
     case 'J10':
       return gun(item);
     case 'J11':
-      return n === 38;
+      return n === 38 || n === 75;
     case 'J13':
       return n === 6 || n === 52;
     case 'J14':
       return n === 11 || n === 15 || ench === 'E07';
     case 'J15':
-      return n === 13 || ench === 'E06';
+      return n === 13 || n === 76 || ench === 'E06';
     case 'J16':
       return n === 14;
     default:
@@ -197,7 +220,7 @@ export function links(item: Item, deck: Item[]) {
     right = num(b);
   switch (num(item)) {
     case 16:
-      return [gun(a) && gun(b), gun(a) && gun(b)];
+      return [!!a && hasTimer(b), !!b && hasTimer(a)];
     case 17: {
       const connected = (weapon(a) || [11, 12, 13, 15, 28, 30, 33, 35].includes(left)) && hasTimer(b);
       return [connected, connected];
@@ -301,18 +324,19 @@ export function metric(r: Piece, seat?: Seat) {
   const loot = (code: string, fn = (q: number) => q + 1) =>
     item?.loot.filter((l) => l.code === code).reduce((s, l) => s + fn(l.rank), 0) ?? 0;
   const [a, b] = item && seat ? neighbors(item, seat.deck) : [];
-  const ench = item?.enchant;
+  const ench = r.enchant;
   const panel = item?.ultimate;
-  if (panel) {
+  if (panel && (panel.damage || panel.fire || panel.poison)) {
     const top = panel.cooldown ? icon('time') + flat(panel.cooldown) + 's' : icon('bolt');
     let bottom = panel.damage ? icon('shot') + panel.damage + (panel.shots > 1 ? '×' + panel.shots : '') : '';
     if (panel.fire) bottom += icon('fire') + panel.fire;
     if (panel.poison) bottom += icon('poison') + panel.poison;
     return { top, bottom: bottom + (ench ? rune(ench) : '') };
   }
+  if (n===76) return {top:icon('time')+'8s',bottom:icon('shot')+(q===2?'45':'85')+(ench?rune(ench):'')};
   if (n===69) return {top:icon('time')+'3s', bottom:icon('star')+'取各项最优值'};
-  const ticks = Math.round(cd(r) * 20);
-  const cooldown = Math.max(Math.ceil(ticks * 0.7), ticks - loot('J02')) / 20;
+  const ticks = Math.round(cd(r) * (item?.machined ? 16 : 20));
+  const cooldown = panel?.cooldown ?? Math.max(Math.ceil(ticks * 0.7), ticks - loot('J02')) / 20;
   const first = rule.split(' · ')[0];
   const top = cooldown
     ? icon('time') + cooldown + 's'

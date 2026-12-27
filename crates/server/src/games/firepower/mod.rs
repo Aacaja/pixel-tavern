@@ -1,6 +1,7 @@
 //! A table has one shared night simulation. During the day only the owner can see
 //! offers, storage, or rewards. A rejected command never partially spends resources.
 mod data;
+mod events;
 mod inventory;
 mod shop;
 mod sim;
@@ -8,10 +9,10 @@ mod sim;
 mod tests;
 
 use protocol::{
-    ActionOutcome, EnginePlayer, FirepowerView, FpAction, FpBattleFrame, FpPersonal, FpRank,
+    ActionOutcome, EnginePlayer, FirepowerView, FpAction, FpBattleFrame, FpPersonal,
     FpSeatView, FpStage, GameAction, GameEngine, GameMode, GameView, FP_WALL_MAX_HP,
 };
-use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
+use rand::{rngs::StdRng, SeedableRng};
 use sim::BattleSim;
 use std::time::Duration;
 
@@ -23,18 +24,14 @@ struct Player {
     day: u8,
     serial: u32,
     rng: StdRng,
-    altars: [u8; 2],
-    contracts: Vec<&'static str>,
-    stops: [u8; 5],
-    recent: Vec<String>,
-    forged: bool,
-    scrap: u8,
+    seen: Vec<String>,
+    mini_shown: bool,
+    enchant_stop: u8,
+    repair: i32,
 }
 
 impl Player {
-    fn new(idx: u8, p: EnginePlayer, mut rng: StdRng) -> Self {
-        let mut contracts = vec!["F01", "F02", "F03"];
-        contracts.shuffle(&mut rng);
+    fn new(idx: u8, p: EnginePlayer, rng: StdRng) -> Self {
         let mut player = Self {
             id: p.device_id,
             seat: FpSeatView {
@@ -47,13 +44,7 @@ impl Player {
             personal: FpPersonal::default(),
             day: 1,
             serial: 0,
-            altars: [rng.gen_range(4..=6), rng.gen_range(8..=10)],
-            contracts,
-            stops: [1, 2, 3, 4, 5],
-            rng,
-            recent: vec![],
-            forged: false,
-            scrap: 0,
+            seen: vec![], mini_shown:false, enchant_stop:0, repair:0, rng,
         };
         player.begin_day(1);
         player
@@ -75,7 +66,20 @@ impl Player {
         if self.seat.ready && !matches!(action, FpAction::Ready { ready: false }) {
             return Err("先取消准备".into());
         }
+        if self.personal.event_source.is_some() && !matches!(action,FpAction::Event{..}|FpAction::Next){
+            return Err("请先完成改造或离开".into());
+        }
+        if !self.seat.choices.is_empty() {
+            let FpAction::Event{choice,..}=action else {return Err("请先选择技能".into())};
+            let pick=self.seat.choices.get(choice as usize).cloned().ok_or("请选择一项技能")?;
+            self.seat.skills.push(pick);
+            self.seat.choices.clear();
+            self.draft();
+            if self.seat.choices.is_empty(){self.routes(self.day);}
+            return Ok(());
+        }
         match action {
+            FpAction::Event{choice,target}=>self.resolve_event(choice,target)?,
             FpAction::Visit { index } => self.visit(index)?,
             FpAction::Reroll => self.reroll()?,
             FpAction::Buy {
@@ -117,6 +121,7 @@ impl Player {
             return Err("至少保留一把读条武器".into());
         }
         self.refresh_targets();
+        self.refresh_event();
         Ok(())
     }
 }
@@ -184,6 +189,9 @@ impl FirepowerEngine {
         }
         match self.stage {
             FpStage::Prep => {
+                for p in &mut self.players {
+                    self.wall=(self.wall+std::mem::take(&mut p.repair)).min(FP_WALL_MAX_HP);
+                }
                 self.sim = Some(BattleSim::at_level(
                     self.day,
                     self.wall,
@@ -227,19 +235,17 @@ impl FirepowerEngine {
             FpStage::Report
         };
         if self.wall > 0 {
-            for p in &mut self.players {
+            for (idx,p) in self.players.iter_mut().enumerate() {
+                let turret=&frame.turrets[idx];
+                if (p.personal.order=="直击" && turret.hits>=30) || (p.personal.order=="加速" && turret.hastes>=10) {
+                    p.seat.gold+=8;
+                }
+                if p.seat.hunt && frame.hunts.get(idx)==Some(&true) {
+                    p.reward_building("旧城遗产",2);
+                }
+                p.seat.hunt=false;
                 self.repaired += p.after_night(self.day);
-                if let Some(kind) = elite {
-                    let code = data::legacy(kind);
-                    let q = if self.day == 3 { 1 } else { 2 };
-                    if let Ok(rank) = p.learn(code, q, self.day) {
-                        p.personal.reward.push(FpRank {
-                            code: code.into(),
-                            rank,
-                        })
-                    } else {
-                        p.seat.gold += 2;
-                    }
+                if elite.is_some() {
                     let loot = data::quality(self.day, &mut p.rng);
                     p.gift(self.day, loot);
                 }
@@ -343,14 +349,19 @@ impl GameEngine for FirepowerEngine {
         GameView::Firepower(FirepowerView {
             stage: self.stage.clone(),
             day: self.day,
-            wall: self.wall,
+            armor:data::ARMOR.to_vec(),
+            wall:(self.wall+self.players.iter().map(|p|p.repair).sum::<i32>()).min(FP_WALL_MAX_HP),
             me: me.map(|i| i as u8),
             seats: self.seats(),
             personal: me.map(|i| self.players[i].personal.clone()),
             advanced: self.ascension > 0,
             ascension: self.ascension,
             can_set_difficulty: false,
-            wave: data::wave(self.day, self.seed, self.ascension >= 5).to_vec(),
+            wave: {
+                let mut wave=data::wave(self.day,self.seed,self.ascension>=5);
+                if self.stage!=FpStage::Report {wave[4]+=self.players.iter().filter(|p|p.seat.hunt).count() as u8;}
+                wave.to_vec()
+            },
             wave_hp: data::level_hp(self.day, self.players.len(), self.ascension).to_vec(),
             elite: data::elite(self.day, self.seed),
             report: self.report.clone(),

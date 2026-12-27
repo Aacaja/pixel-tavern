@@ -1231,3 +1231,21 @@
   font-weight: 400;
   color: var(--team);
 }
+
+.fp-shell .fp-draft {
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  border-color: #d8a357;
+  background: radial-gradient(ellipse at 50% 0%, #514364, #162138 75%);
+}
+.fp-draft img { width: 62px; height: 62px; image-rendering: pixelated; }
+.fp-draft b { color: #ffda91; font-size: 22px; }
+.fp-route > small { display:block; font-size: 17px; line-height: 1.23; color: #d1ebfb; padding: 2px 6px; }
+.fp-event:has(>small) .fp-poster { height: 101px; }
+.fp-event:has(>small) .fp-poster img { max-height: 84px; }
+.fp-services { display:flex; flex-wrap:wrap; justify-content:center; align-content:center; height:168px; gap:9px; overflow:auto; }
+.fp-services .fp-btn { font-size:16px; min-height:42px; padding:4px 8px; }
+.fp-services img { height:29px; max-width:55px; object-fit:contain; }

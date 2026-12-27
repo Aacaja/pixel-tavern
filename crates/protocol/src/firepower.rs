@@ -17,6 +17,7 @@ pub enum FpAction {
     Practice {
         active: bool,
     },
+    Event { choice: u8, #[serde(default)] target: Option<u32> },
     Visit {
         index: u8,
     },
@@ -84,6 +85,9 @@ pub struct FpUltimate {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FpItem {
+    #[serde(default)] pub compact: bool,
+    #[serde(default)] pub machined: bool,
+    #[serde(default)] pub extra_shots: i32,
     pub id: u32,
     pub code: String,
     pub rank: u8,
@@ -102,6 +106,13 @@ pub struct FpItem {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FpSeatView {
+    #[serde(default)] pub income: i16,
+    #[serde(default)] pub chemicals: i32,
+    #[serde(default)] pub drill: bool,
+    #[serde(default)] pub oil_start: bool,
+    #[serde(default)] pub hunt: bool,
+    #[serde(default)] pub shield: i32,
+    #[serde(default)] pub choices: Vec<FpRank>,
     pub seat_idx: u8,
     pub name: String,
     pub avatar: u8,
@@ -120,6 +131,7 @@ pub struct FpSeatView {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FpOffer {
+    #[serde(default)] pub enchant: String,
     pub id: u32,
     pub code: String,
     pub rank: u8,
@@ -138,6 +150,10 @@ pub struct FpRoute {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FpPersonal {
+    #[serde(default)] pub event_targets: Vec<u32>,
+    #[serde(default)] pub event_options: Vec<String>,
+    #[serde(default)] pub event_source: Option<u32>,
+    #[serde(default)] pub order: String,
     pub routes: Vec<FpRoute>,
     pub offers: Vec<FpOffer>,
     pub bag: Vec<FpItem>,
@@ -150,6 +166,7 @@ pub struct FpPersonal {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FirepowerView {
+    #[serde(default)] pub armor: Vec<i32>,
     #[serde(default)]
     pub ascension: u8,
     #[serde(default)]
@@ -180,6 +197,7 @@ pub struct FirepowerView {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FpEnemy {
+    #[serde(default)] pub armor: i32,
     pub id: u32,
     pub kind: u8,
     pub x: f32,
@@ -210,6 +228,10 @@ pub struct FpFx {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FpTurret {
+    #[serde(default)] pub hits: i32,
+    #[serde(default)] pub hastes: i32,
+    #[serde(default)] pub toxins: Vec<i32>,
+    #[serde(default)] pub beam: Option<[f32; 2]>,
     pub seat: u8,
     pub x: f32,
     pub y: f32,
@@ -229,6 +251,8 @@ pub struct FpTurret {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FpBattleFrame {
+    #[serde(default)] pub hunts: Vec<bool>,
+    #[serde(default)] pub shield: i32,
     #[serde(default)]
     pub poison_zones: Vec<[f32; 3]>,
     pub time: f32,

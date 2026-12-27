@@ -8,6 +8,9 @@ const BREACH: [i32; 9] = [2, 3, 2, 2, 6, 16, 28, 32, 100];
 #[derive(Default, Debug)]
 pub(super) struct Enemy {
     pub kind: u8,
+    pub armor:i32,
+    pub hunter:Option<usize>,
+    pub shatter:Option<(usize,i32)>,
     pub x: f32,
     pub y: f32,
     x0: f32,
@@ -107,6 +110,7 @@ impl Enemy {
         FpEnemy {
             id: (id + 1) as u32,
             kind: self.kind,
+            armor:self.armor,
             x: self.x,
             y: self.y,
             hp: self.hp,
@@ -121,7 +125,11 @@ impl Enemy {
 }
 
 pub(super) fn spawn(day: u8, count: usize, seed: u64, level: u8, rng: &mut StdRng) -> Vec<Enemy> {
-    let plan = data::wave(day, seed, level >= 5);
+    spawn_with_hunts(day,count,seed,level,rng,&[])
+}
+pub(super) fn spawn_with_hunts(day:u8,count:usize,seed:u64,level:u8,rng:&mut StdRng,hunters:&[usize])->Vec<Enemy>{
+    let mut plan = data::wave(day, seed, level >= 5);
+    plan[4]+=hunters.len() as u8;
     let life = data::level_hp(day, count, level);
     let mut order = Vec::new();
     // Front armour, rams, interleaved healers/drummers, then the swarm.
@@ -143,9 +151,11 @@ pub(super) fn spawn(day: u8, count: usize, seed: u64, level: u8, rng: &mut StdRn
             .iter()
             .enumerate()
             .filter(|(_, k)| **k == kind as usize)
+            .skip(if kind==4{hunters.len()}else{0})
             .map(|(i, _)| i)
             .choose(rng)
     });
+    let mut owners=hunters.iter().copied();
     order
         .into_iter()
         .enumerate()
@@ -164,7 +174,9 @@ pub(super) fn spawn(day: u8, count: usize, seed: u64, level: u8, rng: &mut StdRn
                 1. + row as f32 * 2. + rng.gen_range(-0.32..0.32)
             };
             let hp = life[k];
+            let hunter=if k==4{owners.next()}else{None};
             Enemy {
+                hunter,armor:data::ARMOR[k],
                 kind: k as u8,
                 x,
                 y,
@@ -184,7 +196,7 @@ pub(super) fn spawn(day: u8, count: usize, seed: u64, level: u8, rng: &mut StdRn
                     * (1. + 0.01 * f32::from(level)),
                 hp,
                 max_hp: hp,
-                elite: elite == Some(i),
+                elite: hunter.is_some() || elite==Some(i),
                 freeze: -20,
                 frozen_at: -20,
                 ..Enemy::default()
@@ -202,6 +214,12 @@ impl BattleSim {
             if !m.live() || m.freeze > t || t == 0 {
                 continue;
             }
+            if let Some((owner,hp))=m.shatter.take(){
+                let damage=(hp-m.hp)*3/10;
+                self.hurt(owner,0,i,damage,2,false);
+                if !self.mobs[i].live(){continue;}
+            }
+            let m=&mut self.mobs[i];
             m.clock += 1;
             let speed = m.speed
                 * (1. - m.slowness(t) as f32 * 0.01)
@@ -216,7 +234,9 @@ impl BattleSim {
             if m.x <= 0. {
                 m.hp = 0;
                 let cost = BREACH[m.kind as usize];
-                self.wall = (self.wall - cost).max(0);
+                let absorbed=self.shield.min(cost);
+                self.shield-=absorbed;
+                self.wall=(self.wall-cost+absorbed).max(0);
                 self.fx_at(0, 0, 7, i, cost, false);
                 if self.wall == 0 {
                     return;
@@ -296,11 +316,6 @@ impl BattleSim {
             for (u, layers) in layers.into_iter().take(self.players.len()).enumerate() {
                 if layers > 0 && self.mobs[i].live() {
                     self.hurt(u, 0, i, layers, 8, false);
-                    let p = &mut self.players[u];
-                    p.burn_ticks += 1;
-                    if p.skills.proc("P03", p.burn_ticks, [0, 4, 3, 2]) {
-                        p.fire += 2
-                    }
                 }
                 let poison = self.mobs[i].poison[u];
                 if self.tick % 20 == 0 && poison > 0 && self.mobs[i].live() {

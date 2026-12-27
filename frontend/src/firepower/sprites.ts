@@ -390,6 +390,7 @@ const rims = [
   ['#53f5ff', '#2772b2', '#ecffff'],
 ];
 const patterns: Record<string, string> = {
+  K: 'wolf four hammer chain motor two bullet clock belt sight steel bounce flame poison ice wire keg blast cell sunrise speed bolt wrench',
   D: 'wolf gust sight keg wing',
   W: 'left right speed clock one two three bolt gem steel wolf four',
   T: 'wing bolt star flame blast ice skull bullet',
@@ -402,6 +403,7 @@ const patterns: Record<string, string> = {
   F: 'two wrench blast',
 };
 const signs: Record<string, string> = {
+  K: 'dmg plus bolt wings spark clock dmg clock plus crit pierce spark fire skull snow bolt fire snow bolt clock dmg wings plus',
   X: 'plus plus fire bolt clock slow clock plus dmg crit dmg dmg plus crit fire plus dmg crit bolt sun snow plus',
   P: 'none none none wood dmg bolt spark skull clock',
   S: 'flag pierce slash wings slow oil spark wing',
@@ -1471,6 +1473,23 @@ function art(cv: HTMLCanvasElement, code: number, q: number, span: number) {
           o(-2, -4, 5, 5, '#d6ff69');
           b(-4, -7, 3, 2, lit);
           for (const x of [-6, 0, 6]) b(x - 1, 6, 3, 4, gold);
+          break;
+        case 76:
+          b(-23, 8, 46, 6, ink);
+          b(-20, 8, 40, 3, '#3987bf');
+          for (const x of [-18, -5, 8]) {
+            b(x, -11, 11, 20, ink);
+            b(x+2, -9, 7, 15, '#2068c6');
+            b(x+2, -8, 7, 5, cyan);
+            b(x+3, -8, 5, 2, lit);
+          }
+          b(-4, -5, 30, 10, ink);
+          b(-3, -3, 31, 6, cyan);
+          b(-2, -2, 32, 2, lit);
+          o(20, 0, 6, 9, ink);
+          o(20, 0, 4, 7, cyan);
+          o(21, 0, 2, 5, lit);
+          spark(28, -6, lit);
           break;
         case 75:
           for (const [x, y] of [[-11, 6], [-7, 3], [-3, 6], [2, 5], [6, 1], [6, -5]]) {
