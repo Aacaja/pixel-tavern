@@ -125,7 +125,6 @@ fn independent_prep_spectator_and_targeted_practice() {
 #[test]
 fn opening_and_auto_upgrade_are_atomic_even_for_stored_items() {
     let mut g = seeded_game(2, 2);
-    assert!(act(&mut g, 0, FpAction::Next).is_err());
     for p in &g.players {
         assert!(p.seat.deck.is_empty());
         assert_eq!(p.personal.location, "武器");
@@ -143,7 +142,6 @@ fn opening_and_auto_upgrade_are_atomic_even_for_stored_items() {
     assert_eq!(g.players[0].seat.gold, 10);
     act(&mut g, 0, buy(offer.id, 0)).unwrap();
     assert!(act(&mut g, 0, buy(offer.id, 0)).is_err());
-    assert!(act(&mut g, 0, FpAction::Sell { id: offer.id }).is_err());
     let p = &mut g.players[0];
     p.seat.gold = 200;
     p.boost(
@@ -187,6 +185,37 @@ fn opening_and_auto_upgrade_are_atomic_even_for_stored_items() {
         p.reroll().unwrap();
         assert!(p.personal.offers.iter().all(|o| o.code != offer.code));
     }
+}
+
+#[test]
+fn no_weapon_required_to_leave_shop_stash_sell_or_fight() {
+    let mut g = seeded_game(2, 2);
+    ready(&mut g, 0);
+    let id = g.players[1].personal.offers[0].id;
+    act(
+        &mut g,
+        1,
+        FpAction::Buy {
+            id,
+            bag: false,
+            slot: Some(0),
+            target: None,
+        },
+    )
+    .unwrap();
+    act(
+        &mut g,
+        1,
+        FpAction::Move {
+            id,
+            bag: true,
+            slot: 0,
+        },
+    )
+    .unwrap();
+    act(&mut g, 1, FpAction::Sell { id }).unwrap();
+    ready(&mut g, 1);
+    night(&mut g);
 }
 
 #[test]

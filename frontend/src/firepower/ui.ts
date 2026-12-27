@@ -709,7 +709,6 @@ export class FirepowerController {
       '<div class="fp-counter"><div class="fp-heading">' +
       icon(event ? 'bag' : 'shop') +
       (event ? '已领取' : esc(routeTitle(p.location))) +
-      (p.location === '武器' && !seat.deck.some(gun) ? '<span>先购买并上阵一把武器</span>' : '') +
       '</div><div class="fp-offers">' +
       (receipt || offers || '<div class="fp-empty">' + icon('check') + ' 已售完</div>') +
       '</div><div class="fp-foot">' +
@@ -922,20 +921,11 @@ export class FirepowerController {
         return this.note('请放入空格，或拖到同级装备升品');
       return this.buy(p, bag, slot);
     }
-    if (
-      p.zone === 'deck' &&
-      bag &&
-      !this.seat.deck.some((i) => i.id !== id && gun(i)) &&
-      !(target && gun(target))
-    )
-      return this.note('请留一把能主动开火的武器');
     this.send({ Move: { id, bag, slot } });
   }
   private sell(p: Pick) {
     const item = p.item;
     if (!('sale' in item)) return;
-    if (p.zone === 'deck' && !this.seat.deck.some((i) => i.id !== item.id && gun(i)))
-      return this.note('请留一把能主动开火的武器');
     this.send({ Sell: { id: item.id } });
   }
   private note(text: string) {

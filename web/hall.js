@@ -160,7 +160,10 @@ function syncFirepowerHost() {
   if (!host) return;
   const fpView = State.screen === 'game' ? State.snapshot?.game_view?.Firepower : null;
   if (fpView && typeof window.QueueHD2D?.mountFirepower === 'function') {
-    host.classList.add('active');
+    if (!host.classList.contains('active')) {
+      host.classList.add('active');
+      fitStage16x9();
+    }
     window.QueueHD2D.mountFirepower(host, {
       sendAction: (fpAct) => sendMsg({ Action: { Firepower: fpAct } }),
       sendAim: (active, x, y) => sendMsg({ FirepowerAim: { active, x, y } }),
@@ -170,6 +173,7 @@ function syncFirepowerHost() {
   } else {
     if (host.classList.contains('active')) {
       host.classList.remove('active');
+      fitStage16x9();
       window.QueueHD2D?.unmountFirepower?.();
     }
   }

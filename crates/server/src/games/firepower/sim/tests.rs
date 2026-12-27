@@ -1085,6 +1085,16 @@ fn battery_excludes_water_and_ice_worm_fires_once() {
     assert_eq!(ring.players[0].panel(1).poison, 16);
 }
 #[test]
+fn one_hit_kill_applies_at_two_seconds() {
+    let mut sim = BattleSim::new(4, 100, &[seat(&[(0, 10, 1)], &["K08"])], 42);
+    sim.mobs[0].armor = 0;
+    for _ in 0..42 {
+        sim.step();
+    }
+    assert_eq!(sim.players[0].damage, 7);
+}
+
+#[test]
 fn hive_volley_and_live_panel_grow_together() {
     for rank in [2, 3] {
         let mut sim = BattleSim::new(12, 100, &[seat(&[(0, 71, rank)], &[])], 42);

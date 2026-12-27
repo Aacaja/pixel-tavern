@@ -92,19 +92,9 @@ impl Player {
             FpAction::Apply { id, target } => self.combine(id, target, self.day)?,
             FpAction::Sell { id } => {
                 let (item, _) = self.take(id)?;
-                if self.day == 1 && self.seat.stop == 1 && !self.owned().any(|b| data::gun(&b.code))
-                {
-                    return Err("请至少保留一把武器".into());
-                }
                 self.seat.gold += item.sale;
             }
             FpAction::Next if self.seat.stop <= 5 => {
-                if self.seat.stop == 1
-                    && self.day == 1
-                    && !self.seat.deck.iter().any(|b| data::gun(&b.code))
-                {
-                    return Err("请先购买并上阵一把武器".into());
-                }
                 self.seat.stop += 1;
                 self.routes(self.day);
             }
@@ -115,10 +105,6 @@ impl Player {
                 self.seat.ready = ready;
             }
             _ => return Err("请先完成今天的行程".into()),
-        }
-        let opening = self.day == 1 && self.seat.stop == 1;
-        if !opening && !self.seat.deck.iter().any(|b| data::gun(&b.code)) {
-            return Err("至少保留一把读条武器".into());
         }
         self.refresh_targets();
         self.refresh_event();

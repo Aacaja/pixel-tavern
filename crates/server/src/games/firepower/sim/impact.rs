@@ -216,7 +216,7 @@ impl BattleSim {
         {
             factor *= 2.;
         }
-        if a.weapon() && p.skills.has("K08") && a.base_cd >= 80 {
+        if a.weapon() && p.skills.has("K08") && a.base_cd >= 40 {
             factor *= 1. + a.base_cd as f32 * 0.01;
         }
         if crit {

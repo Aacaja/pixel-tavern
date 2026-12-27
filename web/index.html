@@ -4771,8 +4771,10 @@ function fitStage16x9() {
     scaler.classList.add('is-rotated');
     document.body.dataset.stageRotated = '1';
   } else {
-    const scale = Math.min(1, (vw - padX * 2) / 1160, (vh - padY * 2) / 652);
-    scaler.style.transform = scale < 0.999 ? `scale(${scale.toFixed(4)})` : '';
+    const playingDefense = document.getElementById('firepower-persistent-host')?.classList.contains('active');
+    const fit = Math.min((vw - padX * 2) / 1160, (vh - padY * 2) / 652);
+    const scale = playingDefense ? fit : Math.min(1, fit);
+    scaler.style.transform = scale === 1 ? '' : `scale(${scale.toFixed(4)})`;
     scaler.classList.remove('is-rotated');
     document.body.dataset.stageRotated = '0';
   }
