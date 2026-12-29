@@ -26,6 +26,8 @@ struct Player {
     rng: StdRng,
     seen: Vec<String>,
     mini_shown: bool,
+    special_shown: bool,
+    reserved: Option<String>,
     enchant_stop: u8,
     repair: i32,
 }
@@ -44,7 +46,7 @@ impl Player {
             personal: FpPersonal::default(),
             day: 1,
             serial: 0,
-            seen: vec![], mini_shown:false, enchant_stop:0, repair:0, rng,
+            seen: vec![], mini_shown:false, special_shown:false, reserved:None, enchant_stop:0, repair:0, rng,
         };
         player.begin_day(1);
         player
@@ -82,6 +84,7 @@ impl Player {
             FpAction::Event{choice,target}=>self.resolve_event(choice,target)?,
             FpAction::Visit { index } => self.visit(index)?,
             FpAction::Reroll => self.reroll()?,
+            FpAction::TradeIn { id, slot, sell } => self.trade_in(id,slot,sell)?,
             FpAction::Buy {
                 id,
                 bag,
@@ -178,6 +181,8 @@ impl FirepowerEngine {
                 for p in &mut self.players {
                     self.wall=(self.wall+std::mem::take(&mut p.repair)).min(FP_WALL_MAX_HP);
                 }
+                self.ranges.iter_mut().for_each(|range| *range = None);
+                self.practice_frames.clear();
                 self.sim = Some(BattleSim::at_level(
                     self.day,
                     self.wall,
@@ -260,9 +265,16 @@ impl GameEngine for FirepowerEngine {
         if matches!(action, FpAction::Difficulty { .. }) {
             return Err("仅可在开局前选择进阶".into());
         }
+        if let FpAction::Range { group, armor } = action {
+            let sim = self.ranges[i].as_mut().ok_or("请先进入试射")?;
+            let mut seat = self.players[i].seat.clone();
+            seat.seat_idx = 0;
+            *sim = BattleSim::new(0, self.wall, &[seat], self.seed);
+            sim.practice_targets(group, armor);
+            return Ok(ActionOutcome::default());
+        }
         if let FpAction::Practice { active } = action {
             if self.stage != FpStage::Prep
-                || self.players[i].seat.ready
                 || self.players[i].seat.deck.is_empty()
             {
                 return Err("仅整备时可以试射".into());
@@ -270,11 +282,17 @@ impl GameEngine for FirepowerEngine {
             self.ranges[i] = active.then(|| {
                 let mut seat = self.players[i].seat.clone();
                 seat.seat_idx = 0;
-                BattleSim::new(0, self.wall, &[seat], self.seed)
+                let mut sim = BattleSim::new(0, self.wall, &[seat], self.seed);
+                sim.practice_targets(false, 0);
+                sim
             });
             return Ok(ActionOutcome::default());
         }
-        if self.ranges[i].is_some() {
+        if let Some(sim) = &mut self.ranges[i] {
+            if let FpAction::Focus { id } = action {
+                sim.focus(0,id);
+                return Ok(ActionOutcome::default());
+            }
             return Err("请先结束试射".into());
         }
         match self.stage {
@@ -337,7 +355,11 @@ impl GameEngine for FirepowerEngine {
         GameView::Firepower(FirepowerView {
             stage: self.stage.clone(),
             day: self.day,
-            armor:data::ARMOR.to_vec(),
+            armor:data::armor(self.day,self.seed).to_vec(),
+            alternate: data::alternate(self.day,self.seed),
+            forecast: [(4,5),(7,6),(10,7),(12,8)].into_iter()
+                .find(|(day,_)| *day >= self.day)
+                .map(|(day,kind)| (day,kind,data::alternate(day,self.seed))),
             wall:(self.wall+self.players.iter().map(|p|p.repair).sum::<i32>()).min(FP_WALL_MAX_HP),
             me: me.map(|i| i as u8),
             seats: self.seats(),
@@ -375,7 +397,7 @@ impl GameEngine for FirepowerEngine {
     fn handle_aim(&mut self, id: &str, active: bool, x: f32, y: f32) {
         if let Some(i) = self.index(id) {
             if let Some(sim) = &mut self.ranges[i] {
-                sim.aim(0, true, x, y)
+                sim.aim(0, active, x, y)
             }
             if let Some(sim) = &mut self.sim {
                 sim.aim(i as u8, active, x, y)

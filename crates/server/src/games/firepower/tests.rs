@@ -93,6 +93,32 @@ fn night(g: &mut FirepowerEngine) {
 }
 
 #[test]
+fn each_boss_matches_the_forecast_for_the_whole_table() {
+    for (day, kind) in [(4, 5), (7, 6), (10, 7), (12, 8)] {
+        for seed in [0, 1 << day] {
+            let mut g = seeded_game(2, seed);
+            g.day = day - 1;
+            let expected = Some((day, kind, seed != 0));
+            assert_eq!(view(&g, 0).forecast, expected);
+            assert_eq!(view(&g, 1).forecast, expected);
+            g.day = day;
+            let intel = view(&g, 0);
+            assert_eq!(intel.forecast, expected);
+            assert_eq!(intel.wave[kind as usize], 1);
+            assert_eq!(intel.alternate, seed != 0);
+            for p in &mut g.players {
+                p.seat.ready = true;
+            }
+            assert!(g.advance_if_ready());
+            let frame = g.tick_realtime(FP_TICK_DT).1.unwrap();
+            let boss = frame.enemies.iter().find(|m| m.kind == kind).unwrap();
+            assert_eq!(boss.flags & (1 << 8) != 0, intel.alternate);
+            assert_eq!(boss.armor, intel.armor[kind as usize]);
+        }
+    }
+}
+
+#[test]
 fn independent_prep_spectator_and_targeted_practice() {
     let mut g = game(4);
     let v = view(&g, 4);
@@ -104,17 +130,29 @@ fn independent_prep_spectator_and_targeted_practice() {
     assert_eq!(view(&g, 1).stage, FpStage::Prep);
     assert!(act(&mut g, 0, FpAction::Next).is_err());
     act(&mut g, 1, FpAction::Next).unwrap();
+    act(
+        &mut g,
+        0,
+        FpAction::Range {
+            group: true,
+            armor: 40,
+        },
+    )
+    .unwrap();
     let mut shots = 0;
+    let mut damage = 0;
     for _ in 0..=600 {
         let (_, global, _) = g.tick_realtime(FP_TICK_DT);
         assert!(global.is_none());
         for (id, frame) in g.take_practice_frames() {
             assert_eq!(id, "0");
-            assert_eq!(frame.turrets[0].damage, 0);
+            assert_eq!(frame.enemies.len(), 7);
+            assert!(frame.enemies.iter().all(|m| m.armor == 40));
+            damage = frame.turrets[0].damage;
             shots += frame.turrets[0].shots;
         }
     }
-    assert!(shots > 0);
+    assert!(shots > 0 && damage > 0);
     assert_eq!(view(&g, 0).stage, FpStage::Prep);
     assert_eq!(
         before,
@@ -652,6 +690,92 @@ fn events_follow_their_own_day_gates() {
         }
     }
 }
+#[test]
+fn trading_in_checks_exact_buildings_and_commits_once() {
+    let mut g = game(1);
+    let p = &mut g.players[0];
+    p.personal.offers = vec![protocol::FpOffer {
+        id: 901,
+        code: "B02".into(),
+        price: 4,
+        ..Default::default()
+    }];
+    p.seat.deck[0].sale = 2;
+    p.seat.gold = 1;
+    let swap = |sell| FpAction::TradeIn {
+        id: 901,
+        slot: 0,
+        sell,
+    };
+    assert!(act(&mut g, 0, swap(vec![900])).is_err());
+    assert_eq!(g.players[0].seat.deck[0].id, 900);
+    g.players[0].seat.gold = 2;
+    assert!(act(&mut g, 0, swap(vec![])).is_err());
+    act(&mut g, 0, swap(vec![900])).unwrap();
+    assert_eq!(g.players[0].seat.deck[0].id, 901);
+    assert_eq!(g.players[0].seat.gold, 0);
+    assert!(act(&mut g, 0, swap(vec![900])).is_err());
+}
+
+#[test]
+fn new_merchants_and_final_day_obey_price_stock_and_event_gates() {
+    let mut game = game(1);
+    let p = &mut game.players[0];
+    p.begin_day(12);
+    pick(p);
+    for shop in &shop::SHOPS {
+        p.personal.routes = vec![protocol::FpRoute {
+            name: shop.to_string(),
+            ..Default::default()
+        }];
+        p.visit(0).unwrap();
+        for roll in 0..2 {
+            if roll == 1 {
+                p.reroll().unwrap();
+            }
+            assert_eq!(p.personal.offers.len(), 4);
+            for (i, o) in p.personal.offers.iter().enumerate() {
+                assert_eq!(o.shelf as usize, i);
+                assert!(data::available(&o.code, 12));
+                match *shop {
+                    "传奇商人" => assert_eq!(o.rank, 3),
+                    "黑市军火商" => assert!(o.rank >= 2),
+                    "遗迹收藏家" => assert!(!o.enchant.is_empty()),
+                    _ => {}
+                }
+            }
+        }
+    }
+    for _ in 0..100 {
+        assert!(!matches!(
+            p.roll_event(12).name.as_str(),
+            "军火订单" | "战争贷款" | "猎杀委托" | "商会投资"
+        ));
+    }
+}
+
+#[test]
+fn selected_service_effects_end_at_dawn_and_reservation_lasts_one_stop() {
+    let mut g = game(1);
+    let p = &mut g.players[0];
+    for name in ["应急改装", "战术演习", "精密装填"] {
+        p.personal.location = name.into();
+        p.start_event(0).unwrap();
+        p.resolve_event(0, Some(900)).unwrap();
+    }
+    assert_eq!(p.public_seat().deck[0].ultimate.as_ref().unwrap().shots, 7);
+    p.after_night(1);
+    assert!(!p.seat.deck[0].extra_round);
+    assert_eq!(p.public_seat().deck[0].ultimate.as_ref().unwrap().shots, 6);
+    p.personal.location = "军需预订".into();
+    p.start_event(0).unwrap();
+    let choice = p.personal.event_options[0].clone();
+    p.resolve_event(0, None).unwrap();
+    p.prep(FpAction::Next).unwrap();
+    assert!(p.personal.routes.iter().any(|r| r.name == choice));
+    assert!(p.reserved.is_none());
+}
+
 #[test]
 fn preview_matches_upgrade_and_core_uses_unlocked_capacity() {
     let mut g = game(1);

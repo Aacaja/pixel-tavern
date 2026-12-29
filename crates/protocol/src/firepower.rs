@@ -14,6 +14,12 @@ pub enum FpAction {
         #[serde(default)]
         advanced: bool,
     },
+    Range {
+        #[serde(default)]
+        group: bool,
+        #[serde(default)]
+        armor: u8,
+    },
     Practice {
         active: bool,
     },
@@ -26,6 +32,14 @@ pub enum FpAction {
         index: u8,
     },
     Reroll,
+    TradeIn {
+        #[serde(default)]
+        id: u32,
+        #[serde(default)]
+        slot: u8,
+        #[serde(default)]
+        sell: Vec<u32>,
+    },
     /// Supply a board position, a bag position, or a target for upgrades, loot and enchants.
     Buy {
         id: u32,
@@ -93,6 +107,12 @@ pub struct FpUltimate {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FpItem {
+    #[serde(default)]
+    pub precision: bool,
+    #[serde(default)]
+    pub extra_round: bool,
+    #[serde(default)]
+    pub drill_shot: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<String>,
     #[serde(default)]
@@ -119,6 +139,8 @@ pub struct FpItem {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FpSeatView {
+    #[serde(default)]
+    pub last_stand: bool,
     #[serde(default)]
     pub income: i16,
     #[serde(default)]
@@ -151,6 +173,8 @@ pub struct FpSeatView {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FpOffer {
+    #[serde(default)]
+    pub shelf: u8,
     #[serde(default)]
     pub enchant: String,
     pub id: u32,
@@ -206,6 +230,10 @@ pub struct FpPersonal {
 #[serde(default)]
 pub struct FirepowerView {
     #[serde(default)]
+    pub forecast: Option<(u8, u8, bool)>,
+    #[serde(default)]
+    pub alternate: bool,
+    #[serde(default)]
     pub armor: Vec<i32>,
     #[serde(default)]
     pub ascension: u8,
@@ -233,10 +261,13 @@ pub struct FirepowerView {
 
 /// x measures distance from the wall, y increases downwards.
 /// kinds: worker, shield, medic, drummer, ram, bull, turtle, queen, colossus.
-/// flags: 1 oil, 2 wet, 4 slowed, 8 frozen, 16 inspired, 32 charging, 64 elite.
+/// flags: 1 oil, 2 wet, 4 slowed, 8 frozen, 16 inspired, 32 charging, 64 elite,
+/// 128 conductive, 256 alternate boss, 512 crystal fracture, 1024 core.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FpEnemy {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heal_target: Option<u32>,
     #[serde(default)]
     pub armor: i32,
     pub id: u32,
@@ -257,6 +288,8 @@ pub struct FpEnemy {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FpFx {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub heavy: bool,
     pub seat: u8,
     pub weapon: u8,
     pub kind: u8,
@@ -268,7 +301,43 @@ pub struct FpFx {
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
+pub struct FpCardResult {
+    #[serde(default)]
+    pub damage: u32,
+    #[serde(default)]
+    pub uses: u32,
+    #[serde(default)]
+    pub crits: u32,
+    #[serde(default)]
+    pub support: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FpBreach {
+    #[serde(default)]
+    pub time: f32,
+    #[serde(default)]
+    pub kind: u8,
+    #[serde(default)]
+    pub hp: i32,
+    #[serde(default)]
+    pub blocked: i32,
+    #[serde(default)]
+    pub lost: i32,
+    #[serde(default)]
+    pub core: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FpTurret {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<FpCardResult>,
+    #[serde(default)]
+    pub charged: u16,
+    #[serde(default)]
+    pub controls: u32,
     #[serde(default)]
     pub panels: Vec<FpUltimate>,
     #[serde(default)]
@@ -297,7 +366,24 @@ pub struct FpTurret {
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
+pub struct FpLink {
+    #[serde(default)]
+    pub source: u8,
+    #[serde(default)]
+    pub partner: u8,
+    #[serde(default)]
+    pub effect: String,
+    #[serde(default)]
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FpBattleFrame {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<FpLink>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub breaches: Vec<FpBreach>,
     #[serde(default)]
     pub oil_zones: Vec<[f32; 3]>,
     #[serde(default)]

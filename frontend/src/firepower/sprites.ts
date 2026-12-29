@@ -1528,6 +1528,108 @@ function art(cv: HTMLCanvasElement, code: number, q: number, span: number) {
           p([[1,-8],[18,0],[1,8]],gold);
           for(const x of [0,4,8])l(x,5,x+3,-5,ink,2);
           break;
+        case 91:
+          tube(-23,-5,34,12);
+          for (const x of [-20,-13,-6,1]) block(x,-6,4,14,rust,gold);
+          l(11,-2,17,-10,cyan,2);
+          l(17,-10,24,-3,lit,2);
+          for (const [x,y] of [[12,-2],[17,-10],[24,-3]]) o(x,y,3,3,gold);
+          break;
+        case 92:
+          for (const x of [-25,-8,9]) {
+            block(x,-13,15,27,z,steel);
+            for (let j=-9;j<11;j+=6) {
+              block(x+2,j,11,4,'#1d405f',cyan);
+              b(x+4,j+1,2,2,mint);
+            }
+          }
+          break;
+        case 93:
+          block(-17,4,34,8,rust,gold);
+          for (const x of [-12,0,12]) {
+            block(x-3,-1,7,8,z,steel);
+            flame(x,-3);
+          }
+          break;
+        case 94:
+          block(-18,-6,36,18,z,steel);
+          for (let x=-13;x<18;x+=7) {
+            block(x-2,-10,5,16,rust,gold);
+            p([[x-2,-10],[x,-15],[x+3,-10]],gold);
+          }
+          block(-18,4,36,5,steel,lit);
+          break;
+        case 95:
+          for (const x of [-19,9]) block(x,-13,10,23,rust,gold);
+          block(-23,-4,46,18,z,steel);
+          block(-15,-6,30,17,'#78212c',red);
+          for (const x of [-9,0,9]) flame(x,6);
+          for (const x of [-12,-4,4,12]) b(x,1,2,10,ink);
+          break;
+        case 96:
+          for (const x of [-23,-11,1,13]) {
+            block(x,-9,10,20,'#346164',mint);
+            o(x+5,0,4,5,lime);
+            b(x+2,-4,2,3,lit);
+          }
+          for (const y of [-12,10]) block(-25,y,50,4,z,steel);
+          break;
+        case 97:
+        case 104:
+          if(code===97) {
+            block(-27,6,54,7,z,steel);
+            for (const x of [-19,19]) {
+              block(x-5,-9,10,17,'#3468ad',cyan);
+              for (let y=-6;y<7;y+=4) b(x-3,y,6,1,lit);
+            }
+          }
+          p([[0,-15],[11,-2],[0,13],[-11,-2]],ink);
+          p([[0,-13],[9,-2],[0,11],[-9,-2]],cyan);
+          p([[0,-13],[0,8],[-7,-2]],lit);
+          p([[0,-2],[9,-2],[0,11]],'#2893bb');
+          spark(6,-8,lit);
+          break;
+        case 98:
+          tube(-20,-5,44,11);
+          for(const x of [-24,9]) for(const y of [-13,6]) {
+            block(x,y,15,8,'#2968a4',cyan);
+            for(let i=3;i<15;i+=4)b(x+i,y,1,8,steel);
+          }
+          hub(-3,0,9);
+          spark(28,0,gold);
+          break;
+        case 99:
+          block(-16,-7,32,19,rust,gold);
+          block(-7,-12,14,5,z,steel);
+          for(const x of [-12,10]) block(x,-7,4,19,gold,lit);
+          for(const x of [-5,2,9,16]) o(x,7,4,5,gold);
+          break;
+        case 100:
+        case 101:
+          base();
+          for (const x of code===100?[0]:[-13,13]) {
+            block(x-2,-11,5,19,z,steel);
+            for(let y=-8;y<6;y+=4) block(x-5,y,11,3,rust,gold);
+            o(x,-12,4,4,cyan);
+            spark(x,-12,lit);
+          }
+          if(code===101) {
+            l(-9,-11,0,-3,cyan,3); l(0,-3,9,-11,lit,3);
+          }
+          break;
+        case 102:
+          for (const [x,y] of [[-13,-1],[0,-6],[13,-1]]) {
+            o(x,y,11,8,steel); o(x,y-2,9,6,lit);
+          }
+          for(let x=-15;x<=15;x+=6) l(x,7,x-3,13,cyan,2);
+          break;
+        case 103:
+          l(-11,-13,12,0,cyan,4); l(-11,13,12,0,cyan,4);
+          l(-11,13,-11,-13,lit,1);
+          tube(-21,-3,38,6);
+          p([[14,-6],[25,0],[14,6]],cyan);
+          hub(-7,0,5);
+          break;
         case 90:
           p([[-12,-5],[-3,-11],[6,-9],[12,0],[3,3],[-6,12]],steel);
           p([[4,-3],[12,0],[5,5]],gold);b(0,-6,5,4,ink);b(2,-6,2,2,lit);

@@ -8,10 +8,19 @@ impl BattleSim {
         if !m.live() {
             return;
         }
-        let end = self.tick + duration;
+        let mut end = self.tick + duration;
         if m.boss() {
             m.slow_by(30, end);
-            return;
+            if m.fracture + 60 > self.tick {
+                return;
+            }
+            m.chills += 1;
+            if m.chills < 3 {
+                return;
+            }
+            m.chills = 0;
+            end = self.tick + 20;
+            m.fracture = end;
         }
         // Simultaneous freezes use the longest duration. Later applications
         // cannot refresh an active freeze or skip the one-second immunity.
@@ -22,11 +31,27 @@ impl BattleSim {
         if m.freeze + 20 > self.tick {
             return;
         }
-        m.freeze = end;
+        if !m.boss() {
+            m.freeze = end;
+        }
         m.frozen_at = self.tick;
         m.shatter = self.players[u].skills.has("K18").then_some((u, m.hp));
         self.ice_worm(u);
+        self.players[u].controls += 1;
         self.players[u].event(Event::Freeze, self.tick);
+        if let Some(k) = self.players[u].deck.iter().position(|c| c.spec.id == 104) {
+            let count = 2 * self.players[u].deck[k].spec.q - 1;
+            for j in self
+                .near(i, 4.)
+                .into_iter()
+                .filter(|&j| j != i)
+                .take(count as usize)
+            {
+                self.players[u].deck[k].report.support += 1;
+                self.electrify(u, 104, j, 40);
+                self.wet(u, j, 40);
+            }
+        }
         self.fx_at(u, 38, 1, i, 0, false);
     }
 
@@ -34,6 +59,9 @@ impl BattleSim {
         let deck = &mut self.players[u].deck;
         for i in 0..deck.len() {
             let a = deck[i].spec;
+            if a.id == 97 {
+                deck[i].counter += 1;
+            }
             if a.id != 75 || deck[i].counter > 0 {
                 continue;
             }
@@ -49,6 +77,7 @@ impl BattleSim {
     }
 
     pub(super) fn wet(&mut self, u: usize, i: usize, duration: i32) {
+        self.mobs[i].wet_by[u] = self.mobs[i].wet_by[u].max(self.tick + duration);
         self.mobs[i].slow_by(20, self.tick + duration);
         self.mobs[i].wet = self.mobs[i].wet.max(self.tick + duration);
         self.ice_worm(u);
@@ -72,6 +101,11 @@ impl BattleSim {
         if amount <= 0 {
             return;
         }
+        if self.mobs[i].live() {
+            if let Some(c) = self.players[u].deck.iter_mut().find(|c| c.spec.id == 96) {
+                c.spec.poison += 1;
+            }
+        }
         let double = self.players[u].skills.has("K14")
             && self.alive.iter().filter(|&&k| self.mobs[k].live()).count() == 1;
         self.mobs[i].add_dot(Dot {
@@ -83,7 +117,8 @@ impl BattleSim {
     }
     fn elements(&mut self, u: usize, i: usize, a: Stats, primary: bool) {
         match a.enchant {
-            6 if !matches!(a.id, 36 | 76) => self.wet(u, i, a.wet),
+            13 => self.electrify(u, a.id, i, 40),
+            6 if !matches!(a.id, 36 | 76 | 102 | 103) => self.wet(u, i, a.wet),
             7 => {
                 self.oil(u, i, a.oil);
                 self.mobs[i].slow_by(20, self.tick + 20);
@@ -143,7 +178,16 @@ impl BattleSim {
         self.zones.retain(|z| self.tick - z.created < 60);
     }
 
-    fn oil(&mut self, _u: usize, i: usize, duration: i32) {
+    fn electrify(&mut self, u: usize, weapon: u8, i: usize, duration: i32) {
+        let m = &mut self.mobs[i];
+        if self.tick + duration >= m.conductive {
+            m.conductive = self.tick + duration;
+            m.electric_owner = u;
+            m.electric_card = weapon;
+        }
+    }
+
+    fn oil(&mut self, u: usize, i: usize, duration: i32) {
         let m = &mut self.mobs[i];
         let n = 20;
         m.viscosity = if m.oil > self.tick {
@@ -151,6 +195,10 @@ impl BattleSim {
         } else {
             n
         };
+        if m.oil <= self.tick {
+            m.oil_owners = 0;
+        }
+        m.oil_owners |= 1 << u;
         m.oil = m.oil.max(self.tick + duration);
     }
 
@@ -168,6 +216,7 @@ impl BattleSim {
             return;
         }
         self.mobs[i].oil = 0;
+        let owners = std::mem::take(&mut self.mobs[i].oil_owners);
         let explosion = 12;
         p.event(Event::Explosion, self.tick);
         for j in 0..p.deck.len() {
@@ -183,6 +232,27 @@ impl BattleSim {
             }
         }
         let spread = p.skills.has("K13");
+        for (owner, player) in self.players.iter_mut().enumerate() {
+            if owners & (1 << owner) == 0 {
+                continue;
+            }
+            if let Some(k) = player.deck.iter().position(|c| c.spec.id == 93) {
+                let relay = player.deck[k].spec;
+                for j in relay
+                    .neighbors()
+                    .filter(|&j| relay.q == 3 || Some(j) == relay.right)
+                {
+                    if player.buff(j, false, 20, self.tick) {
+                        player.deck[k].report.support += 1;
+                    }
+                }
+            }
+        }
+        for owner in 0..self.players.len() {
+            if owners & (1 << owner) != 0 {
+                self.link(owner, u, "油爆");
+            }
+        }
         self.fx_at(u, a.id, 2, i, 0, false);
         for j in self.near(i, 1.) {
             self.element_hit(u, card, j, explosion, false);
@@ -210,10 +280,7 @@ impl BattleSim {
         if protected {
             factor *= 0.6;
         }
-        if a.weapon()
-            && p.skills.has("K01")
-            && p.deck.iter().filter(|c| c.spec.weapon()).count() == 1
-        {
+        if a.weapon() && p.lone_weapon {
             factor *= 2.;
         }
         if a.weapon() && p.skills.has("K08") && a.base_cd >= 40 {
@@ -248,6 +315,7 @@ impl BattleSim {
         let damage = (amount as f32 * factor).round() as i32;
         self.record_hit(u, card, crit);
         self.hurt(u, a.id, i, damage, if poison { 9 } else { 8 }, crit);
+        self.shared_hit(u, a.id, i, damage, poison);
         if piercing {
             self.mobs[i].armor = (self.mobs[i].armor - 5).max(0);
         }
@@ -264,6 +332,9 @@ impl BattleSim {
         p.event(Event::Hit, self.tick);
         if crit {
             p.crits += 1;
+            if let Some(k) = source {
+                p.deck[k].report.crits += 1;
+            }
             p.event(Event::Crit, self.tick);
             p.critical(source, self.tick);
         }
@@ -311,6 +382,10 @@ impl BattleSim {
             damage += a.poisoned + poison.min(a.poisoned * 2);
         }
         let mut multiplier = if a.id == 40 { (a.q * 5) as f32 } else { 1. };
+        multiplier *= a.heavy.max(1) as f32;
+        if a.id == 97 && wet {
+            multiplier *= 2.;
+        }
         if a.id == 54 && m.x <= 3. {
             multiplier *= 2.;
         }
@@ -320,14 +395,21 @@ impl BattleSim {
         let piercing = p.skills.has("K11");
         multiplier *= self.hit_multiplier(u, a, i, crit);
         damage = ((damage as f32 * multiplier).round() as i32).max(1);
-        if a.id == 36 {
+        if matches!(a.id, 36 | 103) {
             self.wet(u, i, a.wet);
+        }
+        if a.id == 103 && self.mobs[i].conductive > self.tick {
+            self.players[u].buff(card, false, 10, self.tick);
         }
         if a.id == 90 && !crit {
             self.players[u].deck[card].spec.crit += 10 + 5 * a.q;
         }
         self.record_hit(u, Some(card), crit);
         self.hurt(u, a.id, i, damage, 1, crit);
+        self.shared_hit(u, a.id, i, damage, false);
+        if matches!(a.id, 14 | 101) {
+            self.electrify(u, a.id, i, 40);
+        }
         let shred = if a.id == 89 && crit { 3 * a.q } else { 0 };
         self.mobs[i].armor = (self.mobs[i].armor - shred - if piercing { 5 } else { 0 }).max(0);
 
@@ -342,6 +424,7 @@ impl BattleSim {
             if !targets.is_empty() {
                 self.players[u].reactions += 1;
                 for j in targets {
+                    self.electrify(u, a.id, j, 40);
                     self.hurt(u, a.id, j, base, 3, false);
                 }
             }
@@ -364,9 +447,57 @@ impl BattleSim {
         base
     }
 
+    // A direct strike (including a DOT pulse) can relay once. The relay does
+    // not re-enter this path, reapply status effects or trigger another relay.
+    fn shared_hit(&mut self, u: usize, weapon: u8, i: usize, damage: i32, poison: bool) {
+        let m = &self.mobs[i];
+        for (owner, p) in self.players.iter_mut().enumerate() {
+            if m.wet_by[owner] <= self.tick || weapon == 101 {
+                continue;
+            }
+            if let Some(coil) = p.deck.iter_mut().find(|c| c.spec.id == 101) {
+                coil.counter += 1;
+                if coil.counter >= 20 {
+                    coil.counter -= 20;
+                    coil.queue(self.tick + 1, Proc::Fire(None));
+                }
+            }
+        }
+        if m.conductive <= self.tick {
+            return;
+        }
+        if let Some(j) = self.near(i, 30.).into_iter().find(|&j| j != i) {
+            let owner = m.electric_owner;
+            let source = m.electric_card;
+            self.players[owner].reactions += 1;
+            if let Some(c) = self.players[owner]
+                .deck
+                .iter_mut()
+                .find(|c| c.spec.id == source)
+            {
+                c.report.support += 1;
+            }
+            self.link(owner, u, "导电弹射");
+            self.record_hit(u, None, false);
+            self.hurt(
+                u,
+                weapon,
+                j,
+                damage,
+                if poison { POISON_RELAY } else { 3 },
+                false,
+            );
+        }
+    }
+
     fn conduct(&mut self, u: usize, weapon: u8, i: usize, damage: i32) {
         if !self.players[u].skills.has("K16") {
             return;
+        }
+        for owner in 0..self.players.len() {
+            if self.mobs[i].wet_by[owner] > self.tick {
+                self.link(owner, u, "潮湿超导");
+            }
         }
         let targets: Vec<_> = self
             .near(i, 3.5)
@@ -384,7 +515,7 @@ impl BattleSim {
 
     fn continue_bounce(&mut self, s: Shot, i: usize, crit: bool, visited: u128) {
         let visited = visited | (1u128 << i);
-        if visited.count_ones() >= 4 {
+        if visited.count_ones() > s.spec.bounces {
             return;
         }
         if let Some(j) = self
@@ -421,6 +552,29 @@ impl BattleSim {
         if !a.weapon() {
             self.fx_at(u, a.id, if a.radius > 0. { 2 } else { 1 }, i, 0, false);
             match a.id {
+                100 | 102 => {
+                    let cap = if a.id == 100 { 2 * a.q } else { 3 * a.q + 1 };
+                    let targets: Vec<_> = self
+                        .alive
+                        .iter()
+                        .copied()
+                        .filter(|&j| self.mobs[j].live())
+                        .take(cap as usize)
+                        .collect();
+                    for j in targets {
+                        let wet = self.mobs[j].wet > self.tick;
+                        if a.id == 100 {
+                            self.electrify(u, a.id, j, if wet { 80 } else { 40 });
+                        } else {
+                            self.wet(u, j, a.wet);
+                            if wet {
+                                self.electrify(u, a.id, j, 40);
+                            }
+                        }
+                        self.players[u].deck[card].report.support += 1;
+                        self.apply_elements(u, j, a);
+                    }
+                }
                 88 => {
                     let mut dose = a;
                     if self.mobs[i].wet > self.tick {
@@ -502,10 +656,10 @@ impl BattleSim {
                         u,
                         a.id,
                         j,
-                        if matches!(a.id, 3 | 4) {
-                            (base + 1) / 2
+                        if matches!(a.id, 3 | 4 | 98) {
+                            (base.saturating_mul(a.heavy.max(1)) + 1) / 2
                         } else {
-                            base
+                            base.saturating_mul(a.heavy.max(1))
                         },
                         1,
                         false,
@@ -544,7 +698,7 @@ impl BattleSim {
                 ..s
             });
         }
-        if a.id == 53 {
+        if a.bounces > 0 {
             self.continue_bounce(s, i, crit, 0)
         }
     }

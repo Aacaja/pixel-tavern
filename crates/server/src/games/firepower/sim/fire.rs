@@ -19,7 +19,7 @@ impl BattleSim {
                 if c.spec.cd == 0
                     && !c.spec.weapon()
                     && !matches!(c.spec.id, 16 | 17 | 35 | 46 | 83 | 85)
-                    && c.spec.enchant != 0
+                    && matches!(c.spec.enchant, 1..=3 | 6 | 7 | 9 | 12 | 13)
                     && t > 0
                     && t % 80 == 0
                 {
@@ -80,10 +80,14 @@ impl BattleSim {
                 let a = p.deck[i].spec;
                 match a.id {
                     16 => {
-                        p.buff(index, true, a.haste, t);
+                        if p.buff(index, true, a.haste, t) {
+                            p.deck[i].report.support += 1;
+                        }
                     }
                     17 | 85 => {
-                        p.buff(index, false, a.charge, t);
+                        if p.buff(index, false, a.charge, t) {
+                            p.deck[i].report.support += 1;
+                        }
                     }
                     46 => p.deck[index].queue(t + 1, Proc::Fire(None)),
                     _ => (),
@@ -98,6 +102,10 @@ impl BattleSim {
         let t = self.tick;
         let p = &mut self.players[u];
         let a = p.deck[i].spec;
+        p.deck[i].report.uses += 1;
+        if p.last_stand && p.deck[i].rounds == 0 && a.cd > 0 {
+            p.buff(i, false, a.cd / 2, t);
+        }
         let twice = !repeat && (std::mem::take(&mut p.deck[i].doubled) || a.enchant == 12);
         p.feed_trains(i, t);
         if p.skills.has("K20") && p.deck[i].rounds == 0 && a.cd > 0 {
@@ -126,7 +134,9 @@ impl BattleSim {
                 .filter(|&j| j != i && p.deck[j].spec.cd > 0)
                 .choose(&mut self.rng);
             if let Some(j) = target {
-                p.buff(j, true, a.enchanted_haste, t);
+                if p.buff(j, true, a.enchanted_haste, t) {
+                    p.deck[i].report.support += 1;
+                }
             }
         }
         for side in a.neighbors() {
@@ -165,11 +175,11 @@ impl BattleSim {
                 _ => (),
             }
         }
-        if (1..=7).contains(&a.enchant)
+        if matches!(a.enchant, 1..=7 | 13)
             && !a.weapon()
             && !matches!(
                 a.id,
-                11 | 12 | 13 | 15 | 28 | 30 | 33 | 35 | 74 | 81 | 88
+                11 | 12 | 13 | 15 | 28 | 30 | 33 | 35 | 74 | 81 | 88 | 95 | 96 | 100 | 102
             )
         {
             let effect = p.firing_stats(i);
@@ -270,12 +280,35 @@ impl BattleSim {
         }
 
         match a.id {
+            95 | 96 => {
+                let mut effect = p.firing_stats(i);
+                let targets: Vec<_> = self
+                    .alive
+                    .iter()
+                    .copied()
+                    .filter(|&k| self.mobs[k].live())
+                    .collect();
+                if a.id == 95 {
+                    p.deck[i].counter = 0;
+                } else if targets.len() == 1 {
+                    effect.poison = (effect.poison + p.poison) * 5 - p.poison;
+                }
+                for j in targets {
+                    self.apply_elements(u, j, effect);
+                }
+            }
+            101 => {
+                let spec = p.firing_stats(i);
+                self.instant_volley(u, i, spec, round, self.alive.clone());
+            }
             83 => {
                 let target = (0..p.deck.len())
                     .filter(|&j| p.deck[j].spec.cd > 0 && p.deck[j].channel.is_none())
                     .choose(&mut self.rng);
                 if let Some(j) = target {
-                    p.buff(j, true, 20, t);
+                    if p.buff(j, true, 20, t) {
+                        p.deck[i].report.support += 1;
+                    }
                 }
             }
             76 => {
@@ -294,7 +327,9 @@ impl BattleSim {
             68 => {
                 for j in 0..p.deck.len() {
                     if j != i {
-                        p.buff(j, false, a.train_charge, t);
+                        if p.buff(j, false, a.train_charge, t) {
+                            p.deck[i].report.support += 1;
+                        }
                     }
                 }
             }
@@ -302,7 +337,9 @@ impl BattleSim {
                 let duration = a.haste;
                 for j in 0..p.deck.len() {
                     if j != i && (a.id == 22 || a.left == Some(j)) {
-                        p.buff(j, true, duration, t);
+                        if p.buff(j, true, duration, t) {
+                            p.deck[i].report.support += 1;
+                        }
                     }
                 }
             }
@@ -321,11 +358,12 @@ impl BattleSim {
                 }
             }
             31 => {
+                let base = a.effect_damage + p.effect_bonus;
                 for j in 0..self.mobs.len() {
                     let layers = self.mobs[j].fire.iter().sum::<i32>();
                     if layers > 0 {
                         // Reheat the team's existing fire without consuming it or igniting again.
-                        let damage = a.effect_damage + a.q * layers;
+                        let damage = base + a.q * layers;
                         self.element_hit(u, Some(i), j, damage, false);
                     }
                 }
@@ -345,6 +383,9 @@ impl BattleSim {
             }
             _ => {
                 let n = p.firing_stats(i).shots * count;
+                if a.id == 97 {
+                    p.deck[i].counter = 0;
+                }
                 let growth = std::mem::take(&mut p.deck[i].growth);
                 p.deck[i].spec.shots += growth;
                 if a.id == 71 {
@@ -373,8 +414,13 @@ impl BattleSim {
         } else {
             return;
         };
-        let len = x.hypot(y - origin).max(0.001);
-        let (dx, dy) = (x / len, (y - origin) / len);
+        let len = x.hypot(y - origin);
+        let (dx, dy) = if len > 0.001 {
+            (x / len, (y - origin) / len)
+        } else {
+            // An end boss can stand directly on the turret while striking the wall.
+            (1., 0.)
+        };
         self.players[u].beam = Some([dx * 28., origin + dy * 28.]);
         let targets: Vec<_> = self
             .alive
@@ -388,19 +434,44 @@ impl BattleSim {
             })
             .collect();
         spec.pierce = 1;
+        self.instant_volley(u, card, spec, 1, targets);
+    }
+
+    fn instant_volley(
+        &mut self,
+        u: usize,
+        card: usize,
+        spec: Stats,
+        round: i32,
+        targets: Vec<usize>,
+    ) {
+        let barrel = spec
+            .right
+            .filter(|&k| self.players[u].deck[k].spec.id == 91);
+        let heavy = if barrel.is_some() { spec.shots / 4 } else { 0 };
         for j in targets {
-            self.wet(u, j, spec.wet);
-            for _ in 0..spec.shots {
+            if !self.mobs[j].live() {
+                continue;
+            }
+            if spec.id == 76 {
+                self.wet(u, j, spec.wet);
+            }
+            for n in 0..(spec.shots - 3 * heavy) {
                 if !self.mobs[j].live() {
                     break;
                 }
                 let roll = self.rng.gen_range(0..100);
+                let mut spec = spec;
+                if let Some(k) = barrel.filter(|_| n < heavy) {
+                    self.players[u].deck[k].report.support += 1;
+                    spec = spec.heavy_round(self.players[u].deck[k].spec);
+                }
                 self.impact(
                     Shot {
                         u,
                         card,
                         spec,
-                        round: 1,
+                        round,
                         target: Some(j),
                         ray: None,
                         start: self.tick,
@@ -435,7 +506,7 @@ impl BattleSim {
                 .clone()
                 .find(|&k| self.mobs[k].wet > self.tick)
                 .or_else(|| alive.next()),
-            39 | 40 | 84 => alive.max_by_key(|&k| self.mobs[k].hp),
+            39 | 40 | 84 | 98 => alive.max_by_key(|&k| self.mobs[k].hp),
             // A mortar aims at the densest group, breaking ties towards the rear.
             55 => alive.max_by_key(|&i| {
                 self.alive
@@ -470,17 +541,25 @@ impl BattleSim {
             _ => 5,
         };
         // Keep a burst represented by one pending entry, regardless of chain growth.
-        let count = if a.id == 1 && count > 1 {
-            self.volleys.push(Volley {
-                count: count - 1,
-                due: t + 1,
-                ..v
-            });
+        let barrel = a
+            .right
+            .filter(|&i| self.players[u].deck[i].spec.id == 91 && a.weapon());
+        let heavy = if barrel.is_some() { count / 4 } else { 0 };
+        let count = if a.id == 1 {
+            let consumed = if heavy > 0 { 4 } else { 1 };
+            if count > consumed {
+                self.volleys.push(Volley {
+                    count: count - consumed,
+                    due: t + 1,
+                    ..v
+                });
+            }
             1
         } else {
-            count
+            count - heavy * 3
         };
-        for _ in 0..count {
+        for index in 0..count {
+            let mut a = a;
             let p = &self.players[u];
             let (target, ray, x, y) = if p.manual && target.is_none() {
                 let angle = (p.aim.1 - p.y).atan2(p.aim.0);
@@ -498,12 +577,16 @@ impl BattleSim {
                 (Some(k), None, m.x, m.y)
             };
             let p = &mut self.players[u];
+            if let Some(j) = barrel.filter(|_| index < heavy) {
+                a = a.heavy_round(p.deck[j].spec);
+                p.deck[j].report.support += 1;
+            }
             if !p.manual {
                 p.aim = (x, y)
             }
             if let Some(k) = target {
                 if a.weapon() {
-                    self.mobs[k].incoming += a.damage
+                    self.mobs[k].incoming += a.damage * a.heavy.max(1)
                 }
             }
             if a.weapon() {
@@ -537,6 +620,7 @@ impl BattleSim {
                 target: target.map(|k| (k + 1) as u32),
                 value: travel,
                 crit: false,
+                heavy: a.heavy > 0,
             });
             self.shots.push(Shot {
                 u,
@@ -554,10 +638,18 @@ impl BattleSim {
     }
 
     pub(super) fn advance_shots(&mut self) {
-        // Simultaneous hits from different firing times still resolve in seat and
-        // deck order. This decides who consumes oil or benefits from wetness.
+        // Resolve primers before detonators regardless of who joined first.
         let mut shots = std::mem::take(&mut self.shots);
-        shots.sort_by_key(|shot| (shot.u, shot.card));
+        if self.players.len() > 1 {
+            shots.sort_by_key(|shot| {
+                let a = shot.spec;
+                let primer =
+                    a.oil > 0 || a.wet > 0 || a.enchant == 13 || matches!(a.id, 14 | 100 | 101);
+                (!primer, a.wet == 0, a.fire > 0, a.id, shot.u, shot.card)
+            });
+        } else {
+            shots.sort_by_key(|s| s.card);
+        }
         for shot in shots {
             if let Some((dx, dy)) = shot.ray {
                 let speed = 27. / (shot.due - shot.start) as f32;
@@ -574,7 +666,7 @@ impl BattleSim {
                         let along = projection(m);
                         let radius = if m.boss() { 0.92 } else { 0.42 };
                         m.live()
-                            && along > 0.
+                            && along >= 0.
                             && along >= end - speed - radius
                             && along <= end + radius
                             && ((m.y - y) * dx - m.x * dy).abs() <= radius
@@ -590,17 +682,22 @@ impl BattleSim {
             } else if self.tick >= shot.due {
                 let Some(k) = shot.target else { continue };
                 if matches!(shot.flight, Flight::Main) {
-                    self.mobs[k].incoming -= shot.spec.damage;
+                    self.mobs[k].incoming -= shot.spec.damage * shot.spec.heavy.max(1);
                 }
                 if self.mobs[k].live() {
                     self.impact(shot, k);
-                } else if matches!(shot.flight, Flight::Main) {
-                    // Prefer a neighbour when the original target dies in flight.
+                } else {
+                    // A teammate can kill the next target while a bounce is in flight.
+                    let visited = match shot.flight {
+                        Flight::Main => 0,
+                        Flight::Bounce { visited, .. } => visited,
+                        Flight::Return { .. } => continue,
+                    };
                     if let Some(i) = self
                         .alive
                         .iter()
                         .copied()
-                        .filter(|&j| self.mobs[j].live())
+                        .filter(|&j| self.mobs[j].live() && visited & (1u128 << j) == 0)
                         .min_by(|&a, &b| {
                             self.mobs[k]
                                 .dist2(&self.mobs[a])

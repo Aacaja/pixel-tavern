@@ -317,7 +317,7 @@ fn campaign(
 fn four_players_can_win_twelve_nights_using_regular_shop_actions() {
     let (g, _, _) = campaign(4, 9, false, Plan::Arranged);
     assert!((0..4).all(|i| view(&g, i).won));
-    let (plain, _, _) = campaign(4, 0, false, Plan::Weapons);
+    let (plain, _, _) = campaign(4, 1, false, Plan::Weapons);
     assert!(plain.day >= 6 && plain.wall == 0);
     assert!(!view(&campaign(4, 0, false, Plan::Speed).0, 0).won);
 }

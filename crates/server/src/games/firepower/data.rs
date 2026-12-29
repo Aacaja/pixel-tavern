@@ -116,10 +116,13 @@ pub fn gun(code: &str) -> bool {
             | "B86"
             | "B89"
             | "B90"
+            | "B97"
+            | "B98"
+            | "B103"
     )
 }
 pub fn weapon(code: &str) -> bool {
-    gun(code) || matches!(code, "B08" | "B09" | "B37" | "B39" | "B43")
+    gun(code) || matches!(code, "B08" | "B09" | "B37" | "B39" | "B43" | "B101")
 }
 pub fn accepts(b: &FpItem, code: &str) -> bool {
     let id = b.code.as_str();
@@ -128,23 +131,23 @@ pub fn accepts(b: &FpItem, code: &str) -> bool {
     }
     let cd = timed(id);
     match code {
-        "E01" | "E02" | "E03" | "E06" | "E07" | "E09" | "E12" => true,
+        "E01" | "E02" | "E03" | "E06" | "E07" | "E09" | "E12" | "E13" | "E14" | "E15" => true,
         "J10" => gun(id),
         "J01" | "J09" => weapon(id),
         "J03" => true,
         "J02" => cd && id != "B69",
-        "J04" => matches!(id, "B12" | "B28" | "B30" | "B72" | "B81") || b.enchant == "E01",
-        "J05" => matches!(id, "B32" | "B33" | "B74" | "B88") || b.enchant == "E02",
+        "J04" => matches!(id, "B12" | "B28" | "B30" | "B72" | "B81" | "B95") || b.enchant == "E01",
+        "J05" => matches!(id, "B32" | "B33" | "B74" | "B88" | "B96") || b.enchant == "E02",
         "J06" => matches!(id, "B16" | "B18" | "B22") || b.enchant == "E09",
         "J07" => matches!(id, "B17" | "B68"),
         "J08" => matches!(
             id,
-            "B03" | "B04" | "B08" | "B11" | "B33" | "B35" | "B37" | "B55"
+            "B03" | "B04" | "B08" | "B11" | "B33" | "B35" | "B37" | "B55" | "B98"
         ),
         "J11" => matches!(id, "B38" | "B75"),
         "J13" => matches!(id, "B06" | "B52"),
         "J14" => matches!(id, "B11" | "B15") || b.enchant == "E07",
-        "J15" => matches!(id, "B13" | "B76" | "B36") || b.enchant == "E06",
+        "J15" => matches!(id, "B13" | "B76" | "B36" | "B102" | "B103") || b.enchant == "E06",
         "J16" => id == "B14",
         _ => false,
     }
@@ -242,6 +245,26 @@ pub fn timed(id: &str) -> bool {
                 | "B75"
                 | "B81"
                 | "B88"
+                | "B95"
+                | "B96"
+                | "B100"
+                | "B102"
         )
 }
-pub const ARMOR: [i32; 9] = [0, 25, 0, 5, 10, 15, 40, 20, 35];
+pub fn alternate(day: u8, seed: u64) -> bool {
+    matches!(day, 4 | 7 | 10 | 12) && (seed >> day) & 1 != 0
+}
+
+pub fn armor(day: u8, seed: u64) -> [i32; 9] {
+    let mut values = ARMOR;
+    if alternate(day, seed) {
+        values[5..].copy_from_slice(&[10, 25, 30, 20]);
+    }
+    values
+}
+
+pub fn available(code: &str, day: u8) -> bool {
+    day < 12 || !matches!(code, "B63" | "B64" | "B66" | "B67")
+}
+
+pub const ARMOR: [i32; 9] = [0, 25, 0, 5, 10, 15, 60, 20, 35];

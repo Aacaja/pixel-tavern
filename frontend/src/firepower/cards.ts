@@ -10,6 +10,9 @@ export type Item = Rank & {
   id: number;
   slot: number;
   compact?: boolean;
+  extra_round?: boolean;
+  drill_shot?: boolean;
+  precision?: boolean;
   machined?: boolean;
   extra_shots?: number;
   enchant: string;
@@ -34,6 +37,7 @@ export type Seat = {
   choices?: Rank[];
   income?: number;
   shield?: number;
+  last_stand?: boolean;
   hunt?: boolean;
   drill?: boolean;
   chemicals?: number;
@@ -42,7 +46,7 @@ export type Seat = {
   crit: number;
   damage: number;
 };
-export type Offer = Rank & { id: number; price: number; enchant?: string; targets: number[] };
+export type Offer = Rank & { shelf?: number; id: number; price: number; enchant?: string; targets: number[] };
 export type Personal = {
   previews?: {source:number;target:number;before:Panel;after:Panel}[];
   routes: { name: string; quality?: number; preview: Rank[] }[];
@@ -68,6 +72,8 @@ export type View = {
   advanced?: boolean;
   ascension?: number;
   wave: number[];
+  alternate?: boolean;
+  forecast?: [number, number, boolean];
   armor?: number[];
   wave_hp?: number[];
   elite: number | null;
@@ -89,6 +95,9 @@ export const runes: Record<string, [string, string]> = {
   E07: ['drop', '#dda1ff'],
   E09: ['haste', '#7bffd0'],
   E12: ['repeat', '#e19aff'],
+  E13: ['bolt', '#ffea6b'],
+  E14: ['aim', '#ffa195'],
+  E15: ['time', '#93dfff'],
 };
 export const esc = (value: string) =>
   String(value ?? '')
@@ -151,9 +160,9 @@ export const info = (r: Rank) =>
   '</small></strong><div>' +
   mark(desc(r)) +
   '</div>';
-const direct = [1, 2, 3, 4, 6, 7, 8, 9, 10, 14, 32, 36, 37, 39, 40, 43, 52, 53, 54, 55, 65, 69, 70, 71, 72, 76, 77, 79, 84, 86, 89, 90];
-const burning = [12, 28, 30, 72, 81];
-const area = [3, 4, 8, 11, 33, 35, 37, 55];
+const direct = [1, 2, 3, 4, 6, 7, 8, 9, 10, 14, 32, 36, 37, 39, 40, 43, 52, 53, 54, 55, 65, 69, 70, 71, 72, 76, 77, 79, 84, 86, 89, 90, 97, 98, 101, 103];
+const burning = [12, 28, 30, 72, 81, 95];
+const area = [3, 4, 8, 11, 33, 35, 37, 55, 98];
 const num = (r?: Rank) => (r?.code.startsWith('B') ? Number(r.code.slice(1)) : NaN);
 const flat = (n: number) => Number(n.toFixed(2));
 export const weapon = (r?: Rank) => direct.includes(num(r));
@@ -165,7 +174,7 @@ export const gun = (r?: Rank) => weapon(r) && hasTimer(r);
 export const timerTypes = (deck: Item[]) => new Set(deck.filter(hasTimer).map((o) => o.code)).size;
 
 export function suitable(code: string, item: Item): boolean {
-  if (!item.code.startsWith('B') || item.loot.length >= 3) return false;
+  if (!item.code.startsWith('B') || (code.startsWith('J') && item.loot.length >= 3) || item.enchant === code) return false;
   const n = num(item),
     ench = item.enchant;
   switch (code) {
@@ -176,6 +185,9 @@ export function suitable(code: string, item: Item): boolean {
     case 'E07':
     case 'E09':
     case 'E12':
+    case 'E13':
+    case 'E14':
+    case 'E15':
       return true;
     case 'J03': return true;
     case 'J01':
@@ -186,7 +198,7 @@ export function suitable(code: string, item: Item): boolean {
     case 'J04':
       return burning.includes(n) || ench === 'E01';
     case 'J05':
-      return [32, 33, 74, 88].includes(n) || ench === 'E02';
+      return [32, 33, 74, 88, 96].includes(n) || ench === 'E02';
     case 'J06':
       return [16, 18, 22].includes(n) || ench === 'E09';
     case 'J07':
@@ -202,7 +214,7 @@ export function suitable(code: string, item: Item): boolean {
     case 'J14':
       return n === 11 || n === 15 || ench === 'E07';
     case 'J15':
-      return n === 13 || n === 36 || n === 76 || ench === 'E06';
+      return n === 13 || n === 36 || n === 76 || n === 102 || n === 103 || ench === 'E06';
     case 'J16':
       return n === 14;
     default:
@@ -233,6 +245,9 @@ export function links(item: Item, deck: Item[]) {
     case 18:
       return [hasTimer(a), false];
     case 20: return [false, gun(b) && right !== 76];
+    case 91: return [weapon(a),false];
+    case 93: return [item.rank===3 && hasTimer(a),hasTimer(b)];
+    case 94: return [weapon(a),weapon(b)];
     case 78: return [burning.includes(left),burning.includes(right)];
     case 85: return [!!a,hasTimer(b)];
     case 87: return [false,!!b];
@@ -265,7 +280,7 @@ export function links(item: Item, deck: Item[]) {
     case 74:
       return [!!a, !!b];
     case 75:
-      return [[32,33,74,88].includes(left) || a?.enchant==='E02', [32,33,74,88].includes(right) || b?.enchant==='E02'];
+      return [[32,33,74,88,96].includes(left) || a?.enchant==='E02', [32,33,74,88,96].includes(right) || b?.enchant==='E02'];
     default:
       return [false, false];
   }
@@ -311,6 +326,10 @@ const effects: Record<number, [string, string]> = {
   85: ['bolt', '#74e8ff'],
   87: ['aim', '#ff9baf'],
   88: ['poison', '#a5e872'],
+  91: ['repeat','#ffc966'], 92: ['time','#75f2df'], 93: ['fire','#ff9950'],
+  94: ['shot','#ffdc82'], 95: ['fire','#ff9950'], 96: ['poison','#a5e872'],
+  99: ['coin','#ffe3a8'], 100: ['bolt','#ffe363'], 101: ['bolt','#ffe363'],
+  102: ['drop','#6bccfe'], 104: ['snow','#bdeaff'],
 };
 const modifierBadge: Record<string, string> = {
   J01: 'shot',
@@ -384,6 +403,7 @@ export function metric(r: Piece, seat?: Seat) {
           77: q * 3,
           84: 2,
           86: q + 2,
+          103: 3,
         } as Record<number, number>
       )[n] ?? 1;
     count += item?.extra_shots ?? 0;
@@ -417,6 +437,16 @@ export function metric(r: Piece, seat?: Seat) {
   else if (n === 85) value = q / 2 + 's';
   else if (n === 87) value = '+' + q + '%';
   else if (n === 88) value = String(q * 4);
+  else if (n === 91) value = '×' + (2*q+3);
+  else if (n === 92) value = '−6%';
+  else if (n === 93) value = '+1s';
+  else if (n === 94) value = q===2?'50%':'100%';
+  else if (n === 95) value = '20';
+  else if (n === 96) value = '15';
+  else if (n === 99) value = '+'+(2*q-1);
+  else if (n === 100) value = '×'+q*2;
+  else if (n === 102) value = '×'+(3*q+1);
+  else if (n === 104) value = '×'+(2*q-1);
   else if ([15, 16, 18].includes(n)) value += 's';
   const bottom =
     '<span style="color:' +

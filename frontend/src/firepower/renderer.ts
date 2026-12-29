@@ -18,9 +18,11 @@ interface View {
 interface Point { x: number; y: number }
 interface Enemy extends Point {
   id: number; kind: number; hp: number; max_hp: number; guard: number | null;
-  armor?: number; flags: number; burn: number; poison: number; timer: number;
+  heal_target?: number; armor?: number; flags: number; burn: number; poison: number; timer: number;
 }
 export interface Turret extends Point {
+  hits?: number; hastes?: number; controls?: number; charged?: number;
+  cards?: {damage:number; uses:number; crits:number; support:number}[];
   panels?: import('./cards').Panel[];
   toxins?: number[]; beam?: [number,number];
   seat: number; manual: boolean; focus: number | null; haste: boolean[]; progress: number[];
@@ -28,9 +30,11 @@ export interface Turret extends Point {
 }
 interface Event extends Point {
   seat: number; kind: number; weapon: number; target: number | null;
-  value: number; crit: boolean;
+  value: number; crit: boolean; heavy?:boolean;
 }
 export interface Frame {
+  links?: {source:number;partner:number;effect:string;count:number}[];
+  breaches?: {time:number; kind:number; hp:number; blocked:number; lost:number; core?:boolean}[];
   shield?: number;
   time: number; wall: number; oil_zones?: [number,number,number][]; poison_zones?: [number,number,number][]; enemies: Enemy[]; turrets: Turret[]; fx: Event[]; done: boolean;
 }
@@ -52,6 +56,7 @@ const weaponColors: Record<number,string> = {
   28:'#ff6431',30:'#ffaa41',31:'#ff7053',32:'#90fc65',33:'#b3ec3e',35:'#ffa045',
   36:'#8cf7ff',37:'#86dbff',38:'#6fcaff',39:'#bcabff',40:'#ffd4a6',43:'#ff74c4',52:'#6cffdf',
   53:'#ff90ff',55:'#ffae38',74:'#afff69',
+  97:'#7ce8ff',98:'#ffac63',100:'#ffec78',101:'#ffe961',102:'#58d9ff',103:'#75f4ff',
   69:'#7cf7ff',70:'#66ffb1',71:'#ffae31',72:'#ff5625',
 };
 const glows = new Map<string,HTMLCanvasElement>();
@@ -151,8 +156,7 @@ export class FirepowerCanvasRenderer {
       if (!this.raf) this.raf=requestAnimationFrame(this.animate);
       if (changed) {
         this.cursor={x:16,y:6};
-        // Practice already starts in manual mode on the server.
-        this.locked=view.stage==='Practice';
+        this.locked=false;
         this.canvas.style.cursor=this.locked?'none':'crosshair';
       }
     }
@@ -202,7 +206,7 @@ export class FirepowerCanvasRenderer {
         const spread = kind===0 ? [0,-1,1,-2,2,-3,3][volley++%7] : 0;
         const seed = Math.random()*TAU;
         const defeated=kind===6 && ev.target!=null ? previous.get(ev.target) : undefined;
-        const remains=defeated?monster(defeated.current.kind,2):undefined;
+        const remains=defeated?monster(defeated.current.kind,2,!!(defeated.current.flags&256)):undefined;
         this.effects.push({...ev,x,y,source,start:now,duration,color,spread,seed,remains});
       }
       if (this.effects.length>480) this.effects.splice(0,this.effects.length-480);
@@ -391,6 +395,18 @@ export class FirepowerCanvasRenderer {
     }
     byDepth.sort((a,b)=>a.y-b.y);
     for (const a of byDepth) {
+      const healer = a.current.heal_target && this.actors.get(a.current.heal_target);
+      if (healer) {
+        line(g,a.x,a.y,healer.x,healer.y,'#1a5542',5);
+        line(g,a.x,a.y,healer.x,healer.y,'#75ffad',2);
+      }
+      if (a.current.kind===3 && a.current.timer<1) {
+        oval(g,a.x,a.y,3.75*DX,3.75*DY,'#ffbe4d25');
+      }
+      if (a.current.kind===4 && (a.current.flags&32) && a.current.timer>0) {
+        line(g,X,a.y,a.x,a.y,'#ff3e4580',9);
+        line(g,X,a.y,a.x,a.y,'#ffae6b',2);
+      }
       const guard=a.current.guard!=null && this.actors.get(a.current.guard);
       if (guard) {
         line(g,a.x,a.y,guard.x,guard.y,'#183462',5);
@@ -427,6 +443,15 @@ export class FirepowerCanvasRenderer {
       }
     }
     this.effects.length=keep;
+    for (const t of f?.turrets ?? []) {
+      const target = t.focus && this.actors.get(t.focus);
+      if (target) {
+        const x = target.x-15+t.seat*10;
+        const y = target.y+(target.current.kind>=5?60:24);
+        oval(g,x,y,5,5,'#171525');
+        oval(g,x,y,3,3,seatColors[t.seat]);
+      }
+    }
     if (this.manual()) {
       reticle(g,X+DX*this.cursor.x,Y+DY*this.cursor.y,17,'#82ffdf');
     } else {
@@ -449,7 +474,7 @@ export class FirepowerCanvasRenderer {
     const size=boss?3:elite?2:k===0?1.55:1.8;
     const r=boss?56:elite?20:k===0?14:18;
     const foot=y+r*.78;
-    const sprite=monster(k,frozen?0:Math.floor(phase)%4);
+    const sprite=monster(k,frozen?0:Math.floor(phase)%4,!!(flags&256));
     const hurt=clamp(1-(now-a.hit)/115,0,1)*(this.reduced ? .3 : 1);
     const w=Math.round(sprite.width*size*(1-hurt*.12));
     const h=Math.round(sprite.height*size*(1+hurt*.1));
@@ -483,8 +508,23 @@ export class FirepowerCanvasRenderer {
       }
     }
     if (shield) ring(g,x,y,r+3,'#78cfffad',2);
-    g.drawImage(sprite,dx,dy,w,h);
-    if (hurt>0) {
+    if (flags&1024) {
+      glow(g,x,y,55,'#ff641a');
+      oval(g,x,y,14,15,'#811e30');
+      oval(g,x,y,10,11,'#ff932f');
+      oval(g,x,y,5,8,'#fff381');
+    } else {
+      g.drawImage(sprite,dx,dy,w,h);
+    }
+    if (flags&512) ring(g,x,y,r+4,'#bcecff',3);
+    if (flags&128) {
+      ring(g,x,y,r+2,'#ffe967',2);
+      const sx=x-r-4;
+      line(g,sx+3,y-10,sx-4,y,'#fff178',4);
+      line(g,sx-4,y,sx+4,y,'#fff178',4);
+      line(g,sx+4,y,sx-3,y+10,'#fff178',4);
+    }
+    if (hurt>0 && !(flags&1024)) {
       g.globalAlpha=hurt*.8;
       g.drawImage(silhouette(sprite),dx,dy,w,h);
       g.globalAlpha=1;
@@ -497,7 +537,7 @@ export class FirepowerCanvasRenderer {
       g.strokeRect(x-r,y-r,2*r,2*r);
       line(g,x-r+1,y+1,x,y-r+1,'#efffff',2);
     }
-    if (m.burn>0 || k===8) {
+    if (m.burn>0 || (k===8 && !(flags&256))) {
       for (let i=0;i<(boss?8:3);i++) {
         const h=(phase*3+i*5)%15, bx=x+Math.round(r*Math.sin(i*5+1));
         g.fillStyle=i%2?'#ffb52c':'#ff681e';
@@ -531,12 +571,13 @@ export class FirepowerCanvasRenderer {
         }
       }
     }
-    if (k===2 || k===3 || k===7) {
-      const ratio=clamp(1-m.timer/(k===7?6:k===2?3:4),0,1);
+    if (m.timer > 0) {
+      const period = k===4 ? 1.5 : k===6 ? 8 : k===8 && m.x===0 ? 2 : k>=7 ? 6 : k===3 ? 4 : 3;
+      const ratio=clamp(1-m.timer/period,0,1);
       const y0=top+(boss?12:6);
       g.fillStyle='#0e1427';
       g.fillRect(left,y0,bar,3);
-      g.fillStyle=k===3?'#ffce49':'#82ffb2';
+      g.fillStyle=k===3?'#ffce49':k===4||k===8||flags&1024?'#ff7374':'#82ffb2';
       g.fillRect(left,y0,Math.round(bar*ratio),3);
     }
     if (m.armor && (boss || elite || m.id === this.hovered || m.hp < m.max_hp)) {
@@ -618,6 +659,13 @@ export class FirepowerCanvasRenderer {
     const angle=Math.atan2(y-y0,x-x0);
     const barrel=Math.min(Math.hypot(x-x0,y-y0),44);
     const sx=x0+Math.cos(angle)*barrel, sy=y0+Math.sin(angle)*barrel;
+    if (e.heavy) {
+      const hx=lerp(sx,x,t), hy=lerp(sy,y,t);
+      glow(g,hx,hy,50,'#ffb033');
+      oval(g,hx,hy,8,8,'#e25e32');
+      oval(g,hx,hy,5,5,'#fff39f');
+      return;
+    }
     if (e.value===1) {
       if (w===39 && e.target!=null) {
         g.globalAlpha=1-t;

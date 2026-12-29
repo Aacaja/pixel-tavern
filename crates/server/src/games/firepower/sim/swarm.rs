@@ -10,6 +10,20 @@ pub(super) struct Enemy {
     pub kind: u8,
     pub armor: i32,
     pub hunter: Option<usize>,
+    pub alternate: bool,
+    pub core_of: Option<usize>,
+    pub fracture: i32,
+    pub chills: u8,
+    pub conductive: i32,
+    pub electric_owner: usize,
+    pub electric_card: u8,
+    pub wet_by: [i32; 4],
+    pub oil_owners: u8,
+    phase: i32,
+    windup: i32,
+    next_smash: i32,
+    heal_target: Option<usize>,
+    medic_armor: i32,
     pub shatter: Option<(usize, i32)>,
     pub x: f32,
     pub y: f32,
@@ -55,8 +69,8 @@ impl Enemy {
     pub fn charging(&self) -> bool {
         match self.kind {
             4 => self.x <= 5.,
-            5 => self.x <= 6.,
-            8 => 2 * self.hp < self.max_hp,
+            5 => !self.alternate && self.x <= 6.,
+            8 => !self.alternate && self.hp * 5 <= self.max_hp * 2,
             _ => false,
         }
     }
@@ -110,8 +124,13 @@ impl Enemy {
         n.max(oil).min(if self.boss() { 30 } else { 60 })
     }
     fn period(&self) -> i32 {
+        if self.core_of.is_some() {
+            return 60;
+        }
         match self.kind {
             2 => 60,
+            6 if !self.alternate => 160,
+            8 if self.alternate => 120,
             3 => 80,
             7 => 120,
             _ => 0,
@@ -124,7 +143,11 @@ impl Enemy {
             | ((self.freeze > t) as u16) << 3
             | ((self.rush > t) as u16) << 4
             | (self.charging() as u16) << 5
-            | (self.elite as u16) << 6;
+            | (self.elite as u16) << 6
+            | ((self.conductive > t) as u16) << 7
+            | (self.alternate as u16) << 8
+            | ((self.fracture > t) as u16) << 9
+            | (self.core_of.is_some() as u16) << 10;
         FpEnemy {
             id: (id + 1) as u32,
             kind: self.kind,
@@ -137,7 +160,14 @@ impl Enemy {
             burn: self.fire.iter().sum(),
             poison: self.poison.iter().sum(),
             guard: self.guard.map(|i| (i + 1) as u32),
-            timer: (self.period() - self.clock).max(0) as f32 * FP_TICK_DT,
+            heal_target: self.heal_target.map(|i| (i + 1) as u32),
+            timer: if self.kind == 4 && self.charging() {
+                (self.windup - t).max(0) as f32 * FP_TICK_DT
+            } else if self.x <= 0. && self.kind == 8 {
+                (self.next_smash - t).max(0) as f32 * FP_TICK_DT
+            } else {
+                (self.period() - self.clock).max(0) as f32 * FP_TICK_DT
+            },
         }
     }
 }
@@ -210,7 +240,8 @@ pub(super) fn spawn_with_hunts(
             let hunter = if k == 4 { owners.next() } else { None };
             Enemy {
                 hunter,
-                armor: data::ARMOR[k],
+                alternate: k >= 5 && data::alternate(day, seed),
+                armor: data::armor(day, seed)[k],
                 kind: k as u8,
                 x,
                 y,
@@ -231,6 +262,7 @@ pub(super) fn spawn_with_hunts(
                 hp,
                 max_hp: hp,
                 elite: hunter.is_some() || elite == Some(i),
+                fracture: -80,
                 freeze: -20,
                 frozen_at: -20,
                 ..Enemy::default()
@@ -240,6 +272,130 @@ pub(super) fn spawn_with_hunts(
 }
 
 impl BattleSim {
+    pub fn practice_targets(&mut self, group: bool, armor: u8) {
+        self.mobs = (0..if group { 7 } else { 1 })
+            .map(|i| {
+                let x = 11. + (i / 3) as f32 * 1.8;
+                let y = if group { 4. + (i % 3) as f32 * 2. } else { 6. };
+                Enemy {
+                    x,
+                    x0: x,
+                    y,
+                    y0: y,
+                    y1: y,
+                    hp: 50_000_000,
+                    max_hp: 50_000_000,
+                    armor: i32::from(armor.min(90)),
+                    fracture: -80,
+                    freeze: -20,
+                    frozen_at: -20,
+                    ..Enemy::default()
+                }
+            })
+            .collect();
+        self.players[0].manual = false;
+    }
+
+    fn strike_wall(&mut self, i: usize, cost: i32) {
+        let blocked = self.shield.min(cost);
+        self.shield -= blocked;
+        let lost = self.wall.min(cost - blocked);
+        self.wall -= lost;
+        let m = &self.mobs[i];
+        self.breaches.push(protocol::FpBreach {
+            time: self.tick as f32 * FP_TICK_DT,
+            kind: m.kind,
+            hp: m.hp,
+            blocked,
+            lost,
+            core: m.core_of.is_some(),
+        });
+        self.fx_at(0, 0, 7, i, cost, false);
+    }
+
+    fn summon(&mut self, boss: usize, kind: usize, count: usize) {
+        // Stable indices are also used by projectile visit masks.
+        let origin = &self.mobs[boss];
+        let (x, y) = (origin.x.max(3.), origin.y);
+        let core = kind == 0 && origin.kind == 8;
+        let hp = if core {
+            origin.max_hp / 20
+        } else {
+            self.life[kind]
+        };
+        for n in 0..count {
+            if self.mobs.len() >= 128 {
+                break;
+            }
+            let y = (y + (n as f32 - (count - 1) as f32 / 2.) * 2.2).clamp(0.6, 11.4);
+            self.mobs.push(Enemy {
+                kind: kind as u8,
+                x,
+                y,
+                x0: x,
+                y0: y,
+                y1: y,
+                hp,
+                max_hp: hp,
+                speed: if core { 0. } else { x / TRAVEL_SECONDS[kind] },
+                armor: data::ARMOR[kind],
+                core_of: core.then_some(boss),
+                fracture: -80,
+                freeze: -20,
+                frozen_at: -20,
+                ..Enemy::default()
+            });
+        }
+    }
+
+    fn boss_phase(&mut self, i: usize) {
+        let m = &self.mobs[i];
+        let percent = (m.hp * 100 + m.max_hp - 1) / m.max_hp;
+        let phase = m.phase;
+        match (m.kind, m.alternate) {
+            (5, true) if phase == 0 && percent <= 50 => {
+                self.mobs[i].phase = 1;
+                self.summon(i, 4, 2);
+            }
+            (6, true) => {
+                while self.mobs[i].phase < 3 && percent <= 75 - self.mobs[i].phase * 25 {
+                    self.mobs[i].phase += 1;
+                    self.summon(i, 0, 3);
+                }
+            }
+            (7, false) => {
+                let bonus = 5 * self.mobs.iter().filter(|m| m.live() && m.kind == 2).count() as i32;
+                let m = &mut self.mobs[i];
+                let base = (m.armor - m.medic_armor).max(0);
+                m.medic_armor = bonus.min(60);
+                m.armor = (base + m.medic_armor).min(80);
+                if phase == 0 && percent <= 50 {
+                    m.phase = 1;
+                    self.summon(i, 3, 2);
+                }
+            }
+            (7, true) if phase == 0 && percent <= 50 => {
+                self.mobs[i].phase = 1;
+                self.summon(i, 1, 2);
+            }
+            (8, alt) => {
+                if phase == 0 && percent <= 70 {
+                    self.mobs[i].phase = 1;
+                    self.summon(i, if alt { 4 } else { 0 }, 2);
+                }
+                if phase < 2 && percent <= 40 {
+                    self.mobs[i].phase = 2;
+                    if alt {
+                        self.summon(i, 4, 3);
+                    } else {
+                        self.mobs[i].armor = self.mobs[i].armor.min(15);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn advance_swarm(&mut self) {
         let t = self.tick;
         for i in 0..self.mobs.len() {
@@ -248,32 +404,54 @@ impl BattleSim {
             if !m.live() || m.freeze > t || t == 0 {
                 continue;
             }
-            if let Some((owner, hp)) = m.shatter.take() {
+            if let Some((owner, hp)) = (m.fracture <= t).then(|| m.shatter.take()).flatten() {
                 let damage = (hp - m.hp) * 3 / 10;
                 self.hurt(owner, 0, i, damage, 2, false);
                 if !self.mobs[i].live() {
                     continue;
                 }
             }
+            if self.mobs[i].boss() {
+                self.boss_phase(i);
+            }
             let m = &mut self.mobs[i];
             m.clock += 1;
+            if m.kind == 4 && m.x <= 5. {
+                if m.windup == 0 {
+                    m.windup = t + 30;
+                }
+                if t < m.windup {
+                    continue;
+                }
+            }
+            if m.kind == 5 && !m.alternate && m.x <= 6. && m.phase == 0 {
+                m.phase = if m.hp * 10 <= m.max_hp * 7 { 2 } else { 1 };
+            }
             let speed = m.speed
                 * (1. - m.slowness(t) as f32 * 0.01)
                 * if m.rush > t { 1.5 } else { 1. }
                 * if m.charging() { 2. } else { 1. };
             m.x = (m.x - speed * FP_TICK_DT).max(0.);
-            if !m.boss() {
+            if !m.boss() && m.x0 > 0. {
                 let f = 1. - m.x / m.x0;
                 m.y =
                     m.y0 + (m.y1 - m.y0) * f + (std::f32::consts::TAU * f + m.x0).sin() * 0.25 * f;
             }
             if m.x <= 0. {
-                m.hp = 0;
-                let cost = BREACH[m.kind as usize];
-                let absorbed = self.shield.min(cost);
-                self.shield -= absorbed;
-                self.wall = (self.wall - cost + absorbed).max(0);
-                self.fx_at(0, 0, 7, i, cost, false);
+                let cost = match m.kind {
+                    5 if !m.alternate && m.hp * 10 <= m.max_hp * 3 => 4,
+                    5 if !m.alternate && m.phase == 2 => 8,
+                    8 if t < m.next_smash => continue,
+                    8 => {
+                        m.next_smash = t + 40;
+                        25
+                    }
+                    _ => BREACH[m.kind as usize],
+                };
+                self.strike_wall(i, cost);
+                if self.mobs[i].kind != 8 {
+                    self.mobs[i].hp = 0;
+                }
                 if self.wall == 0 {
                     return;
                 }
@@ -286,10 +464,29 @@ impl BattleSim {
         self.alive
             .sort_unstable_by(|&a, &b| self.mobs[a].x.total_cmp(&self.mobs[b].x).then(a.cmp(&b)));
         for i in 0..self.mobs.len() {
+            if self.wall == 0 {
+                break;
+            }
             let m = &self.mobs[i];
             if !m.live() || m.freeze > t {
                 continue;
             }
+            if m.kind == 2 && m.clock >= 44 {
+                let target = self
+                    .near(i, 4.)
+                    .into_iter()
+                    .filter(|&j| {
+                        i != j && self.mobs[j].no_heal <= t && self.mobs[j].hp < self.mobs[j].max_hp
+                    })
+                    .max_by_key(|&j| {
+                        (
+                            self.mobs[j].kind == 7,
+                            self.mobs[j].max_hp - self.mobs[j].hp,
+                        )
+                    });
+                self.mobs[i].heal_target = target;
+            }
+            let m = &self.mobs[i];
             if m.kind == 1 {
                 let mut targets = self.near(i, 3.5);
                 targets.retain(|&j| self.mobs[j].kind != 1 && self.mobs[j].guard.is_none());
@@ -300,13 +497,9 @@ impl BattleSim {
                 let kind = m.kind;
                 self.mobs[i].clock = 0;
                 match kind {
+                    0 => self.strike_wall(i, 2),
                     2 => {
-                        let target = self
-                            .near(i, 4.)
-                            .into_iter()
-                            .filter(|&j| i != j && self.mobs[j].no_heal <= t)
-                            .max_by_key(|&j| self.mobs[j].max_hp - self.mobs[j].hp);
-                        if let Some(j) = target {
+                        if let Some(j) = self.mobs[i].heal_target.take() {
                             self.heal(j, 25)
                         }
                     }
@@ -318,7 +511,13 @@ impl BattleSim {
                         }
                         self.fx_at(0, 0, 5, i, 0, false);
                     }
-                    7 => self.heal(i, 450),
+                    6 => self.mobs[i].armor = (self.mobs[i].armor + 15).min(60),
+                    7 if self.mobs[i].alternate => {
+                        self.summon(i, 3, 1);
+                        self.summon(i, 4, 1);
+                    }
+                    7 => self.summon(i, 2, 2),
+                    8 if self.mobs[i].x > 0. => self.strike_wall(i, 2),
                     _ => (),
                 }
             }

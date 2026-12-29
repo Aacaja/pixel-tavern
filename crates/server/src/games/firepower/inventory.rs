@@ -196,6 +196,11 @@ impl Player {
     }
     pub fn after_night(&mut self, day: u8) -> i32 {
         self.seat.drill = false;
+        self.seat.last_stand = false;
+        for b in self.seat.deck.iter_mut().chain(&mut self.personal.bag) {
+            b.drill_shot = false;
+            b.extra_round = false;
+        }
         self.seat.oil_start = false;
         self.seat.shield = 0;
         for i in 0..self.seat.deck.len() {
@@ -302,7 +307,9 @@ impl Player {
             if self.personal.event_targets.contains(&b.id) {
                 let mut after = b.clone();
                 match self.personal.location.as_str() {
-                    "军工流水线" | "熟练铁匠" => after.rank += 1,
+                    "精密装填" => after.extra_shots += 2,
+                    "应急改装" => after.drill_shot = true,
+                    "遗迹锻炉" | "军工流水线" | "熟练铁匠" => after.rank += 1,
                     "精密车床" => after.machined = true,
                     "弹道研究所" => after.extra_shots += 1,
                     _ => continue,

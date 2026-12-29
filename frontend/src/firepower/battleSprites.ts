@@ -4,7 +4,7 @@ const ink = '#121328', dark = '#302e4c', pale = '#fff8d8';
 export const seatColors = ['#6bddec', '#ff8a77', '#83e09f', '#fec867'];
 export const enchantColors: Record<string, string> = {
   E01:'#ff763d', E02:'#a7fa47', E03:'#ffc452',
-  E06:'#5ac2ff', E07:'#bd81fa', E09:'#59ffd9', E12:'#d393ff',
+  E06:'#5ac2ff', E07:'#bd81fa', E09:'#59ffd9', E12:'#d393ff', E13:'#ffe967', E14:'#ff8979', E15:'#92d5ff',
 };
 
 export function sheet(w: number, h: number) {
@@ -40,8 +40,9 @@ function pixel(g: G) {
 }
 
 const monsters = new Map<number, HTMLCanvasElement>();
-export function monster(kind: number, frame: number) {
-  const key = kind * 4 + frame;
+export function monster(kind: number, frame: number, alternate=false) {
+  const variant = alternate && kind>=5;
+  const key = (variant ? kind+4 : kind) * 4 + frame;
   const cached = monsters.get(key);
   if (cached) return cached;
   const boss = kind >= 5;
@@ -70,7 +71,79 @@ export function monster(kind: number, frame: number) {
     }
   }
   g.translate(0, -bob);
-  switch (kind) {
+  switch (variant ? kind+4 : kind) {
+    case 9: // Split-hoof charger
+      for (const side of [-1,1]) {
+        for (const index of [-1,1]) {
+          const x=side*10+index*(3+2*step*side);
+          block(x-3,5,5,10,'#30425b');
+          block(x-4,14,8,4,'#672d5d');
+          box(x,15,1,4,pale);
+        }
+      }
+      gem(4,-1,17,12,'#313754','#4f5678','#94b8b8');
+      for (const x of [-5,4,13]) {
+        block(x,-12,6,15,'#774e91');
+        box(x+1,-11,2,12,'#be9cfa');
+      }
+      gem(-14,0,10,9,'#383356','#7668a6','#d6c4ff');
+      for (const x of [-21,-10]) {
+        block(x,-14,4,9,'#c3cce3');
+        block(x-3,-19,4,6,'#faffdf');
+      }
+      block(-24,3,13,5,dark);
+      eye(-20,-2,'#73ffed');
+      break;
+    case 10: // Hatching shell
+      for (const i of [-1,1]) {
+        block(i*12+step*i-3,6,6,10,'#375755');
+        block(i*12+step*i-5,14,9,3,'#629764');
+      }
+      gem(-17,4,9,7,'#285449','#52ad7b','#aeebb0');
+      eye(-23,2);
+      gem(4,-1,19,12,'#4f3a49','#93576f','#edaba1');
+      for(const [x,y] of [[-8,-6],[1,-12],[12,-9],[17,0],[-1,-2]]) {
+        gem(x,y,5,7,'#856a51','#f1bf7b',pale);
+        box(x-2,y,3,2,'#ac7459');
+      }
+      block(-13,5,36,4,'#6f4f48');
+      box(-12,5,34,1,'#c9a370');
+      break;
+    case 11: // Drummer queen
+      for (const side of [-1,1]) {
+        gem(8,side*(12+step*3),12,5,'#8a536a','#e69392','#ffeab2');
+        gem(-1,side*13,6,5,'#b83447','#fa885e',pale);
+      }
+      gem(2,0,15,9,'#8f2d4b','#d64937','#ffaf52');
+      gem(-13,0,8,8,'#5f2341','#973d53','#ffc277');
+      block(-19,-10,13,3,'#eb953b');
+      for (const x of [-19,-14,-9]) block(x,-15,2,6,'#ffcf4b');
+      eye(-18,-2); eye(-13,-2);
+      block(-6,-5,17,13,'#b63930');
+      for (const x of [-4,0,4,8]) box(x,-4,1,12,'#ffda80');
+      gem(2,-5,9,3,'#da612b','#ffb255',pale);
+      for (const side of [-1,1]) {
+        const x=2+side*11;
+        block(x,-11+step*side*3,1,9,'#ffe09a');
+        oval(x,-12+step*side*3,2,2,pale);
+      }
+      break;
+    case 12: // Siege carrier
+      for (const x of [-17,0,17]) {
+        block(x-3,6,6,6,'#224867');
+        gem(x,12+bob,3,3,'#4d9bff','#5ff5ff',pale);
+      }
+      gem(1,-3,19,12,'#232957','#38477c','#70a3e3');
+      block(-15,-8,22,6,'#171b38');
+      for (let x=-13;x<6;x+=4) box(x,-7,2,3,'#84fcfd');
+      block(1,-19,12,5,'#395485');
+      gem(7,-20,3,2,'#2a83ce','#50c7e5',pale);
+      gem(0,2,26,6,'#222341','#64649b','#a5a1da');
+      for (let x=-21;x<=21;x+=7) box(x,2,4,2,'#f9a546');
+      block(-26,7,20,4,'#28254d');
+      block(-28,6,5,6,'#7789b6');
+      box(-28,7,2,4,'#fe6674');
+      break;
     case 0: // iridescent scarab
       box(-9, -6+step, 2, 6);
       box(-11, -7+step, 3, 2);
@@ -262,9 +335,10 @@ export function monster(kind: number, frame: number) {
 }
 
 const portraits = new Map<number, string>();
-export function enemyPortrait(kind: number) {
-  if (!portraits.has(kind)) portraits.set(kind, monster(kind, 0).toDataURL());
-  return portraits.get(kind)!;
+export function enemyPortrait(kind: number, alternate=false) {
+  const key=alternate && kind>=5 ? kind+4 : kind;
+  if (!portraits.has(key)) portraits.set(key, monster(kind, 0, alternate).toDataURL());
+  return portraits.get(key)!;
 }
 
 interface Equipment { code: string; rank: number; slot: number; enchant?: string }
@@ -282,10 +356,10 @@ const skins = new Map<string, GunSkin>();
 // independently visible shoulder pods, external tanks or powered coils.
 function weaponGroup(id: number) {
   if ([3,5,35,55].includes(id)) return 'howitzer';
-  if ([2,7,52].includes(id)) return 'bow';
+  if ([2,7,52,103].includes(id)) return 'bow';
   if ([4,8,43].includes(id)) return 'rockets';
-  if ([6,10,14,36,40].includes(id)) return 'rail';
-  if ([11,12,13,15,28,30,31,32,33,38].includes(id)) return 'chemical';
+  if ([6,10,14,36,40,77,97,98,100,101].includes(id)) return 'rail';
+  if ([11,12,13,15,28,30,31,32,33,38,74,76,88,95,96,102].includes(id)) return 'chemical';
   if ([1,9,53,54,65].includes(id)) return 'gatling';
   return 'support';
 }
@@ -300,8 +374,8 @@ export function gunSkin(deck: Equipment[], seat: number): GunSkin {
   const coil = groups.includes('rail') || parts.some(p=>[18,19,20,22].includes(p.id));
   const tank = parts.find(p=>weaponGroup(p.id)==='chemical')?.id;
   const enchant = deck.find(item=>item.enchant)?.enchant;
-  const glass = !tank ? enchantColors[enchant??''] : [13,38].includes(tank) ? '#56daff'
-    : [32,33].includes(tank) ? '#bbfa54' : [11,15].includes(tank) ? '#ce92ff' : '#ff8045';
+  const glass = !tank ? enchantColors[enchant??''] : [13,38,76,102].includes(tank) ? '#56daff'
+    : [32,33,74,88,96].includes(tank) ? '#bbfa54' : [11,15].includes(tank) ? '#ce92ff' : '#ff8045';
   const twin = groups.filter(g=>g===core).length > 1 || parts.some(p=>p.id===25);
   const key = [seat,core,rank,pods,coil,glass,twin].join('-');
   const cached = skins.get(key);
